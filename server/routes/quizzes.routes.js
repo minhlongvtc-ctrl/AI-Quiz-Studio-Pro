@@ -1,0 +1,527 @@
+const express = require('express');
+const fs = require('fs');
+const { z } = require('zod');
+const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { requireAuth } = require('../middleware/auth');
+const { upload } = require('../middleware/upload');
+const { sendPrivateWithEtag } = require('../middleware/privateCache');
+const { parseDocumentFile } = require('../services/documentParser');
+const aiService = require('../services/aiService');
+const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { generateExamZipBundle } = require('../services/examExportService');
+const { shuffleUploadedExamToZip } = require('../services/docxTemplateShuffle');
+
+const router = express.Router();
+
+function formatQuestionRow(r) {
+  const rawOptions = JSON.parse(r.options_json || '[]');
+  const options = normalizeQuestionOptions(rawOptions, r.correct_index, r.id);
+  const correctIdx = Math.max(0, options.findIndex((o) => o.isCorrect));
+  return {
+    id: r.id,
+    orderIndex: r.order_index,
+    section: r.section,
+    sourceRef: r.source_ref,
+    difficulty: r.difficulty,
+    timeLimitSec: r.time_limit_sec,
+    revealDurationSec: r.reveal_duration_sec,
+    question: r.question_text,
+    options,
+    correctIndex: correctIdx,
+    explanation: r.explanation
+  };
+}
+
+function formatQuizRow(r) {
+  return {
+    id: r.id,
+    sourceProposalId: r.source_proposal_id,
+    title: r.title,
+    description: r.description,
+    goalType: r.goal_type,
+    roomTheme: r.room_theme || 'default',
+    totalQuestions: r.total_questions,
+    estimatedDurationSec: r.estimated_duration_sec,
+    status: r.status,
+    isTemplate: Boolean(r.is_template),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+
+router.get('/', requireAuth, (req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM quiz_sets WHERE user_id = ? ORDER BY updated_at DESC')
+    .all(req.user.id);
+  return sendPrivateWithEtag(req, res, { ok: true, quizzes: rows.map(formatQuizRow) }, 30);
+});
+
+// Xáo đề trực tiếp từ file có sẵn (giữ đúng mẫu .docx người dùng tải lên) -> Xuất file .zip tối đa 30 mã đề
+router.post('/shuffle-file', requireAuth, (req, res) => {
+  upload.single('examFile')(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      return res.status(400).json({ error: uploadErr.message || 'Lỗi tải lên file bộ đề.' });
+    }
+    const examFile = req.file;
+    const cleanup = () => {
+      if (examFile?.path) fs.unlink(examFile.path, () => {});
+    };
+
+    try {
+      if (!examFile) {
+        return res.status(400).json({
+          error: 'Vui lòng chọn file bộ đề cần xáo (.docx, .pdf, .xlsx, .txt).'
+        });
+      }
+
+      const variantCount = Number(req.body?.variantCount) || 4;
+      if (!Number.isInteger(variantCount) || variantCount < 1 || variantCount > 30) {
+        return res.status(400).json({ error: 'Số lượng mã đề phải từ 1 đến 30.' });
+      }
+
+      const startCode = Math.max(1, Number(req.body?.startCode) || 101);
+      const answerKeyText = String(req.body?.answerKeyText || '').trim();
+      const schoolName = String(req.body?.schoolName || '').trim();
+      const educationLevel = String(req.body?.educationLevel || 'thpt').trim();
+      const examTerm = String(req.body?.examTerm || 'Kiểm tra Học kỳ I').trim();
+      const durationMinutes = Number(req.body?.durationMinutes) || 45;
+
+      let originalName = examFile.originalname || 'Bo_De.docx';
+      try {
+        const decoded = Buffer.from(originalName, 'latin1').toString('utf8');
+        if (
+          !decoded.includes('\ufffd') &&
+          /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(decoded)
+        ) {
+          originalName = decoded;
+        }
+      } catch {
+        // keep originalName
+      }
+
+      const result = await shuffleUploadedExamToZip({
+        filePath: examFile.path,
+        originalName,
+        variantCount,
+        startCode,
+        answerKeyText,
+        schoolName,
+        educationLevel,
+        examTerm,
+        durationMinutes
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.setHeader('X-Shuffle-Mode', result.mode || 'template-preserved');
+      res.setHeader('Content-Length', result.zipBuffer.length);
+      return res.send(result.zipBuffer);
+    } catch (err) {
+      console.error('Shuffle uploaded exam error:', err);
+      return res
+        .status(err.statusCode || 500)
+        .json({ error: err.message || 'Không thể xáo trộn file bộ đề này.' });
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+// Nhập & render bộ đề có sẵn từ file tải lên (BẮT BUỘC kèm đáp án)
+router.post('/import', requireAuth, (req, res) => {
+  upload.fields([
+    { name: 'quizFile', maxCount: 1 },
+    { name: 'answerFile', maxCount: 1 }
+  ])(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      return res.status(400).json({ error: uploadErr.message || 'Lỗi tải lên tệp bộ đề.' });
+    }
+
+    const quizFile = req.files?.quizFile?.[0];
+    const answerFile = req.files?.answerFile?.[0];
+    const answerMode = String(req.body?.answerMode || 'inline').trim();
+    const answerKeyText = String(req.body?.answerKeyText || '').trim();
+    const customTitle = String(req.body?.title || '').trim();
+    const roomTheme = req.body?.roomTheme === 'cute-alism' ? 'cute-alism' : 'default';
+
+    const cleanup = () => {
+      if (quizFile?.path) fs.unlink(quizFile.path, () => {});
+      if (answerFile?.path) fs.unlink(answerFile.path, () => {});
+    };
+
+    try {
+      if (!quizFile) {
+        return res.status(400).json({
+          error: 'Vui lòng tải lên file bộ đề (.docx, .pdf, .xlsx, .pptx, .txt, .md).'
+        });
+      }
+
+      if (answerMode === 'file' && !answerFile) {
+        return res.status(400).json({
+          error: 'Bạn đã chọn tải file đáp án riêng. Vui lòng chọn file đáp án đi kèm!'
+        });
+      }
+      if (answerMode === 'text' && !answerKeyText) {
+        return res.status(400).json({
+          error: 'Bạn đã chọn nhập bảng đáp án. Vui lòng nhập đáp án đi kèm (VD: 1A, 2C, 3B...).'
+        });
+      }
+
+      // Fix UTF-8 filename if latin1 encoded
+      let originalName = quizFile.originalname || 'Bo_De';
+      try {
+        const decoded = Buffer.from(originalName, 'latin1').toString('utf8');
+        if (
+          !decoded.includes('\ufffd') &&
+          /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(decoded)
+        ) {
+          originalName = decoded;
+        }
+      } catch {
+        // keep originalName
+      }
+
+      const parsedQuiz = await parseDocumentFile(quizFile.path, originalName);
+      let answerMarkdown = '';
+      if (answerFile) {
+        const parsedAns = await parseDocumentFile(
+          answerFile.path,
+          answerFile.originalname || 'Dap_An'
+        );
+        answerMarkdown = parsedAns.extractedMarkdown;
+      }
+
+      const extracted = await aiService.extractQuizFromUploadedFile({
+        quizMarkdown: parsedQuiz.extractedMarkdown,
+        answerMarkdown,
+        answerKeyText,
+        originalName,
+        customTitle
+      });
+
+      const quizId = newId('quiz');
+      const now = new Date().toISOString();
+      const estSec = computeEstimatedDuration(extracted.questions);
+
+      db.prepare(
+        `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+         VALUES (?, ?, NULL, ?, ?, 'custom_prompt', ?, ?, ?, 'ready', 0, ?, ?)`
+      ).run(
+        quizId,
+        req.user.id,
+        extracted.title,
+        extracted.description,
+        roomTheme,
+        extracted.questions.length,
+        estSec,
+        now,
+        now
+      );
+
+      const insertQ = db.prepare(
+        `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      extracted.questions.forEach((q, idx) => {
+        const qId = newId('q');
+        const safeCorrect = Math.min(Math.max(0, Number(q.correctIndex) || 0), q.options.length - 1);
+        const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map(
+          (o, oIdx) => ({ ...o, isCorrect: oIdx === safeCorrect })
+        );
+        insertQ.run(
+          qId,
+          quizId,
+          idx,
+          q.section || '',
+          q.sourceRef || `Câu ${idx + 1}`,
+          q.difficulty || 'medium',
+          Number(q.timeLimitSec) || 20,
+          Number(q.revealDurationSec) || 5,
+          q.question,
+          JSON.stringify(normalizedOpts),
+          safeCorrect,
+          q.explanation || ''
+        );
+      });
+
+      const saved = db.prepare('SELECT * FROM quiz_sets WHERE id = ?').get(quizId);
+      const qRows = db
+        .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
+        .all(quizId);
+
+      return res.status(201).json({
+        ok: true,
+        quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
+      });
+    } catch (err) {
+      console.error('Import quiz error:', err);
+      return res
+        .status(err.statusCode || 500)
+        .json({ error: err.message || 'Không thể đọc và render bộ đề tải lên.' });
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+router.get('/:id', requireAuth, (req, res) => {
+  const row = db
+    .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.id);
+  if (!row) {
+    return res.status(404).json({ error: 'Không tìm thấy bộ đề.' });
+  }
+  const qRows = db
+    .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
+    .all(row.id);
+
+  return sendPrivateWithEtag(
+    req,
+    res,
+    {
+      ok: true,
+      quiz: {
+        ...formatQuizRow(row),
+        questions: qRows.map(formatQuestionRow)
+      }
+    },
+    30
+  );
+});
+
+const optionInputSchema = z.union([
+  z.string().trim().min(1, 'Đáp án không được để trống.'),
+  z.object({
+    id: z.string().optional(),
+    text: z.string().trim().min(1, 'Đáp án không được để trống.'),
+    isCorrect: z.boolean().optional(),
+    pinToBottom: z.boolean().optional()
+  })
+]);
+
+const saveQuizSchema = z.object({
+  title: z.string().trim().min(2, 'Tên bộ đề phải có ít nhất 2 ký tự.').max(200),
+  description: z.string().max(1000).optional().default(''),
+  goalType: z.enum(['icebreaker', 'minigame', 'assessment', 'custom_prompt']).optional().default('minigame'),
+  roomTheme: z.enum(['default', 'cute-alism']).optional().default('default'),
+  questions: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        section: z.string().optional().default(''),
+        sourceRef: z.string().optional().default(''),
+        difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
+        timeLimitSec: z.number().int().min(5).max(180),
+        revealDurationSec: z.number().int().min(2).max(20).optional().default(5),
+        question: z.string().trim().min(3, 'Nội dung câu hỏi không được để trống.'),
+        options: z.array(optionInputSchema).min(2).max(6),
+        correctIndex: z.number().int().min(0),
+        explanation: z.string().optional().default('')
+      })
+    )
+    .min(1, 'Bộ đề phải có ít nhất 1 câu hỏi.')
+});
+
+router.post('/', requireAuth, (req, res) => {
+  const parsed = saveQuizSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu bộ đề không hợp lệ.' });
+  }
+
+  const data = parsed.data;
+  const quizId = newId('quiz');
+  const now = new Date().toISOString();
+  const estSec = computeEstimatedDuration(data.questions);
+
+  db.prepare(
+    `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 'ready', 0, ?, ?)`
+  ).run(
+    quizId,
+    req.user.id,
+    data.title,
+    data.description,
+    data.goalType,
+    data.roomTheme,
+    data.questions.length,
+    estSec,
+    now,
+    now
+  );
+
+  const insertQ = db.prepare(
+    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  data.questions.forEach((q, idx) => {
+    const qId = newId('q');
+    const safeCorrect = Math.min(q.correctIndex, q.options.length - 1);
+    const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
+      ...o,
+      isCorrect: oIdx === safeCorrect
+    }));
+    insertQ.run(
+      qId,
+      quizId,
+      idx,
+      q.section,
+      q.sourceRef,
+      q.difficulty,
+      q.timeLimitSec,
+      q.revealDurationSec,
+      q.question,
+      JSON.stringify(normalizedOpts),
+      safeCorrect,
+      q.explanation
+    );
+  });
+
+  const saved = db.prepare('SELECT * FROM quiz_sets WHERE id = ?').get(quizId);
+  const qRows = db.prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC').all(quizId);
+  return res.status(201).json({
+    ok: true,
+    quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
+  });
+});
+
+router.put('/:id', requireAuth, (req, res) => {
+  const existing = db
+    .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Không tìm thấy bộ đề để cập nhật.' });
+  }
+
+  const parsed = saveQuizSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu bộ đề không hợp lệ.' });
+  }
+
+  const data = parsed.data;
+  const now = new Date().toISOString();
+  const estSec = computeEstimatedDuration(data.questions);
+
+  db.prepare(
+    `UPDATE quiz_sets
+     SET title = ?, description = ?, goal_type = ?, room_theme = ?, total_questions = ?, estimated_duration_sec = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    data.title,
+    data.description,
+    data.goalType,
+    data.roomTheme,
+    data.questions.length,
+    estSec,
+    now,
+    existing.id
+  );
+
+  db.prepare('DELETE FROM questions WHERE quiz_set_id = ?').run(existing.id);
+
+  const insertQ = db.prepare(
+    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  data.questions.forEach((q, idx) => {
+    const qId = q.id || newId('q');
+    const safeCorrect = Math.min(q.correctIndex, q.options.length - 1);
+    const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
+      ...o,
+      isCorrect: oIdx === safeCorrect
+    }));
+    insertQ.run(
+      qId,
+      existing.id,
+      idx,
+      q.section,
+      q.sourceRef,
+      q.difficulty,
+      q.timeLimitSec,
+      q.revealDurationSec,
+      q.question,
+      JSON.stringify(normalizedOpts),
+      safeCorrect,
+      q.explanation
+    );
+  });
+
+  const saved = db.prepare('SELECT * FROM quiz_sets WHERE id = ?').get(existing.id);
+  const qRows = db.prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC').all(existing.id);
+  return res.json({
+    ok: true,
+    quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
+  });
+});
+
+const exportZipSchema = z.object({
+  schoolName: z.string().trim().min(2, 'Vui lòng nhập Tên trường.').max(160),
+  governingBody: z.string().trim().max(160).optional().default(''),
+  educationLevel: z.enum(['tieu_hoc', 'thcs', 'thpt', 'dai_hoc']).optional().default('thpt'),
+  examTerm: z.string().trim().min(2, 'Vui lòng nhập Kỳ thi.').max(120),
+  subject: z.string().trim().max(140).optional().default(''),
+  academicYear: z.string().trim().max(40).optional().default('2026 - 2027'),
+  durationMinutes: z.number().int().min(5).max(300).optional().default(45),
+  variantCount: z.number().int().min(1, 'Tối thiểu 1 mã đề.').max(30, 'Tối đa 30 mã đề.'),
+  startCode: z.number().int().min(1).max(9900).optional().default(101),
+  includeAnswerKey: z.boolean().optional().default(true)
+});
+
+// Xuất bộ đề chuẩn trường học Việt Nam (.docx) với tối đa 30 mã đề nén vào 1 file .zip
+router.post('/:id/export-zip', requireAuth, async (req, res) => {
+  try {
+    const row = db
+      .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
+      .get(req.params.id, req.user.id);
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề.' });
+    }
+
+    const parsed = exportZipSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message || 'Thông tin xuất đề không hợp lệ.' });
+    }
+
+    const qRows = db
+      .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
+      .all(row.id);
+    if (qRows.length === 0) {
+      return res.status(400).json({ error: 'Bộ đề chưa có câu hỏi nào để xuất.' });
+    }
+
+    const formattedQuiz = formatQuizRow(row);
+    const formattedQuestions = qRows.map(formatQuestionRow);
+
+    const { zipBuffer, fileName } = await generateExamZipBundle(
+      formattedQuiz,
+      formattedQuestions,
+      parsed.data
+    );
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', zipBuffer.length);
+    return res.send(zipBuffer);
+  } catch (err) {
+    console.error('Export exam zip error:', err);
+    return res
+      .status(500)
+      .json({ error: err.message || 'Không thể tạo gói file đề thi (.zip).' });
+  }
+});
+
+router.delete('/:id', requireAuth, (req, res) => {
+  const info = db
+    .prepare('DELETE FROM quiz_sets WHERE id = ? AND user_id = ?')
+    .run(req.params.id, req.user.id);
+  if (info.changes === 0) {
+    return res.status(404).json({ error: 'Không tìm thấy bộ đề để xóa.' });
+  }
+  return res.json({ ok: true });
+});
+
+module.exports = router;

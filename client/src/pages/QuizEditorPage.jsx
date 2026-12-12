@@ -1,0 +1,1020 @@
+import React, { useEffect, useState } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import {
+  Save,
+  Play,
+  Plus,
+  Trash2,
+  Clock,
+  Wand2,
+  ArrowLeft,
+  CheckCircle2,
+  Sparkles,
+  History,
+  RotateCcw,
+  Send,
+  X,
+  Pin,
+  Download
+} from 'lucide-react';
+import Navbar from '../components/Navbar';
+import ExportExamModal from '../components/ExportExamModal';
+import { api, formatDuration, GOAL_META, DIFFICULTY_META } from '../lib/api';
+
+const QUICK_REWRITE_PROMPTS = [
+  'Viết lại câu hỏi rõ ràng hơn, giữ nguyên đáp án đúng',
+  'Tăng độ khó các đáp án nhiễu cho sát thực tế hơn',
+  'Chuyển thành câu hỏi tình huống thực tế và chỉnh lại thời lượng',
+  'Rút gọn câu hỏi và các đáp án cho ngắn gọn, dễ đọc trên điện thoại'
+];
+
+function normalizeOptionsForEditor(rawOptions, correctIndex = 0) {
+  const arr = Array.isArray(rawOptions) ? rawOptions : ['', '', '', ''];
+  return arr.map((opt, i) => {
+    if (typeof opt === 'string') {
+      return { id: undefined, text: opt, isCorrect: i === Number(correctIndex), pinToBottom: false };
+    }
+    return {
+      id: opt.id,
+      text: opt.text ?? '',
+      isCorrect: typeof opt.isCorrect === 'boolean' ? opt.isCorrect : i === Number(correctIndex),
+      pinToBottom: Boolean(opt.pinToBottom)
+    };
+  });
+}
+
+function cloneQuestionSnapshot(q) {
+  const opts = normalizeOptionsForEditor(q.options, q.correctIndex);
+  return {
+    section: q.section || '',
+    sourceRef: q.sourceRef || '',
+    difficulty: q.difficulty || 'medium',
+    timeLimitSec: Number(q.timeLimitSec) || 20,
+    revealDurationSec: Number(q.revealDurationSec) || 5,
+    question: q.question || '',
+    options: opts.map((o) => ({ ...o })),
+    correctIndex: Number(q.correctIndex) || 0,
+    explanation: q.explanation || ''
+  };
+}
+
+function summarizeChanges(prevQ, nextQ, userPrompt) {
+  const diffs = [];
+  if (prevQ.question !== nextQ.question) diffs.push('câu hỏi');
+  const optsChanged =
+    prevQ.options.length !== nextQ.options.length ||
+    prevQ.options.some((o, i) => (o?.text ?? o) !== (nextQ.options[i]?.text ?? nextQ.options[i]));
+  if (optsChanged) diffs.push('đáp án');
+  if (Number(prevQ.correctIndex) !== Number(nextQ.correctIndex)) diffs.push('đáp án đúng');
+  if (Number(prevQ.timeLimitSec) !== Number(nextQ.timeLimitSec)) {
+    diffs.push(`thời lượng ${prevQ.timeLimitSec}s → ${nextQ.timeLimitSec}s`);
+  }
+  if (prevQ.difficulty !== nextQ.difficulty) diffs.push('độ khó');
+  if (prevQ.explanation !== nextQ.explanation) diffs.push('giải thích');
+
+  const diffText = diffs.length > 0 ? `Cập nhật: ${diffs.join(', ')}` : 'Tinh chỉnh câu chữ';
+  const promptShort = userPrompt ? userPrompt.trim().slice(0, 72) : '';
+  return promptShort ? `"${promptShort}${userPrompt.trim().length > 72 ? '…' : ''}" • ${diffText}` : diffText;
+}
+
+function formatCheckpointTime(iso) {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
+      ' • ' +
+      d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+export default function QuizEditorPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+
+  const [quiz, setQuiz] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [openingRoom, setOpeningRoom] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [savedToast, setSavedToast] = useState('');
+  const [error, setError] = useState('');
+
+  // Inline AI Rewrite state
+  const [openPromptKey, setOpenPromptKey] = useState(null);
+  const [rewritePrompt, setRewritePrompt] = useState('');
+  const [rewritingKey, setRewritingKey] = useState(null);
+
+  // Per-question checkpoint history: { [qKey]: { activeId, items: [{ id, version, type, label, summary, timestamp, snapshot }] } }
+  const [historyMap, setHistoryMap] = useState({});
+
+  const storageKey = `quiz_checkpoints_${id}`;
+
+  const getQKey = (q, idx) => q.id || `tmp_${idx}`;
+
+  const persistHistory = (nextMap) => {
+    setHistoryMap(nextMap);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(nextMap));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const res = await api.get(`/api/quizzes/${id}`);
+        const loadedQuiz = res.quiz;
+        setQuiz(loadedQuiz);
+
+        let savedHistory = {};
+        try {
+          const raw = localStorage.getItem(storageKey);
+          if (raw) savedHistory = JSON.parse(raw) || {};
+        } catch {
+          savedHistory = {};
+        }
+
+        // Ensure every loaded question has an initial v1 baseline checkpoint
+        const initialized = { ...savedHistory };
+        (loadedQuiz.questions || []).forEach((q, idx) => {
+          const qKey = getQKey(q, idx);
+          if (!initialized[qKey] || !Array.isArray(initialized[qKey].items) || initialized[qKey].items.length === 0) {
+            const cpId = `cp_init_${qKey}`;
+            initialized[qKey] = {
+              activeId: cpId,
+              items: [
+                {
+                  id: cpId,
+                  version: 1,
+                  type: 'original',
+                  label: 'Bản gốc',
+                  summary: 'Phiên bản ban đầu khi mở trình chỉnh sửa',
+                  timestamp: loadedQuiz.updatedAt || new Date().toISOString(),
+                  snapshot: cloneQuestionSnapshot(q)
+                }
+              ]
+            };
+          }
+        });
+        setHistoryMap(initialized);
+      } catch (err) {
+        setError(err.message || 'Không tìm thấy bộ đề.');
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, [id, storageKey]);
+
+  const updateQuestion = (idx, patch) => {
+    setQuiz((prev) => ({
+      ...prev,
+      questions: prev.questions.map((q, i) => (i === idx ? { ...q, ...patch } : q))
+    }));
+  };
+
+  const updateOptionText = (qIdx, optIdx, val) => {
+    setQuiz((prev) => ({
+      ...prev,
+      questions: prev.questions.map((q, i) => {
+        if (i !== qIdx) return q;
+        const nextOpts = normalizeOptionsForEditor(q.options, q.correctIndex);
+        nextOpts[optIdx] = { ...nextOpts[optIdx], text: val };
+        return { ...q, options: nextOpts };
+      })
+    }));
+  };
+
+  const toggleOptionPin = (qIdx, optIdx) => {
+    setQuiz((prev) => ({
+      ...prev,
+      questions: prev.questions.map((q, i) => {
+        if (i !== qIdx) return q;
+        const nextOpts = normalizeOptionsForEditor(q.options, q.correctIndex);
+        nextOpts[optIdx] = { ...nextOpts[optIdx], pinToBottom: !nextOpts[optIdx].pinToBottom };
+        return { ...q, options: nextOpts };
+      })
+    }));
+  };
+
+  const setCorrectOption = (qIdx, optIdx) => {
+    setQuiz((prev) => ({
+      ...prev,
+      questions: prev.questions.map((q, i) => {
+        if (i !== qIdx) return q;
+        const nextOpts = normalizeOptionsForEditor(q.options, optIdx).map((o, idx) => ({
+          ...o,
+          isCorrect: idx === optIdx
+        }));
+        return { ...q, correctIndex: optIdx, options: nextOpts };
+      })
+    }));
+  };
+
+  const addQuestion = () => {
+    const newQ = {
+      id: `new_${Date.now()}`,
+      section: 'Phần mới',
+      sourceRef: '',
+      difficulty: 'medium',
+      timeLimitSec: 20,
+      revealDurationSec: 5,
+      question: 'Nhập nội dung câu hỏi mới tại đây?',
+      options: [
+        { text: 'Phương án A', isCorrect: true, pinToBottom: false },
+        { text: 'Phương án B', isCorrect: false, pinToBottom: false },
+        { text: 'Phương án C', isCorrect: false, pinToBottom: false },
+        { text: 'Phương án D', isCorrect: false, pinToBottom: false }
+      ],
+      correctIndex: 0,
+      explanation: ''
+    };
+    setQuiz((prev) => ({
+      ...prev,
+      questions: [...prev.questions, newQ]
+    }));
+
+    const cpId = `cp_init_${newQ.id}`;
+    persistHistory({
+      ...historyMap,
+      [newQ.id]: {
+        activeId: cpId,
+        items: [
+          {
+            id: cpId,
+            version: 1,
+            type: 'original',
+            label: 'Bản gốc',
+            summary: 'Câu hỏi mới được thêm vào bộ đề',
+            timestamp: new Date().toISOString(),
+            snapshot: cloneQuestionSnapshot(newQ)
+          }
+        ]
+      }
+    });
+  };
+
+  const removeQuestion = (idx) => {
+    if (quiz.questions.length <= 1) {
+      setError('Bộ đề cần có ít nhất 1 câu hỏi.');
+      return;
+    }
+    setQuiz((prev) => ({
+      ...prev,
+      questions: prev.questions.filter((_, i) => i !== idx)
+    }));
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError('');
+    setSavedToast('');
+    try {
+      const res = await api.put(`/api/quizzes/${id}`, {
+        title: quiz.title,
+        description: quiz.description,
+        goalType: quiz.goalType,
+        roomTheme: quiz.roomTheme || 'default',
+        questions: quiz.questions.map((q) => {
+          const correctIdx = Number(q.correctIndex) || 0;
+          const normOpts = normalizeOptionsForEditor(q.options, correctIdx).map((o, oIdx) => ({
+            ...o,
+            isCorrect: oIdx === correctIdx
+          }));
+          return {
+            ...q,
+            options: normOpts,
+            timeLimitSec: Number(q.timeLimitSec) || 20,
+            revealDurationSec: Number(q.revealDurationSec) || 5,
+            correctIndex: correctIdx
+          };
+        })
+      });
+      setQuiz(res.quiz);
+      setSavedToast('Đã lưu bộ đề thành công!');
+      setTimeout(() => setSavedToast(''), 2500);
+      return true;
+    } catch (err) {
+      setError(err.message || 'Không thể lưu bộ đề.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOpenRoom = async () => {
+    const ok = await handleSave();
+    if (!ok) return;
+    setOpeningRoom(true);
+    try {
+      const res = await api.post('/api/rooms', { quizSetId: id });
+      navigate(`/host/${res.room.roomCode}`);
+    } catch (err) {
+      setError(err.message || 'Không thể mở phòng thi.');
+    } finally {
+      setOpeningRoom(false);
+    }
+  };
+
+  const togglePromptPanel = (qKey) => {
+    if (rewritingKey) return;
+    if (openPromptKey === qKey) {
+      setOpenPromptKey(null);
+      setRewritePrompt('');
+    } else {
+      setOpenPromptKey(qKey);
+      setRewritePrompt('');
+    }
+  };
+
+  const handleSubmitAiRewrite = async (idx, e) => {
+    e?.preventDefault();
+    const currentQ = quiz.questions[idx];
+    const qKey = getQKey(currentQ, idx);
+    const instruction = rewritePrompt.trim() || 'Viết lại câu hỏi và đáp án rõ ràng, hấp dẫn hơn';
+
+    setRewritingKey(qKey);
+    setOpenPromptKey(null);
+    setError('');
+
+    const beforeSnapshot = cloneQuestionSnapshot(currentQ);
+
+    try {
+      const res = await api.post('/api/ai/regenerate-question', {
+        quizId: id,
+        currentQuestion: beforeSnapshot,
+        instruction
+      });
+
+      const nextQ = {
+        ...currentQ,
+        ...res.question
+      };
+      const afterSnapshot = cloneQuestionSnapshot(nextQ);
+
+      // Update question immediately
+      updateQuestion(idx, afterSnapshot);
+
+      // Record checkpoint history
+      const existingEntry = historyMap[qKey] || {
+        activeId: `cp_init_${qKey}`,
+        items: [
+          {
+            id: `cp_init_${qKey}`,
+            version: 1,
+            type: 'original',
+            label: 'Bản gốc',
+            summary: 'Phiên bản trước khi dùng AI viết lại',
+            timestamp: new Date().toISOString(),
+            snapshot: beforeSnapshot
+          }
+        ]
+      };
+
+      const nextItems = [...existingEntry.items];
+      // If user manually edited before running AI, save a manual checkpoint right before AI rewrite so they can always revert to exact pre-AI state
+      const activeItem = nextItems.find((item) => item.id === existingEntry.activeId);
+      if (activeItem && JSON.stringify(activeItem.snapshot) !== JSON.stringify(beforeSnapshot)) {
+        const manualVer = nextItems.length + 1;
+        nextItems.unshift({
+          id: `cp_manual_${Date.now()}`,
+          version: manualVer,
+          type: 'manual',
+          label: `Sửa tay • v${manualVer}`,
+          summary: 'Bản chỉnh sửa thủ công trước khi gọi AI',
+          timestamp: new Date().toISOString(),
+          snapshot: beforeSnapshot
+        });
+      }
+
+      const aiVer = nextItems.length + 1;
+      const newCpId = `cp_ai_${Date.now()}`;
+      nextItems.unshift({
+        id: newCpId,
+        version: aiVer,
+        type: 'ai',
+        label: `AI viết lại • v${aiVer}`,
+        summary: summarizeChanges(beforeSnapshot, afterSnapshot, instruction),
+        timestamp: new Date().toISOString(),
+        snapshot: afterSnapshot
+      });
+
+      persistHistory({
+        ...historyMap,
+        [qKey]: {
+          activeId: newCpId,
+          items: nextItems
+        }
+      });
+      setRewritePrompt('');
+    } catch (err) {
+      setError(err.message || 'Không thể tạo lại câu hỏi bằng Gemini.');
+    } finally {
+      setRewritingKey(null);
+    }
+  };
+
+  const handleRestoreCheckpoint = (idx, qKey, checkpoint) => {
+    const currentQ = quiz.questions[idx];
+    const currentSnapshot = cloneQuestionSnapshot(currentQ);
+    const entry = historyMap[qKey];
+    if (!entry) return;
+
+    const nextItems = [...entry.items];
+    const activeItem = nextItems.find((item) => item.id === entry.activeId);
+    // Preserve unsaved manual edits before restoring another checkpoint
+    if (activeItem && JSON.stringify(activeItem.snapshot) !== JSON.stringify(currentSnapshot)) {
+      const manualVer = nextItems.length + 1;
+      nextItems.unshift({
+        id: `cp_manual_${Date.now()}`,
+        version: manualVer,
+        type: 'manual',
+        label: `Sửa tay • v${manualVer}`,
+        summary: 'Tự động lưu bản sửa tay trước khi khôi phục',
+        timestamp: new Date().toISOString(),
+        snapshot: currentSnapshot
+      });
+    }
+
+    updateQuestion(idx, cloneQuestionSnapshot(checkpoint.snapshot));
+    persistHistory({
+      ...historyMap,
+      [qKey]: {
+        activeId: checkpoint.id,
+        items: nextItems
+      }
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <div className="py-20 text-center text-sm text-slate-500">Đang tải bộ đề...</div>
+      </div>
+    );
+  }
+
+  if (!quiz) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <div className="max-w-xl mx-auto py-16 px-4 text-center space-y-4">
+          <div className="text-rose-600 font-bold">{error || 'Không tìm thấy bộ đề.'}</div>
+          <Link to="/dashboard" className="text-sm font-bold text-[#1C79C0] underline">
+            Quay lại Thư viện
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const totalSec = quiz.questions.reduce(
+    (acc, q) => acc + (Number(q.timeLimitSec) || 20) + (Number(q.revealDurationSec) || 5),
+    3
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <Navbar />
+
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1">
+        {/* Top Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-900"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Quay lại Thư viện
+          </Link>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {savedToast && (
+              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+                <CheckCircle2 className="w-4 h-4" />
+                {savedToast}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowExportModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:border-[#1C79C0] hover:text-[#1C79C0] text-slate-700 font-extrabold text-xs shadow-xs cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Tải đề thi (.zip)
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1C79C0] hover:bg-[#15629d] text-white font-extrabold text-xs shadow-sm cursor-pointer disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              {saving ? 'Đang lưu...' : 'Lưu bộ đề'}
+            </button>
+            <button
+              onClick={handleOpenRoom}
+              disabled={openingRoom || saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-xs shadow-sm cursor-pointer disabled:opacity-60"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              {openingRoom ? 'Đang mở phòng...' : 'Lưu & Mở phòng thi'}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm font-semibold text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {/* Quiz Metadata Card */}
+        <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-8">
+              <label className="block text-xs font-bold text-slate-600 mb-1">Tên bộ đề</label>
+              <input
+                type="text"
+                value={quiz.title}
+                onChange={(e) => setQuiz((p) => ({ ...p, title: e.target.value }))}
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+              />
+            </div>
+            <div className="md:col-span-4">
+              <label className="block text-xs font-bold text-slate-600 mb-1">Mục tiêu bộ đề</label>
+              <select
+                value={quiz.goalType}
+                onChange={(e) => setQuiz((p) => ({ ...p, goalType: e.target.value }))}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+              >
+                {Object.entries(GOAL_META).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Mô tả bộ đề</label>
+            <textarea
+              rows={2}
+              value={quiz.description}
+              onChange={(e) => setQuiz((p) => ({ ...p, description: e.target.value }))}
+              className="w-full px-4 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+            />
+          </div>
+
+          {/* Room Theme Picker */}
+          <div className="space-y-2 pt-1">
+            <label className="block text-xs font-bold text-slate-600">
+              Phong cách giao diện phòng thi (Host &amp; Thí sinh)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Default Theme */}
+              <button
+                type="button"
+                onClick={() => setQuiz((p) => ({ ...p, roomTheme: 'default' }))}
+                className={`text-left p-3.5 rounded-2xl border-2 transition flex items-center gap-3.5 cursor-pointer ${
+                  (quiz.roomTheme || 'default') === 'default'
+                    ? 'border-[#1C79C0] bg-blue-50/50 ring-2 ring-[#1C79C0]/20'
+                    : 'border-slate-200 hover:border-slate-300 bg-white'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#0E2841] to-[#1C79C0] border border-slate-700 flex items-center justify-center shrink-0 shadow-xs">
+                  <span className="w-3.5 h-3.5 rounded-full bg-[#EF8823]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                    Mặc định (Hội trường)
+                    {(quiz.roomTheme || 'default') === 'default' && (
+                      <CheckCircle2 className="w-4 h-4 text-[#1C79C0]" />
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Nền tối Dark Navy chuyên nghiệp, tương phản cao cho máy chiếu
+                  </div>
+                </div>
+              </button>
+
+              {/* Cute-alism Theme */}
+              <button
+                type="button"
+                onClick={() => setQuiz((p) => ({ ...p, roomTheme: 'cute-alism' }))}
+                className={`text-left p-3.5 rounded-2xl border-2 transition flex items-center gap-3.5 cursor-pointer ${
+                  quiz.roomTheme === 'cute-alism'
+                    ? 'border-[#2D2438] bg-[#FFF4F8] shadow-[3px_3px_0px_#2D2438]'
+                    : 'border-slate-200 hover:border-pink-300 bg-white'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-xl bg-[#FFF9F2] border-2 border-[#2D2438] shadow-[2px_2px_0px_#FF8FAB] flex items-center justify-center shrink-0">
+                  <span className="text-lg">🌸</span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-black text-[#2D2438] flex items-center gap-1.5">
+                    Cute-alism (Kawaii)
+                    {quiz.roomTheme === 'cute-alism' && (
+                      <CheckCircle2 className="w-4 h-4 text-[#E64980]" />
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Pastel tươi sáng, viền đậm tinh nghịch &amp; siêu dễ nhìn
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-bold text-slate-600">
+            <span className="px-3 py-1 rounded-full bg-blue-50 text-[#1C79C0]">
+              Tổng số câu: {quiz.questions.length} câu
+            </span>
+            <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-800 inline-flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5" />
+              Tổng thời lượng dự kiến: {formatDuration(totalSec)}
+            </span>
+          </div>
+        </section>
+
+        {/* Questions List with Right Checkpoint History Column */}
+        <div className="space-y-5">
+          {quiz.questions.map((q, idx) => {
+            const qKey = getQKey(q, idx);
+            const diff = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
+            const isPromptOpen = openPromptKey === qKey;
+            const isRewriting = rewritingKey === qKey;
+            const historyEntry = historyMap[qKey] || { activeId: null, items: [] };
+
+            return (
+              <div
+                key={qKey}
+                className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12"
+              >
+                {/* LEFT COLUMN: Question Editor */}
+                <div className="lg:col-span-8 p-5 sm:p-6 space-y-4 relative">
+                  {/* AI Pulse & Shimmer Processing Overlay */}
+                  {isRewriting && (
+                    <div className="absolute inset-0 z-20 bg-white/88 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-5">
+                      <div className="relative flex items-center justify-center w-20 h-20">
+                        <span className="absolute inset-0 rounded-full ai-orb-halo" />
+                        <span
+                          className="absolute inset-1 rounded-full ai-orb-halo"
+                          style={{ animationDelay: '0.65s' }}
+                        />
+                        <div className="relative w-14 h-14 rounded-full ai-orb-core flex items-center justify-center text-white">
+                          <Sparkles className="w-7 h-7 animate-pulse" />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 max-w-sm">
+                        <div className="text-base sm:text-lg font-black ai-shimmer-text tracking-tight">
+                          Gemini AI đang suy luận &amp; viết lại câu {idx + 1}...
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Hệ thống sẽ tự động lưu Checkpoint phiên bản cũ trước khi cập nhật kết quả mới.
+                        </p>
+                      </div>
+
+                      <div className="w-56 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
+                        <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#1C79C0] to-indigo-500 opacity-80" />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Card Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div className="flex items-center gap-2">
+                      <span className="px-3 py-1 rounded-xl bg-[#0E2841] text-white text-xs font-black">
+                        Câu {idx + 1}
+                      </span>
+                      <span className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${diff.className}`}>
+                        {diff.label}
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 text-[#EF8823] text-xs font-black">
+                        <Clock className="w-3.5 h-3.5" />
+                        {q.timeLimitSec}s
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => togglePromptPanel(qKey)}
+                        disabled={Boolean(rewritingKey)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
+                          isPromptOpen
+                            ? 'bg-[#1C79C0] text-white shadow-sm'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/70'
+                        }`}
+                      >
+                        <Wand2 className="w-3.5 h-3.5" />
+                        AI viết lại
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeQuestion(idx)}
+                        className="p-1.5 rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        title="Xóa câu này"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Inline AI Prompt Input Box */}
+                  {isPromptOpen && (
+                    <form
+                      onSubmit={(e) => handleSubmitAiRewrite(idx, e)}
+                      className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/80 via-white to-indigo-50/60 p-4 space-y-3 shadow-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#0E2841]">
+                          <Sparkles className="w-4 h-4 text-[#1C79C0]" />
+                          Nhập yêu cầu cho Gemini viết lại Câu {idx + 1}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setOpenPromptKey(null)}
+                          className="p-1 rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        autoFocus
+                        value={rewritePrompt}
+                        onChange={(e) => setRewritePrompt(e.target.value)}
+                        placeholder="VD: Giữ nguyên câu hỏi nhưng viết lại 3 đáp án nhiễu hợp lý hơn, khó phân biệt hơn..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1C79C0] resize-none"
+                      />
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_REWRITE_PROMPTS.map((qp, qIdx) => (
+                          <button
+                            key={qIdx}
+                            type="button"
+                            onClick={() => setRewritePrompt(qp)}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#1C79C0] hover:text-[#1C79C0] text-[11px] font-semibold text-slate-600 transition cursor-pointer"
+                          >
+                            {qp}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setOpenPromptKey(null)}
+                          className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          Gửi lệnh AI viết lại
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Question text */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                      Nội dung câu hỏi
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={q.question}
+                      onChange={(e) => updateQuestion(idx, { question: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                    />
+                  </div>
+
+                  {/* Per-question Metadata & Timer */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        Thời lượng trả lời (giây)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={180}
+                        value={q.timeLimitSec}
+                        onChange={(e) =>
+                          updateQuestion(idx, { timeLimitSec: Number(e.target.value) || 20 })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-orange-300 bg-orange-50/40 text-sm font-black text-[#EF8823] focus:outline-none focus:ring-2 focus:ring-[#EF8823]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">Độ khó</label>
+                      <select
+                        value={q.difficulty}
+                        onChange={(e) => updateQuestion(idx, { difficulty: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                      >
+                        <option value="easy">Dễ (12–15s)</option>
+                        <option value="medium">Trung bình (20–25s)</option>
+                        <option value="hard">Khó (30–45s)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        Nguồn (Slide / Trang / Sheet)
+                      </label>
+                      <input
+                        type="text"
+                        value={q.sourceRef}
+                        onChange={(e) => updateQuestion(idx, { sourceRef: e.target.value })}
+                        placeholder="VD: Slide 6"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        Chủ đề / Phần
+                      </label>
+                      <input
+                        type="text"
+                        value={q.section}
+                        onChange={(e) => updateQuestion(idx, { section: e.target.value })}
+                        placeholder="VD: Phần 01"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Options */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                      <span>Các phương án trả lời (tự động đảo thứ tự theo từng thí sinh khi thi)</span>
+                      <span className="text-[10px] text-slate-400">
+                        Bấm <Pin className="w-3 h-3 inline -mt-0.5" /> để ghim đáp án luôn nằm cuối
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {normalizeOptionsForEditor(q.options, q.correctIndex).map((opt, optIdx) => {
+                        const isCorrect = Number(q.correctIndex) === optIdx;
+                        const letter = String.fromCharCode(65 + optIdx);
+                        return (
+                          <div
+                            key={opt.id || optIdx}
+                            className={`flex items-center gap-2 p-2 rounded-xl border transition ${
+                              isCorrect
+                                ? 'border-emerald-400 bg-emerald-50/70'
+                                : 'border-slate-200 bg-slate-50/50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setCorrectOption(idx, optIdx)}
+                              className={`w-7 h-7 rounded-lg text-xs font-black shrink-0 cursor-pointer transition ${
+                                isCorrect
+                                  ? 'bg-[#00B050] text-white'
+                                  : 'bg-white border border-slate-300 text-slate-600 hover:border-[#00B050]'
+                              }`}
+                              title="Đặt làm đáp án đúng"
+                            >
+                              {letter}
+                            </button>
+                            <input
+                              type="text"
+                              value={opt.text}
+                              onChange={(e) => updateOptionText(idx, optIdx, e.target.value)}
+                              className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => toggleOptionPin(idx, optIdx)}
+                              className={`p-1.5 rounded-lg shrink-0 transition cursor-pointer ${
+                                opt.pinToBottom
+                                  ? 'bg-amber-100 text-amber-700 border border-amber-300'
+                                  : 'text-slate-300 hover:text-slate-600 hover:bg-slate-200/60'
+                              }`}
+                              title={
+                                opt.pinToBottom
+                                  ? 'Đang ghim ở vị trí cuối (không bị đảo lên trên)'
+                                  : 'Ghim đáp án này luôn nằm cuối cùng khi đảo đề'
+                              }
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Explanation */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                      Giải thích đáp án (hiển thị ở Pha Công Bố)
+                    </label>
+                    <input
+                      type="text"
+                      value={q.explanation}
+                      onChange={(e) => updateQuestion(idx, { explanation: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                    />
+                  </div>
+                </div>
+
+                {/* RIGHT COLUMN: Checkpoint & Change History */}
+                <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/75 p-4 sm:p-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                      <History className="w-4 h-4 text-[#1C79C0]" />
+                      Lịch sử thay đổi
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-[10px] font-extrabold text-slate-600">
+                      {historyEntry.items.length} bản
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                    {historyEntry.items.map((cp) => {
+                      const isActive = cp.id === historyEntry.activeId;
+                      return (
+                        <div
+                          key={cp.id}
+                          className={`rounded-2xl p-3 border transition space-y-2 ${
+                            isActive
+                              ? 'bg-white border-[#1C79C0] shadow-xs ring-1 ring-[#1C79C0]/20'
+                              : 'bg-white/70 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                                cp.type === 'ai'
+                                  ? 'bg-blue-100 text-[#1C79C0]'
+                                  : cp.type === 'manual'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {cp.label}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-400">
+                              {formatCheckpointTime(cp.timestamp)}
+                            </span>
+                          </div>
+
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
+                            {cp.summary}
+                          </p>
+
+                          <div className="flex items-center justify-between pt-0.5">
+                            {isActive ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-600">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Đang sử dụng
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleRestoreCheckpoint(idx, qKey, cp)}
+                                disabled={isRewriting}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-[#1C79C0] text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Khôi phục bản này
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </aside>
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={addQuestion}
+          className="w-full py-3.5 rounded-2xl border-2 border-dashed border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40 text-slate-600 hover:text-[#1C79C0] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+        >
+          <Plus className="w-5 h-5" />
+          Thêm câu hỏi mới
+        </button>
+      </main>
+
+      {showExportModal && quiz && (
+        <ExportExamModal quiz={quiz} onClose={() => setShowExportModal(false)} />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,168 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.pulse-ring {
+  animation: pulseRing 1.5s infinite;
+}
+
+@keyframes pulseRing {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 136, 35, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 18px rgba(239, 136, 35, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 136, 35, 0);
+  }
+}
+
+/* ==================== AI PULSE & SHIMMER ==================== */
+@keyframes aiOrbGlow {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 0 0 rgba(28, 121, 192, 0.45),
+      0 0 24px 4px rgba(56, 189, 248, 0.45);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow:
+      0 0 0 14px rgba(28, 121, 192, 0),
+      0 0 36px 10px rgba(99, 102, 241, 0.55);
+  }
+}
+
+@keyframes aiOrbHalo {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes aiTextShimmer {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: -200% center;
+  }
+}
+
+@keyframes aiSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.ai-orb-core {
+  background: radial-gradient(circle at 30% 30%, #38bdf8 0%, #1c79c0 55%, #4f46e5 100%);
+  animation: aiOrbGlow 2s ease-in-out infinite;
+}
+
+.ai-orb-halo {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.4) 0%, rgba(99, 102, 241, 0.15) 60%, transparent 75%);
+  animation: aiOrbHalo 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.ai-shimmer-text {
+  background: linear-gradient(
+    110deg,
+    #0e2841 0%,
+    #1c79c0 35%,
+    #7dd3fc 48%,
+    #ffffff 50%,
+    #7dd3fc 52%,
+    #4f46e5 65%,
+    #0e2841 100%
+  );
+  background-size: 250% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiTextShimmer 2.4s linear infinite;
+}
+
+.ai-sweep-bar {
+  position: relative;
+  overflow: hidden;
+}
+
+.ai-sweep-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+  animation: aiSweep 1.8s ease-in-out infinite;
+}
+
+/* ==================== CUTE-ALISM (KAWAII MEETS UTILITY) ==================== */
+.cute-canvas {
+  background-color: #fff9f2;
+  background-image:
+    radial-gradient(rgba(255, 143, 171, 0.24) 1.6px, transparent 1.6px),
+    radial-gradient(rgba(144, 224, 239, 0.26) 1.6px, transparent 1.6px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+  color: #2d2438;
+}
+
+.cute-card {
+  background: #ffffff;
+  border: 2.5px solid #2d2438;
+  box-shadow: 5px 5px 0px #2d2438;
+}
+
+.cute-card-soft {
+  background: #fff4f8;
+  border: 2.5px solid #2d2438;
+  box-shadow: 5px 5px 0px #ff8fab;
+}
+
+.cute-btn {
+  border: 2.5px solid #2d2438;
+  box-shadow: 3px 3px 0px #2d2438;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 150ms ease;
+}
+
+.cute-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #2d2438;
+}
+
+.cute-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #2d2438;
+}
+
+.cute-pill {
+  border: 2px solid #2d2438;
+  box-shadow: 2px 2px 0px #2d2438;
+}
+
+@keyframes cuteFloat {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(3deg); }
+}
+
+.cute-float {
+  animation: cuteFloat 2.8s ease-in-out infinite;
+}
+

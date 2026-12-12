@@ -1,0 +1,82 @@
+async function request(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: 'include',
+    headers: {
+      ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(options.headers || {})
+    },
+    ...options
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await res.json()
+    : await res.text();
+
+  if (!res.ok) {
+    const msg = (data && data.error) || (typeof data === 'string' && data) || `Lỗi HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+export const api = {
+  get: (url) => request(url, { method: 'GET' }),
+  post: (url, body) =>
+    request(url, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {})
+    }),
+  put: (url, body) =>
+    request(url, {
+      method: 'PUT',
+      body: JSON.stringify(body ?? {})
+    }),
+  del: (url) => request(url, { method: 'DELETE' }),
+  upload: (url, formData) =>
+    request(url, {
+      method: 'POST',
+      body: formData
+    })
+};
+
+export function formatDuration(seconds) {
+  const sec = Math.max(0, Math.round(Number(seconds) || 0));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m === 0) return `${s} giây`;
+  if (s === 0) return `${m} phút`;
+  return `${m} phút ${s} giây`;
+}
+
+export const GOAL_META = {
+  icebreaker: {
+    label: 'Khởi động nhanh',
+    badgeClass: 'bg-sky-100 text-sky-800 border-sky-200',
+    desc: 'Nhịp độ nhanh, khuấy động không khí'
+  },
+  minigame: {
+    label: 'Mini-game Hội trường',
+    badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+    desc: 'Cân bằng tốc độ & kiến thức trọng tâm'
+  },
+  assessment: {
+    label: 'Đánh giá chuyên sâu',
+    badgeClass: 'bg-purple-100 text-purple-800 border-purple-200',
+    desc: 'Câu hỏi tình huống, phân tích & ôn tập'
+  },
+  custom_prompt: {
+    label: 'Theo Prompt riêng',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    desc: 'Thiết kế bám sát yêu cầu tùy chỉnh'
+  }
+};
+
+export const DIFFICULTY_META = {
+  easy: { label: 'Dễ', className: 'bg-emerald-100 text-emerald-800' },
+  medium: { label: 'Trung bình', className: 'bg-amber-100 text-amber-800' },
+  hard: { label: 'Khó', className: 'bg-rose-100 text-rose-800' }
+};

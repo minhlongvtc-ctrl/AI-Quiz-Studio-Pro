@@ -3,10 +3,18 @@ services:
     name: dat-secc-quiz-server
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install && npm --prefix client install && npm --prefix client run build
     startCommand: npm start
     healthCheckPath: /healthz
     autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash
+      - key: GEMINI_THINKING_LEVEL
+        value: MEDIUM

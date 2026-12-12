@@ -4,13 +4,30 @@
   "description": "DAT Group Smart Factory Quiz Server cho Khoa Kỹ thuật Điện tử 2, Học viện Công nghệ Bưu chính Viễn thông cơ sở TP.HCM (PTIT HCM) - Quét QR, phòng chờ đồng bộ, chấm điểm tốc độ & bảng xếp hạng trực tuyến",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev:server": "node --watch server.js",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "install:all": "npm install && npm --prefix client install"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.5.0"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "docx": "^9.16.2",
+    "dotenv": "^18.0.10",
     "express": "^4.21.1",
-    "qrcode": "^1.5.4"
+    "fast-xml-parser": "^5.12.1",
+    "jsonwebtoken": "^9.0.3",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5",
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5",
+    "zod": "^4.6.7"
   }
 }

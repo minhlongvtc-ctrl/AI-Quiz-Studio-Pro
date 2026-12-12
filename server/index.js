@@ -1,0 +1,98 @@
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const path = require('path');
+const fs = require('fs');
+const env = require('./config/env');
+const { attachUser } = require('./middleware/auth');
+const roomMgr = require('./services/roomManager');
+
+const authRoutes = require('./routes/auth.routes');
+const documentsRoutes = require('./routes/documents.routes');
+const aiRoutes = require('./routes/ai.routes');
+const quizzesRoutes = require('./routes/quizzes.routes');
+const roomsRoutes = require('./routes/rooms.routes');
+
+const app = express();
+app.set('trust proxy', 1);
+
+app.use(express.json({ limit: '5mb' }));
+app.use(cookieParser());
+app.use(attachUser);
+
+// Bảo mật & Chống công cụ tìm kiếm lập chỉ mục (Anti-Indexing)
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+  if (req.path.startsWith('/api/')) {
+    // Mặc định cấm cache công cộng cho toàn bộ API (các endpoint đọc riêng tư sẽ ghi đè bằng private + ETag)
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
+  next();
+});
+
+// robots.txt chặn bot tìm kiếm truy cập các đường dẫn tài liệu / phòng thi
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain');
+  res.send(
+    [
+      'User-agent: *',
+      'Disallow: /api/',
+      'Disallow: /studio',
+      'Disallow: /import',
+      'Disallow: /quizzes/',
+      'Disallow: /dashboard',
+      'Disallow: /host/',
+      'Disallow: /play/'
+    ].join('\n')
+  );
+});
+
+// Healthcheck
+app.get('/healthz', (req, res) => {
+  res.json({ ok: true, service: 'ai-quiz-studio', hasGeminiKey: Boolean(env.GEMINI_API_KEY) });
+});
+
+// API Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/documents', documentsRoutes);
+app.use('/api/ai', aiRoutes);
+app.use('/api/quizzes', quizzesRoutes);
+app.use('/api/rooms', roomsRoutes);
+
+// Serve built React Frontend (client/dist)
+const clientDistDir = path.join(env.ROOT_DIR, 'client', 'dist');
+if (fs.existsSync(clientDistDir)) {
+  app.use(express.static(clientDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    return res.sendFile(path.join(clientDistDir, 'index.html'));
+  });
+} else {
+  app.get('/', (req, res) => {
+    res.send(
+      '<h1>AI Quiz Studio Backend đang chạy!</h1><p>Chưa build frontend (<code>client/dist</code>). Hãy chạy <code>npm run build</code> hoặc mở Vite dev server.</p>'
+    );
+  });
+}
+
+// Global error handler
+app.use((err, req, res, _next) => {
+  console.error('Unhandled API error:', err);
+  res.status(err.statusCode || 500).json({ error: err.message || 'Lỗi máy chủ nội bộ.' });
+});
+
+app.listen(env.PORT, '0.0.0.0', () => {
+  const ip = roomMgr.getLocalIPv4();
+  const publicBase = roomMgr.normalizeBaseUrl(env.PUBLIC_URL || env.RENDER_EXTERNAL_URL);
+  console.log('\n======================================================');
+  console.log('  AI QUIZ STUDIO & LIVE QUIZ SERVER');
+  console.log('======================================================');
+  console.log(`  Local Webapp   : http://localhost:${env.PORT}`);
+  console.log(`  LAN Network    : http://${ip}:${env.PORT}`);
+  console.log(`  Gemini API Key : ${env.GEMINI_API_KEY ? 'Configured (' + env.GEMINI_MODEL + ')' : 'Not set in .env (can set in Studio UI)'}`);
+  if (publicBase) {
+    console.log(`  Public URL     : ${publicBase}`);
+  }
+  console.log('======================================================\n');
+});

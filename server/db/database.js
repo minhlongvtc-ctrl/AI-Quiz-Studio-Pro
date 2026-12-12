@@ -1,0 +1,254 @@
+const { DatabaseSync } = require('node:sqlite');
+const crypto = require('crypto');
+const env = require('../config/env');
+const { DEFAULT_TEMPLATE_QUIZ } = require('./seedData');
+const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+
+const db = new DatabaseSync(env.DB_PATH);
+
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    file_type TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    unit_count INTEGER NOT NULL DEFAULT 0,
+    unit_label TEXT NOT NULL DEFAULT 'Mục',
+    extracted_markdown TEXT NOT NULL,
+    summary_markdown TEXT NOT NULL,
+    outline_json TEXT NOT NULL DEFAULT '[]',
+    char_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_proposals (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    document_ids_json TEXT NOT NULL,
+    user_prompt TEXT NOT NULL,
+    proposals_json TEXT NOT NULL,
+    model_used TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS quiz_sets (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    source_proposal_id TEXT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    goal_type TEXT NOT NULL DEFAULT 'minigame',
+    total_questions INTEGER NOT NULL DEFAULT 0,
+    estimated_duration_sec INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ready',
+    is_template INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    quiz_set_id TEXT NOT NULL,
+    order_index INTEGER NOT NULL,
+    section TEXT NOT NULL DEFAULT '',
+    source_ref TEXT NOT NULL DEFAULT '',
+    difficulty TEXT NOT NULL DEFAULT 'medium',
+    time_limit_sec INTEGER NOT NULL DEFAULT 20,
+    reveal_duration_sec INTEGER NOT NULL DEFAULT 5,
+    question_text TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    correct_index INTEGER NOT NULL,
+    explanation TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (quiz_set_id) REFERENCES quiz_sets(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS quiz_sessions (
+    id TEXT PRIMARY KEY,
+    room_code TEXT UNIQUE NOT NULL,
+    host_user_id TEXT NOT NULL,
+    quiz_set_id TEXT,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'WAITING',
+    custom_base_url TEXT NOT NULL DEFAULT '',
+    snapshot_json TEXT NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (host_user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS session_participants (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    student_code TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    total_questions INTEGER NOT NULL DEFAULT 0,
+    total_time_sec REAL NOT NULL DEFAULT 0,
+    submitted INTEGER NOT NULL DEFAULT 0,
+    joined_order INTEGER NOT NULL DEFAULT 1,
+    joined_at TEXT NOT NULL,
+    finished_at TEXT,
+    UNIQUE(session_id, student_code),
+    FOREIGN KEY (session_id) REFERENCES quiz_sessions(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS participant_answers (
+    id TEXT PRIMARY KEY,
+    participant_id TEXT NOT NULL,
+    question_index INTEGER NOT NULL,
+    selected_index INTEGER NOT NULL,
+    is_correct INTEGER NOT NULL DEFAULT 0,
+    spent_sec REAL NOT NULL DEFAULT 0,
+    earned_score INTEGER NOT NULL DEFAULT 0,
+    answered_at TEXT NOT NULL,
+    UNIQUE(participant_id, question_index),
+    FOREIGN KEY (participant_id) REFERENCES session_participants(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id);
+  CREATE INDEX IF NOT EXISTS idx_quiz_sets_user ON quiz_sets(user_id);
+  CREATE INDEX IF NOT EXISTS idx_questions_quiz ON questions(quiz_set_id, order_index);
+  CREATE INDEX IF NOT EXISTS idx_sessions_host ON quiz_sessions(host_user_id);
+  CREATE INDEX IF NOT EXISTS idx_sessions_room ON quiz_sessions(room_code);
+  CREATE INDEX IF NOT EXISTS idx_participants_session ON session_participants(session_id);
+`);
+
+// Safe migration: add room_theme column to quiz_sets if missing
+try {
+  const cols = db.prepare('PRAGMA table_info(quiz_sets)').all();
+  if (!cols.some((c) => c.name === 'room_theme')) {
+    db.exec("ALTER TABLE quiz_sets ADD COLUMN room_theme TEXT NOT NULL DEFAULT 'default';");
+  }
+} catch (err) {
+  console.error('Migration room_theme warning:', err.message);
+}
+
+// Safe migration: add ID-based columns to participant_answers
+try {
+  const ansCols = db.prepare('PRAGMA table_info(participant_answers)').all();
+  if (!ansCols.some((c) => c.name === 'question_id')) {
+    db.exec("ALTER TABLE participant_answers ADD COLUMN question_id TEXT NOT NULL DEFAULT '';");
+  }
+  if (!ansCols.some((c) => c.name === 'selected_option_id')) {
+    db.exec("ALTER TABLE participant_answers ADD COLUMN selected_option_id TEXT NOT NULL DEFAULT '';");
+  }
+} catch (err) {
+  console.error('Migration participant_answers warning:', err.message);
+}
+
+// Safe migration: add SHA-256 content_hash and ai_summarized cache columns to documents
+try {
+  const docCols = db.prepare('PRAGMA table_info(documents)').all();
+  if (!docCols.some((c) => c.name === 'content_hash')) {
+    db.exec("ALTER TABLE documents ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';");
+  }
+  if (!docCols.some((c) => c.name === 'ai_summarized')) {
+    db.exec('ALTER TABLE documents ADD COLUMN ai_summarized INTEGER NOT NULL DEFAULT 0;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_documents_user_hash ON documents(user_id, content_hash);');
+} catch (err) {
+  console.error('Migration documents cache columns warning:', err.message);
+}
+
+// Safe migration: convert legacy string[] options_json into ID-based [{ id, text, isCorrect, pinToBottom }]
+try {
+  const rows = db.prepare('SELECT id, options_json, correct_index FROM questions').all();
+  const updateStmt = db.prepare('UPDATE questions SET options_json = ? WHERE id = ?');
+  for (const r of rows) {
+    let parsed;
+    try {
+      parsed = JSON.parse(r.options_json || '[]');
+    } catch {
+      continue;
+    }
+    if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === 'string') {
+      const normalized = normalizeQuestionOptions(parsed, r.correct_index, r.id);
+      updateStmt.run(JSON.stringify(normalized), r.id);
+    }
+  }
+} catch (err) {
+  console.error('Migration options_json warning:', err.message);
+}
+
+function newId(prefix) {
+  return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function computeEstimatedDuration(questions) {
+  return questions.reduce(
+    (sum, q) => sum + (Number(q.timeLimitSec) || 20) + (Number(q.revealDurationSec) || 5),
+    env.PREPARE_DURATION_SEC
+  );
+}
+
+function seedDefaultTemplateQuiz(userId) {
+  const now = new Date().toISOString();
+  const quizId = newId('quiz');
+  const totalQuestions = DEFAULT_TEMPLATE_QUIZ.questions.length;
+  const estSec = computeEstimatedDuration(DEFAULT_TEMPLATE_QUIZ.questions);
+
+  db.prepare(
+    `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'ready', 1, ?, ?)`
+  ).run(
+    quizId,
+    userId,
+    DEFAULT_TEMPLATE_QUIZ.title,
+    DEFAULT_TEMPLATE_QUIZ.description,
+    DEFAULT_TEMPLATE_QUIZ.goalType,
+    totalQuestions,
+    estSec,
+    now,
+    now
+  );
+
+  const insertQ = db.prepare(
+    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  DEFAULT_TEMPLATE_QUIZ.questions.forEach((q, idx) => {
+    const qId = newId('q');
+    const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
+    insertQ.run(
+      qId,
+      quizId,
+      idx,
+      q.section || '',
+      q.sourceRef || '',
+      q.difficulty || 'medium',
+      Number(q.timeLimitSec) || 20,
+      Number(q.revealDurationSec) || 5,
+      q.question,
+      JSON.stringify(normalizedOpts),
+      Number(q.correctIndex),
+      q.explanation || ''
+    );
+  });
+
+  return quizId;
+}
+
+module.exports = {
+  db,
+  newId,
+  computeEstimatedDuration,
+  seedDefaultTemplateQuiz
+};

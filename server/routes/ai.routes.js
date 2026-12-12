@@ -1,0 +1,315 @@
+const express = require('express');
+const { z } = require('zod');
+const env = require('../config/env');
+const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { requireAuth } = require('../middleware/auth');
+const aiService = require('../services/aiService');
+const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+
+const router = express.Router();
+
+// Trạng thái cấu hình AI (không lộ API key)
+router.get('/config', requireAuth, (req, res) => {
+  res.json({
+    ok: true,
+    hasServerApiKey: Boolean(env.GEMINI_API_KEY),
+    defaultModel: env.GEMINI_MODEL,
+    defaultThinkingLevel: env.GEMINI_THINKING_LEVEL,
+    availableModels: aiService.ALLOWED_MODELS,
+    availableThinkingLevels: aiService.ALLOWED_THINKING_LEVELS
+  });
+});
+
+// Tóm tắt sâu 1 tài liệu bằng Gemini -> lưu lại dưới dạng Markdown tiết kiệm token (có cache tránh gọi trùng)
+router.post('/summarize-document', requireAuth, async (req, res) => {
+  try {
+    const { documentId, force, apiKey, model, thinkingLevel } = req.body || {};
+    if (!documentId) {
+      return res.status(400).json({ error: 'Thiếu documentId.' });
+    }
+    const doc = db
+      .prepare('SELECT * FROM documents WHERE id = ? AND user_id = ?')
+      .get(documentId, req.user.id);
+    if (!doc) {
+      return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
+    }
+
+    // Cache hit: nếu tài liệu đã được Gemini tóm tắt Markdown trước đó -> trả ngay (0 token)
+    if (doc.ai_summarized === 1 && !force && doc.summary_markdown) {
+      return res.json({
+        ok: true,
+        cacheHit: true,
+        documentId: doc.id,
+        summaryMarkdown: doc.summary_markdown,
+        originalChars: doc.char_count,
+        summaryChars: doc.summary_markdown.length,
+        savedPercent:
+          doc.char_count > 0
+            ? Math.max(0, Math.round((1 - doc.summary_markdown.length / doc.char_count) * 100))
+            : 0,
+        modelUsed: 'cache'
+      });
+    }
+
+    const result = await aiService.summarizeDocumentMarkdown({
+      originalName: doc.original_name,
+      extractedMarkdown: doc.extracted_markdown,
+      apiKey,
+      model,
+      thinkingLevel
+    });
+
+    db.prepare('UPDATE documents SET summary_markdown = ?, ai_summarized = 1 WHERE id = ?').run(
+      result.summaryMarkdown,
+      doc.id
+    );
+
+    return res.json({
+      ok: true,
+      cacheHit: false,
+      documentId: doc.id,
+      summaryMarkdown: result.summaryMarkdown,
+      originalChars: doc.char_count,
+      summaryChars: result.summaryMarkdown.length,
+      savedPercent:
+        doc.char_count > 0
+          ? Math.max(0, Math.round((1 - result.summaryMarkdown.length / doc.char_count) * 100))
+          : 0,
+      modelUsed: result.modelUsed
+    });
+  } catch (err) {
+    console.error('Summarize error:', err);
+    return res.status(err.statusCode || 500).json({ error: err.message || 'Lỗi tóm tắt tài liệu bằng Gemini.' });
+  }
+});
+
+// Bước 1: Phân tích tài liệu + Prompt -> Đề xuất 3-4 phương án bộ đề theo các mục tiêu khác nhau
+const proposeSchema = z.object({
+  documentIds: z.array(z.string().min(1)).min(1, 'Vui lòng chọn ít nhất 1 tài liệu.'),
+  prompt: z.string().max(2000).optional().default(''),
+  apiKey: z.string().optional(),
+  model: z.string().optional(),
+  thinkingLevel: z.string().optional()
+});
+
+router.post('/propose-sets', requireAuth, async (req, res) => {
+  try {
+    const parsed = proposeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu yêu cầu không hợp lệ.' });
+    }
+
+    const { documentIds, prompt, apiKey, model, thinkingLevel } = parsed.data;
+    const placeholders = documentIds.map(() => '?').join(',');
+    const docs = db
+      .prepare(`SELECT * FROM documents WHERE user_id = ? AND id IN (${placeholders})`)
+      .all(req.user.id, ...documentIds);
+
+    if (docs.length === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy tài liệu đã chọn.' });
+    }
+
+    const result = await aiService.proposeQuizSets({
+      documents: docs,
+      userPrompt: prompt,
+      apiKey,
+      model,
+      thinkingLevel
+    });
+
+    const proposalId = newId('prop');
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO ai_proposals (id, user_id, document_ids_json, user_prompt, proposals_json, model_used, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      proposalId,
+      req.user.id,
+      JSON.stringify(docs.map((d) => d.id)),
+      prompt,
+      JSON.stringify({ documentOverview: result.documentOverview, proposals: result.proposals }),
+      result.modelUsed,
+      now
+    );
+
+    return res.json({
+      ok: true,
+      proposalId,
+      documentOverview: result.documentOverview,
+      proposals: result.proposals,
+      modelUsed: result.modelUsed
+    });
+  } catch (err) {
+    console.error('Propose sets error:', err);
+    return res.status(err.statusCode || 500).json({
+      error: err.message || 'Không thể phân tích tài liệu và đề xuất bộ đề.'
+    });
+  }
+});
+
+// Bước 2: Chọn 1 phương án đề xuất -> Sinh bộ đề chi tiết & lưu vào thư viện
+const generateSchema = z.object({
+  proposalId: z.string().min(1),
+  selectedKey: z.string().min(1),
+  questionCount: z.number().int().min(3).max(40).optional(),
+  extraPrompt: z.string().max(1000).optional(),
+  apiKey: z.string().optional(),
+  model: z.string().optional(),
+  thinkingLevel: z.string().optional()
+});
+
+router.post('/generate-quiz', requireAuth, async (req, res) => {
+  try {
+    const parsed = generateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Thiếu thông tin phương án.' });
+    }
+
+    const { proposalId, selectedKey, questionCount, extraPrompt, apiKey, model, thinkingLevel } = parsed.data;
+    const propRow = db
+      .prepare('SELECT * FROM ai_proposals WHERE id = ? AND user_id = ?')
+      .get(proposalId, req.user.id);
+
+    if (!propRow) {
+      return res.status(404).json({ error: 'Không tìm thấy phiên đề xuất AI.' });
+    }
+
+    const storedPayload = JSON.parse(propRow.proposals_json || '{}');
+    const selectedProposal = (storedPayload.proposals || []).find((p) => p.key === selectedKey);
+    if (!selectedProposal) {
+      return res.status(404).json({ error: 'Không tìm thấy phương án bộ đề đã chọn.' });
+    }
+
+    const docIds = JSON.parse(propRow.document_ids_json || '[]');
+    const placeholders = docIds.map(() => '?').join(',');
+    const docs = docIds.length
+      ? db
+          .prepare(`SELECT * FROM documents WHERE user_id = ? AND id IN (${placeholders})`)
+          .all(req.user.id, ...docIds)
+      : [];
+
+    if (docs.length === 0) {
+      return res.status(404).json({ error: 'Tài liệu nguồn của đề xuất này đã bị xóa.' });
+    }
+
+    const generated = await aiService.generateQuizFromProposal({
+      documents: docs,
+      userPrompt: propRow.user_prompt,
+      selectedProposal,
+      customOverrides: { questionCount, extraPrompt },
+      apiKey,
+      model,
+      thinkingLevel
+    });
+
+    const quizId = newId('quiz');
+    const now = new Date().toISOString();
+    const estSec = computeEstimatedDuration(generated.questions);
+
+    db.prepare(
+      `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', 0, ?, ?)`
+    ).run(
+      quizId,
+      req.user.id,
+      proposalId,
+      generated.title,
+      generated.description || selectedProposal.rationale,
+      generated.goalType || selectedProposal.goalType,
+      generated.questions.length,
+      estSec,
+      now,
+      now
+    );
+
+    const insertQ = db.prepare(
+      `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const savedQuestions = generated.questions.map((q, idx) => {
+      const qId = newId('q');
+      const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
+      insertQ.run(
+        qId,
+        quizId,
+        idx,
+        q.section || '',
+        q.sourceRef || '',
+        q.difficulty || 'medium',
+        Number(q.timeLimitSec) || 20,
+        Number(q.revealDurationSec) || 5,
+        q.question,
+        JSON.stringify(normalizedOpts),
+        Number(q.correctIndex),
+        q.explanation || ''
+      );
+      return { id: qId, orderIndex: idx, ...q, options: normalizedOpts };
+    });
+
+    return res.status(201).json({
+      ok: true,
+      quiz: {
+        id: quizId,
+        title: generated.title,
+        description: generated.description || selectedProposal.rationale,
+        goalType: generated.goalType || selectedProposal.goalType,
+        totalQuestions: savedQuestions.length,
+        estimatedDurationSec: estSec,
+        questions: savedQuestions
+      },
+      modelUsed: generated.modelUsed
+    });
+  } catch (err) {
+    console.error('Generate quiz error:', err);
+    return res.status(err.statusCode || 500).json({
+      error: err.message || 'Không thể sinh bộ đề từ Gemini.'
+    });
+  }
+});
+
+// Tạo lại 1 câu hỏi trong Editor
+router.post('/regenerate-question', requireAuth, async (req, res) => {
+  try {
+    const { currentQuestion, instruction, quizId, apiKey, model, thinkingLevel } = req.body || {};
+    if (!currentQuestion) {
+      return res.status(400).json({ error: 'Thiếu dữ liệu câu hỏi hiện tại.' });
+    }
+
+    let contextMarkdown = '';
+    if (quizId) {
+      const quiz = db
+        .prepare('SELECT source_proposal_id FROM quiz_sets WHERE id = ? AND user_id = ?')
+        .get(quizId, req.user.id);
+      if (quiz?.source_proposal_id) {
+        const prop = db
+          .prepare('SELECT document_ids_json FROM ai_proposals WHERE id = ?')
+          .get(quiz.source_proposal_id);
+        const docIds = JSON.parse(prop?.document_ids_json || '[]');
+        if (docIds.length > 0) {
+          const placeholders = docIds.map(() => '?').join(',');
+          const docs = db
+            .prepare(`SELECT summary_markdown FROM documents WHERE id IN (${placeholders})`)
+            .all(...docIds);
+          contextMarkdown = docs.map((d) => d.summary_markdown).join('\n\n');
+        }
+      }
+    }
+
+    const result = await aiService.regenerateSingleQuestion({
+      currentQuestion,
+      instruction,
+      contextMarkdown,
+      apiKey,
+      model,
+      thinkingLevel
+    });
+
+    return res.json({ ok: true, question: result.question, modelUsed: result.modelUsed });
+  } catch (err) {
+    console.error('Regenerate question error:', err);
+    return res.status(err.statusCode || 500).json({ error: err.message || 'Không thể tạo lại câu hỏi.' });
+  }
+});
+
+module.exports = router;

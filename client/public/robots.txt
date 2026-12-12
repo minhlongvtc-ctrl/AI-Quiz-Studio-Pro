@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /api/
+Disallow: /studio
+Disallow: /import
+Disallow: /quizzes/
+Disallow: /dashboard
+Disallow: /host/
+Disallow: /play/
