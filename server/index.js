@@ -11,6 +11,8 @@ const documentsRoutes = require('./routes/documents.routes');
 const aiRoutes = require('./routes/ai.routes');
 const quizzesRoutes = require('./routes/quizzes.routes');
 const roomsRoutes = require('./routes/rooms.routes');
+const mediaRoutes = require('./routes/media.routes');
+const primaryExamsRoutes = require('./routes/primaryExams.routes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -42,6 +44,7 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /import',
       'Disallow: /quizzes/',
       'Disallow: /dashboard',
+      'Disallow: /primary-studio',
       'Disallow: /host/',
       'Disallow: /play/'
     ].join('\n')
@@ -59,6 +62,8 @@ app.use('/api/documents', documentsRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/quizzes', quizzesRoutes);
 app.use('/api/rooms', roomsRoutes);
+app.use('/api/media', mediaRoutes);
+app.use('/api/primary-exams', primaryExamsRoutes);
 
 // Serve built React Frontend (client/dist)
 const clientDistDir = path.join(env.ROOT_DIR, 'client', 'dist');

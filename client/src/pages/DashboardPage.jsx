@@ -11,7 +11,8 @@ import {
   Download,
   ExternalLink,
   Plus,
-  FileUp
+  FileUp,
+  GraduationCap
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import ExportExamModal from '../components/ExportExamModal';
@@ -77,7 +78,7 @@ export default function DashboardPage() {
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold text-amber-300">
               <Sparkles className="w-3.5 h-3.5" />
-              Gemini AI Quiz Studio
+              AI Quiz Studio
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
               Tải Slide, PDF, Word hoặc Excel → Tạo bộ đề theo mục tiêu
@@ -88,6 +89,13 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Link
+              to="/primary-studio"
+              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-sm shadow-md transition"
+            >
+              <GraduationCap className="w-5 h-5" />
+              Soạn đề Tiểu học (L1–5)
+            </Link>
             <Link
               to="/import"
               className="inline-flex items-center gap-2 px-5 py-3.5 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold text-sm transition"

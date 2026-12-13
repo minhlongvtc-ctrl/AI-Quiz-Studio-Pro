@@ -113,6 +113,56 @@
   animation: aiSweep 1.8s ease-in-out infinite;
 }
 
+/* ==================== AI BRAIN NEURAL PULSE ==================== */
+@keyframes brainFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.025);
+  }
+}
+
+@keyframes synapseBlink {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.28);
+  }
+}
+
+@keyframes neuralDash {
+  0% {
+    stroke-dashoffset: 36;
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.35;
+  }
+}
+
+.ai-brain-float {
+  animation: brainFloat 3.2s ease-in-out infinite;
+}
+
+.ai-synapse-node {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: synapseBlink 1.8s ease-in-out infinite;
+}
+
+.ai-neural-path {
+  stroke-dasharray: 10 8;
+  animation: neuralDash 2.2s linear infinite;
+}
+
 /* ==================== CUTE-ALISM (KAWAII MEETS UTILITY) ==================== */
 .cute-canvas {
   background-color: #fff9f2;

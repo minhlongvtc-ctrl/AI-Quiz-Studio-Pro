@@ -162,7 +162,7 @@ export default function StudioPage() {
         setOverrideCount(String(rec.questionCount));
       }
     } catch (err) {
-      setError(err.message || 'Lỗi khi gọi Gemini đề xuất bộ đề.');
+      setError(err.message || 'Lỗi khi hệ thống AI đề xuất bộ đề.');
     } finally {
       setProposing(false);
     }
@@ -364,7 +364,7 @@ export default function StudioPage() {
                               </div>
                             </div>
                             <span className="text-xs font-black ai-shimmer-text">
-                              Gemini AI đang tự động tạo Markdown tối ưu ở nền...
+                              Hệ thống AI đang tự động tạo Markdown tối ưu ở nền...
                             </span>
                           </div>
                           <div className="w-full h-1 rounded-full bg-slate-200/80 ai-sweep-bar">
@@ -432,7 +432,7 @@ export default function StudioPage() {
                 {proposing ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    Gemini đang phân tích Markdown &amp; đề xuất bộ đề...
+                    Hệ thống AI đang phân tích Markdown &amp; đề xuất bộ đề...
                   </>
                 ) : selectedDocIds.some((id) => summarizingIds.includes(id)) ? (
                   <>
@@ -648,7 +648,7 @@ export default function StudioPage() {
               <div>
                 <h3 className="font-extrabold text-slate-900">{previewDoc.originalName}</h3>
                 <p className="text-xs text-slate-500">
-                  Bản tóm tắt Markdown dùng để gửi Gemini (tiết kiệm token):{' '}
+                  Bản tóm tắt Markdown dùng để gửi hệ thống AI (tiết kiệm token):{' '}
                   <strong>{previewDoc.summaryMarkdown?.length || 0}</strong> ký tự (gốc:{' '}
                   {previewDoc.charCount} ký tự)
                 </p>

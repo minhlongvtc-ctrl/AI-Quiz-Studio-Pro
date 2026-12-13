@@ -5,6 +5,7 @@ import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import StudioPage from './pages/StudioPage';
 import ImportQuizPage from './pages/ImportQuizPage';
+import PrimaryExamStudioPage from './pages/PrimaryExamStudioPage';
 import QuizEditorPage from './pages/QuizEditorPage';
 import HostRoomPage from './pages/HostRoomPage';
 import PlayRoomPage from './pages/PlayRoomPage';
@@ -63,6 +64,22 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ImportQuizPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/primary-studio"
+            element={
+              <ProtectedRoute>
+                <PrimaryExamStudioPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/primary-studio/:id"
+            element={
+              <ProtectedRoute>
+                <PrimaryExamStudioPage />
               </ProtectedRoute>
             }
           />

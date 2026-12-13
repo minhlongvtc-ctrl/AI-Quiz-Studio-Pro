@@ -51,7 +51,7 @@ export default function LoginPage() {
           </div>
           <div>
             <div className="text-xl font-black tracking-tight">AI Quiz Studio</div>
-            <div className="text-xs text-blue-200">Powered by Google Gemini &amp; Live Sync Engine</div>
+            <div className="text-xs text-blue-200">Powered by Smart AI &amp; Live Sync Engine</div>
           </div>
         </div>
 

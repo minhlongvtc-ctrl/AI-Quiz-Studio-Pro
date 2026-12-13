@@ -26,6 +26,8 @@ function formatQuestionRow(r) {
     timeLimitSec: r.time_limit_sec,
     revealDurationSec: r.reveal_duration_sec,
     question: r.question_text,
+    questionImage: r.question_image || '',
+    questionType: r.question_type || 'mcq',
     options,
     correctIndex: correctIdx,
     explanation: r.explanation
@@ -291,10 +293,11 @@ router.get('/:id', requireAuth, (req, res) => {
 });
 
 const optionInputSchema = z.union([
-  z.string().trim().min(1, 'Đáp án không được để trống.'),
+  z.string().trim(),
   z.object({
     id: z.string().optional(),
-    text: z.string().trim().min(1, 'Đáp án không được để trống.'),
+    text: z.string().trim().optional().default(''),
+    image: z.string().trim().optional().default(''),
     isCorrect: z.boolean().optional(),
     pinToBottom: z.boolean().optional()
   })
@@ -314,9 +317,11 @@ const saveQuizSchema = z.object({
         difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
         timeLimitSec: z.number().int().min(5).max(180),
         revealDurationSec: z.number().int().min(2).max(20).optional().default(5),
-        question: z.string().trim().min(3, 'Nội dung câu hỏi không được để trống.'),
-        options: z.array(optionInputSchema).min(2).max(6),
-        correctIndex: z.number().int().min(0),
+        question: z.string().trim().min(2, 'Nội dung câu hỏi không được để trống.'),
+        questionImage: z.string().trim().optional().default(''),
+        questionType: z.enum(['mcq', 'essay']).optional().default('mcq'),
+        options: z.array(optionInputSchema).min(0).max(6).default([]),
+        correctIndex: z.number().int().min(0).optional().default(0),
         explanation: z.string().optional().default('')
       })
     )
@@ -351,13 +356,13 @@ router.post('/', requireAuth, (req, res) => {
   );
 
   const insertQ = db.prepare(
-    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   data.questions.forEach((q, idx) => {
     const qId = newId('q');
-    const safeCorrect = Math.min(q.correctIndex, q.options.length - 1);
+    const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
     const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
       ...o,
       isCorrect: oIdx === safeCorrect
@@ -372,6 +377,8 @@ router.post('/', requireAuth, (req, res) => {
       q.timeLimitSec,
       q.revealDurationSec,
       q.question,
+      q.questionImage || '',
+      q.questionType || 'mcq',
       JSON.stringify(normalizedOpts),
       safeCorrect,
       q.explanation
@@ -421,13 +428,13 @@ router.put('/:id', requireAuth, (req, res) => {
   db.prepare('DELETE FROM questions WHERE quiz_set_id = ?').run(existing.id);
 
   const insertQ = db.prepare(
-    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   data.questions.forEach((q, idx) => {
     const qId = q.id || newId('q');
-    const safeCorrect = Math.min(q.correctIndex, q.options.length - 1);
+    const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
     const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
       ...o,
       isCorrect: oIdx === safeCorrect
@@ -442,6 +449,8 @@ router.put('/:id', requireAuth, (req, res) => {
       q.timeLimitSec,
       q.revealDurationSec,
       q.question,
+      q.questionImage || '',
+      q.questionType || 'mcq',
       JSON.stringify(normalizedOpts),
       safeCorrect,
       q.explanation

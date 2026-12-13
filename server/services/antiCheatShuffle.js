@@ -29,11 +29,13 @@ function normalizeQuestionOptions(rawOptions, legacyCorrectIndex = 0, questionId
       return {
         id: makeOptionId(questionId, idx),
         text: opt.trim(),
+        image: '',
         isCorrect: idx === Number(legacyCorrectIndex),
         pinToBottom: detectPinToBottom(opt)
       };
     }
     const text = String(opt?.text ?? opt?.label ?? '').trim();
+    const image = String(opt?.image || '').trim();
     const id = String(opt?.id || '').trim() || makeOptionId(questionId, idx);
     const isCorrect =
       typeof opt?.isCorrect === 'boolean'
@@ -41,7 +43,7 @@ function normalizeQuestionOptions(rawOptions, legacyCorrectIndex = 0, questionId
         : idx === Number(legacyCorrectIndex);
     const pinToBottom =
       typeof opt?.pinToBottom === 'boolean' ? opt.pinToBottom : detectPinToBottom(text);
-    return { id, text, isCorrect, pinToBottom };
+    return { id, text, image, isCorrect, pinToBottom };
   });
 
   // Đảm bảo có đúng 1 đáp án đúng nếu chưa đánh dấu
@@ -140,7 +142,9 @@ function generateStudentExam(rawQuestions, roomId, studentId) {
       revealDurationSec: Number(q.revealDurationSec) || 5,
       content: q.content || q.question,
       question: q.content || q.question,
-      options: shuffledOpts.map(({ id, text }) => ({ id, text })) // TUYỆT ĐỐI KHÔNG TRẢ isCorrect / pinToBottom
+      questionImage: q.questionImage || '',
+      questionType: q.questionType || 'mcq',
+      options: shuffledOpts.map(({ id, text, image }) => ({ id, text, image: image || '' })) // TUYỆT ĐỐI KHÔNG TRẢ isCorrect / pinToBottom
     };
   });
 }

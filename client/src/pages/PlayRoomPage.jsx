@@ -522,12 +522,29 @@ export default function PlayRoomPage() {
                   {currentQ.content || currentQ.question}
                 </h2>
 
-                <div className="space-y-2.5">
+                {currentQ.questionImage && (
+                  <div className="flex justify-center">
+                    <img
+                      src={currentQ.questionImage}
+                      alt="Hình minh họa câu hỏi"
+                      className="max-h-48 w-auto object-contain rounded-2xl border border-slate-200 bg-white p-2"
+                    />
+                  </div>
+                )}
+
+                <div
+                  className={
+                    currentQ.options.some((o) => o.image)
+                      ? 'grid grid-cols-2 gap-2.5'
+                      : 'space-y-2.5'
+                  }
+                >
                   {currentQ.options.map((opt, idx) => {
                     const isPicked = selectedOptId === opt.id;
                     const isReveal = clock.phase === 'REVEAL' && currentReveal;
                     const isCorrect = isReveal && currentReveal.correctOptionId === opt.id;
                     const isWrongPick = isReveal && isPicked && !isCorrect;
+                    const hasImg = Boolean(opt.image);
 
                     let btnStyle =
                       'border-slate-200 bg-white hover:border-[#1C79C0] hover:bg-blue-50/50 text-slate-800';
@@ -549,22 +566,35 @@ export default function PlayRoomPage() {
                         type="button"
                         disabled={clock.phase !== 'ANSWER' || selectedOptId !== undefined}
                         onClick={() => handleChooseOption(currentQ.questionId, opt.id)}
-                        className={`w-full text-left p-3.5 rounded-2xl border-2 text-sm transition flex items-start gap-3 cursor-pointer disabled:cursor-default ${btnStyle}`}
+                        className={`w-full p-3.5 rounded-2xl border-2 text-sm transition cursor-pointer disabled:cursor-default ${
+                          hasImg
+                            ? 'flex flex-col items-center text-center gap-2'
+                            : 'text-left flex items-start gap-3'
+                        } ${btnStyle}`}
                       >
-                        <span
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
-                            isCorrect
-                              ? 'bg-[#00B050] text-white'
-                              : isWrongPick
-                                ? 'bg-rose-500 text-white'
-                                : isPicked
-                                  ? 'bg-[#1C79C0] text-white'
-                                  : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {String.fromCharCode(65 + idx)}
-                        </span>
-                        <span className="leading-snug pt-0.5">{opt.text}</span>
+                        {hasImg && (
+                          <img
+                            src={opt.image}
+                            alt={`Đáp án ${String.fromCharCode(65 + idx)}`}
+                            className="h-20 max-w-full object-contain rounded-xl bg-white p-1"
+                          />
+                        )}
+                        <div className={`flex items-center gap-2 ${hasImg ? 'justify-center' : ''}`}>
+                          <span
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
+                              isCorrect
+                                ? 'bg-[#00B050] text-white'
+                                : isWrongPick
+                                  ? 'bg-rose-500 text-white'
+                                  : isPicked
+                                    ? 'bg-[#1C79C0] text-white'
+                                    : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {String.fromCharCode(65 + idx)}
+                          </span>
+                          {opt.text && <span className="leading-snug">{opt.text}</span>}
+                        </div>
                       </button>
                     );
                   })}

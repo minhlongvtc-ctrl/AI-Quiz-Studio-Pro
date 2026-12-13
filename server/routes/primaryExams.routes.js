@@ -1,0 +1,446 @@
+const express = require('express');
+const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { requireAuth } = require('../middleware/auth');
+const { sendPrivateWithEtag } = require('../middleware/privateCache');
+const { getCurriculumProfile } = require('../primary/curriculumMatrix');
+const { generateMathBatch, rerollMathBlock } = require('../primary/mathGenerators');
+const { validateMathExam } = require('../primary/mathValidator');
+const {
+  parseMathPromptSpec,
+  skinMathWordProblems,
+  generateVietnameseBatch,
+  rerollVietnameseBlock
+} = require('../primary/promptParser');
+const { exportPrimaryExamsBundle } = require('../primary/primaryDocxExporter');
+const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+
+const router = express.Router();
+
+function formatSetSummary(row) {
+  let examCount = Number(row.exam_count) || 0;
+  try {
+    const arr = JSON.parse(row.exams_json || '[]');
+    if (Array.isArray(arr)) examCount = arr.length;
+  } catch {
+    // keep stored exam_count
+  }
+  const termCode = row.term || row.exam_term_code || 'ck1';
+  return {
+    id: row.id,
+    subject: row.subject,
+    grade: row.grade,
+    term: termCode,
+    examTermCode: termCode,
+    examTerm: row.exam_term || '',
+    schemaVersion: row.schema_version || 2,
+    academicYear: row.academic_year || '2026 – 2027',
+    durationMinutes: row.duration_minutes || 40,
+    schoolName: row.school_name || '',
+    title: row.title,
+    promptUsed: row.prompt_used || '',
+    tokensUsed: Number(row.tokens_used) || 0,
+    examCount,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function formatSetDetail(row) {
+  let exams = [];
+  try {
+    exams = JSON.parse(row.exams_json || '[]');
+  } catch {
+    exams = [];
+  }
+  return {
+    ...formatSetSummary(row),
+    exams
+  };
+}
+
+/**
+ * GET /api/primary-exams — Danh sách bộ đề Tiểu học đã lưu của giáo viên
+ */
+router.get('/', requireAuth, (req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM primary_exam_sets WHERE user_id = ? ORDER BY updated_at DESC')
+    .all(req.user.id);
+  return sendPrivateWithEtag(req, res, { ok: true, sets: rows.map(formatSetSummary) }, 20);
+});
+
+/**
+ * GET /api/primary-exams/:id — Chi tiết 1 bộ đề Tiểu học
+ */
+router.get('/:id', requireAuth, (req, res) => {
+  const row = db
+    .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.id);
+  if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học này.' });
+  return sendPrivateWithEtag(req, res, { ok: true, set: formatSetDetail(row) }, 20);
+});
+
+/**
+ * POST /api/primary-exams/generate — Sinh bộ 1–10 đề Toán hoặc Tiếng Việt Lớp 1–5
+ */
+router.post('/generate', requireAuth, async (req, res) => {
+  // Mở rộng timeout lên 120 giây để hỗ trợ auto-retry + fallback mượt mà cho bộ nhiều đề
+  req.setTimeout(120000);
+  res.setTimeout(120000);
+  try {
+    const subject = req.body?.subject === 'vietnamese' ? 'vietnamese' : 'math';
+    const rawGrade = Math.min(5, Math.max(1, Number(req.body?.grade) || 1));
+    const rawTerm = ['gk1', 'ck1', 'gk2', 'ck2'].includes(req.body?.term) ? req.body.term : 'ck1';
+    const rawCount = Math.min(10, Math.max(1, Number(req.body?.count) || 1));
+    const prompt = String(req.body?.prompt || '').trim();
+    const schoolName = String(req.body?.schoolName || '').trim();
+    const academicYear = String(req.body?.academicYear || '2026 – 2027').trim();
+    const enableSkinning = Boolean(req.body?.enableSkinning);
+
+    let exams = [];
+    let tokensUsed = 0;
+    let finalGrade = rawGrade;
+    let finalTerm = rawTerm;
+    let notes = [];
+
+    if (subject === 'math') {
+      // Toán: Prompt rỗng -> 0 token; có prompt -> ~150 tokens phân tích ý định
+      const parsed = await parseMathPromptSpec(prompt, {
+        grade: rawGrade,
+        term: rawTerm,
+        count: rawCount,
+        schoolName,
+        academicYear
+      });
+      tokensUsed += parsed.tokensUsed;
+      finalGrade = parsed.spec.grade;
+      finalTerm = parsed.spec.term;
+
+      const rawBatch = generateMathBatch({
+        grade: finalGrade,
+        term: finalTerm,
+        count: parsed.spec.count,
+        schoolName: parsed.spec.schoolName || schoolName,
+        academicYear: parsed.spec.academicYear || academicYear
+      });
+
+      if ((enableSkinning || parsed.spec.enableSkinning) && parsed.spec.theme) {
+        const skinned = await skinMathWordProblems(rawBatch, parsed.spec.theme);
+        tokensUsed += skinned.tokensUsed;
+        if (skinned.skinnedCount > 0) {
+          notes.push(`Đã cá nhân hóa ${skinned.skinnedCount} bài toán lời văn theo chủ đề "${parsed.spec.theme}".`);
+        }
+      }
+
+      exams = rawBatch.map((ex) => validateMathExam(ex).exam);
+    } else {
+      // Tiếng Việt: Shared-Passage Micro-JSON qua Gemini + Vietnamese Orthography Validator
+      const result = await generateVietnameseBatch({
+        grade: rawGrade,
+        term: rawTerm,
+        count: rawCount,
+        prompt,
+        schoolName,
+        academicYear
+      });
+      exams = result.exams;
+      tokensUsed = result.tokensUsed;
+      notes = result.fixes.slice(0, 6);
+    }
+
+    const profile = getCurriculumProfile(subject, finalGrade, finalTerm);
+    const subjName = subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán';
+    const title =
+      String(req.body?.title || '').trim() ||
+      `Bộ ${exams.length} đề ${subjName} Lớp ${finalGrade} – ${profile.termShort}`;
+
+    const setId = newId('pex');
+    const now = new Date().toISOString();
+    const finalSchoolName = String(exams[0]?.meta?.schoolName || schoolName || '').trim();
+    const finalAcademicYear = String(exams[0]?.meta?.academicYear || academicYear || '2026 – 2027').trim();
+    const finalDuration = Number(exams[0]?.meta?.durationMinutes || profile.durationMinutes) || 40;
+
+    db.prepare(
+      `INSERT INTO primary_exam_sets (
+        id, user_id, subject, grade, term, exam_term_code, schema_version,
+        title, exam_term, academic_year, duration_minutes, school_name,
+        exam_count, exams_json, prompt_used, tokens_used, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      setId,
+      req.user.id,
+      subject,
+      finalGrade,
+      finalTerm,
+      finalTerm,
+      2,
+      title,
+      profile.termLabel,
+      finalAcademicYear,
+      finalDuration,
+      finalSchoolName,
+      exams.length,
+      JSON.stringify(exams),
+      prompt,
+      tokensUsed,
+      now,
+      now
+    );
+
+    const saved = db.prepare('SELECT * FROM primary_exam_sets WHERE id = ?').get(setId);
+    return res.status(201).json({
+      ok: true,
+      set: formatSetDetail(saved),
+      tokensUsed,
+      notes
+    });
+  } catch (err) {
+    console.error('Primary exam generate error:', err);
+    return res.status(err.statusCode || 500).json({
+      error: err.message || 'Hệ thống AI tạm thời chưa phản hồi. Vui lòng bấm Thử lại.',
+      retryable: err.retryable !== false,
+      code: err.code || 'PRIMARY_GENERATE_ERROR'
+    });
+  }
+});
+
+/**
+ * PUT /api/primary-exams/:id — Lưu chỉnh sửa trực tiếp từ Live A4 Preview
+ */
+router.put('/:id', requireAuth, (req, res) => {
+  const row = db
+    .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.id);
+  if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+
+  const nextTitle = String(req.body?.title || row.title).trim();
+  let nextExams = Array.isArray(req.body?.exams) ? req.body.exams : null;
+  if (!nextExams) {
+    return res.status(400).json({ error: 'Thiếu danh sách exams cần lưu.' });
+  }
+
+  if (row.subject === 'math') {
+    nextExams = nextExams.map((ex) => validateMathExam(ex).exam);
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE primary_exam_sets
+     SET title = ?, exam_count = ?, exams_json = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(nextTitle, nextExams.length, JSON.stringify(nextExams), now, row.id, req.user.id);
+
+  const updated = db.prepare('SELECT * FROM primary_exam_sets WHERE id = ?').get(row.id);
+  return res.json({ ok: true, set: formatSetDetail(updated) });
+});
+
+/**
+ * POST /api/primary-exams/:id/reroll-block — Đổi nhanh 1 câu / 1 bài trong 1 đề
+ * - Toán: 0 token (<10ms)
+ * - Tiếng Việt: AI sinh lại riêng phần Đọc hoặc phần Viết
+ */
+router.post('/:id/reroll-block', requireAuth, async (req, res) => {
+  req.setTimeout(120000);
+  res.setTimeout(120000);
+  try {
+    const row = db
+      .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
+      .get(req.params.id, req.user.id);
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+
+    const exams = JSON.parse(row.exams_json || '[]');
+    const examIndex = Number(req.body?.examIndex) || 0;
+    if (!exams[examIndex]) {
+      return res.status(400).json({ error: 'Chỉ số đề không hợp lệ.' });
+    }
+
+    let tokensAdded = 0;
+    if (row.subject === 'math') {
+      const sectionKind = req.body?.sectionKind === 'essay' ? 'essay' : 'mcq';
+      const itemIndex = Number(req.body?.itemIndex) || 0;
+      const rerolled = rerollMathBlock(exams[examIndex], sectionKind, itemIndex);
+      exams[examIndex] = validateMathExam(rerolled).exam;
+    } else {
+      const scope = ['reading', 'writing', 'all'].includes(req.body?.scope) ? req.body.scope : 'reading';
+      const instruction = String(req.body?.instruction || '').trim();
+      const result = await rerollVietnameseBlock(exams[examIndex], scope, instruction);
+      exams[examIndex] = result.exam;
+      tokensAdded = result.tokensUsed || 0;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE primary_exam_sets
+       SET exams_json = ?, tokens_used = COALESCE(tokens_used, 0) + ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(JSON.stringify(exams), tokensAdded, now, row.id, req.user.id);
+
+    const updated = db.prepare('SELECT * FROM primary_exam_sets WHERE id = ?').get(row.id);
+    return res.json({
+      ok: true,
+      set: formatSetDetail(updated),
+      tokensAdded
+    });
+  } catch (err) {
+    console.error('Primary reroll error:', err);
+    return res.status(err.statusCode || 500).json({
+      error: err.message || 'Hệ thống AI tạm thời chưa phản hồi. Vui lòng thử lại.',
+      retryable: err.retryable !== false,
+      code: err.code || 'PRIMARY_REROLL_ERROR'
+    });
+  }
+});
+
+/**
+ * POST /api/primary-exams/:id/export-zip — Xuất .zip (từng đề + phiếu GV + đáp án) hoặc .docx gộp
+ */
+router.post('/:id/export-zip', requireAuth, async (req, res) => {
+  try {
+    const row = db
+      .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
+      .get(req.params.id, req.user.id);
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+
+    const exams = JSON.parse(row.exams_json || '[]');
+    const exportMode = req.body?.exportMode === 'merged_docx' ? 'merged_docx' : 'zip';
+    const overrides = {
+      schoolName: req.body?.schoolName,
+      academicYear: req.body?.academicYear,
+      durationMinutes: req.body?.durationMinutes
+    };
+
+    const { buffer, fileName, contentType } = await exportPrimaryExamsBundle({
+      exams,
+      title: row.title,
+      exportMode,
+      overrides
+    });
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(buffer);
+  } catch (err) {
+    console.error('Primary export error:', err);
+    return res.status(500).json({ error: err.message || 'Lỗi xuất file Word.' });
+  }
+});
+
+/**
+ * POST /api/primary-exams/:id/to-live-quiz — Chuyển 1-click phần Trắc nghiệm của 1 đề sang Live Quiz (Cute-alism QR!)
+ */
+router.post('/:id/to-live-quiz', requireAuth, (req, res) => {
+  try {
+    const row = db
+      .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
+      .get(req.params.id, req.user.id);
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+
+    const exams = JSON.parse(row.exams_json || '[]');
+    const examIndex = Number(req.body?.examIndex) || 0;
+    const targetExam = exams[examIndex] || exams[0];
+    if (!targetExam) return res.status(400).json({ error: 'Bộ đề rỗng.' });
+
+    const mcqs =
+      row.subject === 'vietnamese'
+        ? targetExam.sections?.[0]?.mcqs || []
+        : targetExam.sections?.[0]?.items || [];
+
+    if (mcqs.length === 0) {
+      return res.status(400).json({ error: 'Đề này không có câu hỏi trắc nghiệm để mở phòng thi trực tuyến.' });
+    }
+
+    const quizId = newId('quiz');
+    const roomTheme = req.body?.roomTheme === 'default' ? 'default' : 'cute';
+    const subjLabel = row.subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán';
+    const quizTitle = `${subjLabel} Lớp ${targetExam.grade} – Đề số ${targetExam.examNumber} (Trắc nghiệm)`;
+
+    const mapped = mcqs.map((q, idx) => {
+      const qId = newId('q');
+      const opts = (q.options || []).map((o, oi) => {
+        if (typeof o === 'string') return o;
+        if (o && typeof o === 'object') {
+          if (o.text && String(o.text).trim()) return String(o.text).trim();
+          if (o.visual?.shape) return `Hình ${o.visual.shape}`;
+        }
+        return `Đáp án ${String.fromCharCode(65 + oi)}`;
+      });
+      // Live Quiz hỗ trợ tốt cả 3 hoặc 4 đáp án
+      const normalizedOpts = normalizeQuestionOptions(opts, q.correctIndex || 0, qId);
+      const correctIdx = Math.max(0, normalizedOpts.findIndex((o) => o.isCorrect));
+      return {
+        id: qId,
+        orderIndex: idx,
+        section: q.strand || `Phần I • ${subjLabel} Lớp ${targetExam.grade}`,
+        sourceRef: `Đề số ${targetExam.examNumber}`,
+        difficulty: q.level === 3 ? 'hard' : q.level === 2 ? 'medium' : 'easy',
+        timeLimitSec: targetExam.grade <= 2 ? 25 : 20,
+        revealDurationSec: 5,
+        question: q.question || '',
+        options: normalizedOpts,
+        correctIndex: correctIdx,
+        explanation: q.explanation || ''
+      };
+    });
+
+    const estSec = computeEstimatedDuration(mapped);
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO quiz_sets (
+        id, user_id, title, description, goal_type, room_theme,
+        total_questions, estimated_duration_sec, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'assessment', ?, ?, ?, 'ready', ?, ?)`
+    ).run(
+      quizId,
+      req.user.id,
+      quizTitle,
+      `Chuyển đổi từ Primary Exam Studio (${row.title})`,
+      roomTheme,
+      mapped.length,
+      estSec,
+      now,
+      now
+    );
+
+    const insertQ = db.prepare(
+      `INSERT INTO questions
+        (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'mcq', ?, ?, ?)`
+    );
+
+    mapped.forEach((q) => {
+      insertQ.run(
+        q.id,
+        quizId,
+        q.orderIndex,
+        q.section,
+        q.sourceRef,
+        q.difficulty,
+        q.timeLimitSec,
+        q.revealDurationSec,
+        q.question,
+        JSON.stringify(q.options),
+        q.correctIndex,
+        q.explanation
+      );
+    });
+
+    return res.status(201).json({ ok: true, quizId, title: quizTitle, roomTheme });
+  } catch (err) {
+    console.error('Convert primary exam to live quiz error:', err);
+    return res.status(500).json({ error: err.message || 'Không thể chuyển sang phòng thi Live QR.' });
+  }
+});
+
+/**
+ * DELETE /api/primary-exams/:id
+ */
+router.delete('/:id', requireAuth, (req, res) => {
+  const info = db
+    .prepare('DELETE FROM primary_exam_sets WHERE id = ? AND user_id = ?')
+    .run(req.params.id, req.user.id);
+  if (!info.changes) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+  return res.json({ ok: true });
+});
+
+module.exports = router;

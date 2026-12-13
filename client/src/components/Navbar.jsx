@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Sparkles, LayoutDashboard, LogOut, Zap, FileUp } from 'lucide-react';
+import { Sparkles, LayoutDashboard, LogOut, Zap, FileUp, GraduationCap } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function Navbar() {
@@ -15,7 +15,7 @@ export default function Navbar() {
 
   const navClass = (path) =>
     `inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-bold transition ${
-      location.pathname === path
+      location.pathname === path || (path !== '/dashboard' && location.pathname.startsWith(path + '/'))
         ? 'bg-[#1C79C0] text-white shadow-sm'
         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
     }`;
@@ -33,7 +33,7 @@ export default function Navbar() {
                 AI Quiz <span className="text-[#1C79C0]">Studio</span>
               </div>
               <div className="text-[11px] text-slate-500 font-medium">
-                Gemini Proposal &amp; Live Arena
+                AI Exam Proposal &amp; Live Arena
               </div>
             </div>
           </Link>
@@ -46,6 +46,10 @@ export default function Navbar() {
             <Link to="/studio" className={navClass('/studio')}>
               <Sparkles className="w-4 h-4" />
               AI Tạo Bộ Đề
+            </Link>
+            <Link to="/primary-studio" className={navClass('/primary-studio')}>
+              <GraduationCap className="w-4 h-4" />
+              Đề Tiểu học (L1–5)
             </Link>
             <Link to="/import" className={navClass('/import')}>
               <FileUp className="w-4 h-4" />
@@ -80,6 +84,10 @@ export default function Navbar() {
         <Link to="/studio" className={navClass('/studio') + ' flex-1 justify-center'}>
           <Sparkles className="w-4 h-4" />
           AI Tạo Đề
+        </Link>
+        <Link to="/primary-studio" className={navClass('/primary-studio') + ' flex-1 justify-center'}>
+          <GraduationCap className="w-4 h-4" />
+          Tiểu học
         </Link>
         <Link to="/import" className={navClass('/import') + ' flex-1 justify-center'}>
           <FileUp className="w-4 h-4" />

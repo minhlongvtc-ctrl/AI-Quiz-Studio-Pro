@@ -122,6 +122,8 @@ function normalizeSnapshotQuestion(q, idx) {
     revealDurationSec: Number(q.revealDurationSec) || env.DEFAULT_REVEAL_DURATION_SEC,
     content: q.content || q.question,
     question: q.content || q.question,
+    questionImage: q.questionImage || '',
+    questionType: q.questionType || 'mcq',
     options,
     correctOptionId: correctOpt ? correctOpt.id : '',
     correct: Math.max(0, options.findIndex((o) => o.isCorrect)),
@@ -277,27 +279,31 @@ function createRoomFromQuiz(hostUserId, quizSetId) {
     throw err;
   }
 
-  const questions = qRows.map((r, idx) => {
-    const rawOpts = JSON.parse(r.options_json || '[]');
-    const options = normalizeQuestionOptions(rawOpts, r.correct_index, r.id);
-    const correctOpt = options.find((o) => o.isCorrect) || options[0];
-    return {
-      id: idx + 1,
-      questionId: r.id,
-      section: r.section,
-      slide: r.source_ref,
-      sourceRef: r.source_ref,
-      difficulty: r.difficulty,
-      timeLimitSec: Number(r.time_limit_sec) || env.DEFAULT_ANSWER_DURATION_SEC,
-      revealDurationSec: Number(r.reveal_duration_sec) || env.DEFAULT_REVEAL_DURATION_SEC,
-      content: r.question_text,
-      question: r.question_text,
-      options,
-      correctOptionId: correctOpt ? correctOpt.id : '',
-      correct: Math.max(0, options.findIndex((o) => o.isCorrect)),
-      explanation: r.explanation
-    };
-  });
+  const questions = qRows
+    .filter((r) => (r.question_type || 'mcq') !== 'essay')
+    .map((r, idx) => {
+      const rawOpts = JSON.parse(r.options_json || '[]');
+      const options = normalizeQuestionOptions(rawOpts, r.correct_index, r.id);
+      const correctOpt = options.find((o) => o.isCorrect) || options[0];
+      return {
+        id: idx + 1,
+        questionId: r.id,
+        section: r.section,
+        slide: r.source_ref,
+        sourceRef: r.source_ref,
+        difficulty: r.difficulty,
+        timeLimitSec: Number(r.time_limit_sec) || env.DEFAULT_ANSWER_DURATION_SEC,
+        revealDurationSec: Number(r.reveal_duration_sec) || env.DEFAULT_REVEAL_DURATION_SEC,
+        content: r.question_text,
+        question: r.question_text,
+        questionImage: r.question_image || '',
+        questionType: r.question_type || 'mcq',
+        options,
+        correctOptionId: correctOpt ? correctOpt.id : '',
+        correct: Math.max(0, options.findIndex((o) => o.isCorrect)),
+        explanation: r.explanation
+      };
+    });
 
   const sessionId = newId('ses');
   const roomCode = generateRoomCode();

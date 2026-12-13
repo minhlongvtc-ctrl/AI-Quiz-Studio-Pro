@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const JSZip = require('jszip');
 const XLSX = require('xlsx');
 const {
@@ -5,6 +7,7 @@ const {
   Packer,
   Paragraph,
   TextRun,
+  ImageRun,
   Table,
   TableRow,
   TableCell,
@@ -15,6 +18,9 @@ const {
   PageNumber,
   UnderlineType
 } = require('docx');
+const env = require('../config/env');
+const { db } = require('../db/database');
+const { readImageDimensions } = require('../routes/media.routes');
 const {
   normalizeQuestionOptions,
   shuffleWithSeed,
@@ -67,7 +73,7 @@ function txt(text, opts = {}) {
   return new TextRun({
     text: String(text ?? ''),
     font: FONT_NAME,
-    size: opts.size || 24, // 12pt = 24 half-points
+    size: opts.size || 24,
     bold: Boolean(opts.bold),
     italics: Boolean(opts.italics),
     underline: opts.underline ? { type: UnderlineType.SINGLE } : undefined
@@ -75,14 +81,16 @@ function txt(text, opts = {}) {
 }
 
 function slugifyFileName(str) {
-  return String(str || 'Bo_De_Thi')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .replace(/[^a-zA-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 48) || 'Bo_De_Thi';
+  return (
+    String(str || 'Bo_De_Thi')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'Bo_De_Thi'
+  );
 }
 
 function formatSchoolDisplay(schoolName, educationLevel) {
@@ -109,10 +117,79 @@ function formatSchoolDisplay(schoolName, educationLevel) {
 }
 
 /**
- * Tạo 1 file .docx chuẩn đề thi trường học Việt Nam cho 1 Mã đề cụ thể
+ * Tải buffer ảnh từ /api/media/<id> hoặc data:image/... để nhúng vào Word (.docx)
  */
-async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
+function loadImageForDocx(imageRef) {
+  const ref = String(imageRef || '').trim();
+  if (!ref) return null;
+
+  try {
+    // Case 1: /api/media/<id>
+    const mediaMatch = ref.match(/^\/api\/media\/([A-Za-z0-9_-]+)$/);
+    if (mediaMatch) {
+      const row = db.prepare('SELECT * FROM media_assets WHERE id = ?').get(mediaMatch[1]);
+      if (!row) return null;
+      const diskPath = path.join(env.MEDIA_DIR, row.file_name);
+      if (!fs.existsSync(diskPath)) return null;
+      const buffer = fs.readFileSync(diskPath);
+      const type = row.mime_type === 'image/jpeg' || row.mime_type === 'image/jpg'
+        ? 'jpg'
+        : row.mime_type === 'image/gif'
+          ? 'gif'
+          : 'png';
+      const dims = row.width > 0 && row.height > 0
+        ? { width: row.width, height: row.height }
+        : readImageDimensions(buffer, row.mime_type);
+      return { buffer, type, width: dims.width || 300, height: dims.height || 160 };
+    }
+
+    // Case 2: data:image/...;base64,...
+    const dataMatch = ref.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (dataMatch) {
+      const mimeType = dataMatch[1];
+      const buffer = Buffer.from(dataMatch[2], 'base64');
+      const type = mimeType.includes('jpeg') || mimeType.includes('jpg')
+        ? 'jpg'
+        : mimeType.includes('gif')
+          ? 'gif'
+          : 'png';
+      const dims = readImageDimensions(buffer, mimeType);
+      return { buffer, type, width: dims.width || 300, height: dims.height || 160 };
+    }
+  } catch (err) {
+    console.warn('Could not load image for docx:', ref, err.message);
+  }
+  return null;
+}
+
+/**
+ * Tự động co giãn kích thước ảnh giữ nguyên tỷ lệ khung hình (không méo, không tràn lề A4)
+ */
+function fitImageBox(origW, origH, maxW, maxH) {
+  const w = Math.max(1, Number(origW) || maxW);
+  const h = Math.max(1, Number(origH) || maxH);
+  const ratio = Math.min(maxW / w, maxH / h, 1);
+  return {
+    width: Math.max(24, Math.round(w * ratio)),
+    height: Math.max(24, Math.round(h * ratio))
+  };
+}
+
+function makeDocxImageRun(imgInfo, maxW, maxH) {
+  const { width, height } = fitImageBox(imgInfo.width, imgInfo.height, maxW, maxH);
+  return new ImageRun({
+    data: imgInfo.buffer,
+    type: imgInfo.type,
+    transformation: { width, height }
+  });
+}
+
+/**
+ * Tạo 1 file .docx chuẩn đề thi trường học Việt Nam (hỗ trợ ảnh câu hỏi, ảnh đáp án, tự luận & khung Điểm/Nhận xét Tiểu học)
+ */
+async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions = []) {
   const levelInfo = LEVEL_META[meta.educationLevel] || LEVEL_META.thpt;
+  const isPrimary = meta.educationLevel === 'tieu_hoc';
   const governingText = (meta.governingBody || levelInfo.defaultGoverning).trim().toUpperCase();
   const schoolDisplay = formatSchoolDisplay(meta.schoolName, meta.educationLevel);
   const examTermUpper = String(meta.examTerm || 'KIỂM TRA HỌC KỲ I').trim().toUpperCase();
@@ -144,7 +221,12 @@ async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
               new Paragraph({
                 alignment: AlignmentType.CENTER,
                 spacing: { before: 40 },
-                children: [txt(`(Đề thi gồm ${shuffledQuestions.length} câu trắc nghiệm)`, { size: 20, italics: true })]
+                children: [
+                  txt(
+                    `(Đề thi gồm ${mcqQuestions.length + essayQuestions.length} câu hỏi)`,
+                    { size: 20, italics: true }
+                  )
+                ]
               })
             ]
           }),
@@ -197,7 +279,7 @@ async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
               new Paragraph({
                 spacing: { before: 80, after: 40 },
                 children: [
-                  txt('Họ và tên thí sinh: ', { size: 23, bold: true }),
+                  txt('Họ và tên học sinh: ', { size: 23, bold: true }),
                   txt('......................................................................', { size: 23 })
                 ]
               }),
@@ -223,12 +305,12 @@ async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 100, after: 40 },
+                spacing: { before: 80, after: 30 },
                 children: [txt('MÃ ĐỀ THI', { size: 20, bold: true })]
               }),
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { after: 100 },
+                spacing: { after: 80 },
                 children: [txt(String(examCode), { size: 28, bold: true })]
               })
             ]
@@ -238,90 +320,320 @@ async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
     ]
   });
 
-  // 3. Danh sách câu hỏi
-  const questionParagraphs = [];
+  const bodyElements = [
+    headerTable,
+    new Paragraph({ spacing: { before: 60, after: 60 }, children: [] }),
+    studentAndCodeTable
+  ];
 
-  questionParagraphs.push(
-    new Paragraph({
-      spacing: { before: 180, after: 120 },
-      border: {
-        bottom: { style: BorderStyle.SINGLE, size: 6, color: '000000' }
-      },
-      children: [
-        txt('PHẦN TRẮC NGHIỆM KHÁCH QUAN', { size: 24, bold: true }),
-        txt(` (Cấp ${levelInfo.label} — Chọn 01 đáp án đúng nhất cho mỗi câu hỏi)`, {
-          size: 21,
-          italics: true
+  // 2B. Khung "Điểm | Nhận xét của giáo viên" đặc trưng cho cấp Tiểu học
+  if (isPrimary) {
+    const primaryScoreBox = new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      borders: THIN_BORDERS,
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 24, type: WidthType.PERCENTAGE },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { before: 60, after: 280 },
+                  children: [txt('Điểm', { size: 23, bold: true })]
+                })
+              ]
+            }),
+            new TableCell({
+              width: { size: 76, type: WidthType.PERCENTAGE },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { before: 60, after: 60 },
+                  children: [txt('Nhận xét của giáo viên', { size: 23, bold: true })]
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { after: 60 },
+                  children: [txt('.........................................................................................................', { size: 21 })]
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { after: 80 },
+                  children: [txt('.........................................................................................................', { size: 21 })]
+                })
+              ]
+            })
+          ]
         })
       ]
-    })
-  );
+    });
+    bodyElements.push(
+      new Paragraph({ spacing: { before: 80, after: 40 }, children: [] }),
+      primaryScoreBox
+    );
+  }
 
-  shuffledQuestions.forEach((q, idx) => {
-    // Dòng câu hỏi
-    questionParagraphs.push(
+  // 3. PHẦN I. TRẮC NGHIỆM
+  if (mcqQuestions.length > 0) {
+    bodyElements.push(
       new Paragraph({
-        spacing: { before: 140, after: 60 },
+        spacing: { before: 180, after: 80 },
         children: [
-          txt(`Câu ${idx + 1}: `, { size: 24, bold: true }),
-          txt(q.question, { size: 24 })
+          txt(
+            essayQuestions.length > 0 ? 'PHẦN I. TRẮC NGHIỆM' : 'PHẦN TRẮC NGHIỆM KHÁCH QUAN',
+            { size: 24, bold: true }
+          )
+        ]
+      }),
+      new Paragraph({
+        spacing: { after: 100 },
+        children: [
+          txt('Khoanh tròn vào chữ cái đặt trước câu trả lời đúng.', { size: 22, italics: true })
         ]
       })
     );
 
-    // Nếu cả 4 đáp án đều ngắn (< 24 ký tự) -> ghép 2 đáp án/dòng cho gọn trang giấy
-    const allShort = q.options.length === 4 && q.options.every((o) => o.text.length <= 24);
-    if (allShort) {
-      questionParagraphs.push(
+    mcqQuestions.forEach((q, idx) => {
+      // Dòng câu hỏi
+      bodyElements.push(
         new Paragraph({
-          spacing: { after: 40 },
-          indent: { left: 360 },
+          spacing: { before: 130, after: 60 },
           children: [
-            txt('A. ', { size: 24, bold: true }),
-            txt(`${q.options[0].text}          `, { size: 24 }),
-            txt('B. ', { size: 24, bold: true }),
-            txt(q.options[1].text, { size: 24 })
-          ]
-        }),
-        new Paragraph({
-          spacing: { after: 60 },
-          indent: { left: 360 },
-          children: [
-            txt('C. ', { size: 24, bold: true }),
-            txt(`${q.options[2].text}          `, { size: 24 }),
-            txt('D. ', { size: 24, bold: true }),
-            txt(q.options[3].text, { size: 24 })
+            txt(`Câu ${idx + 1}. `, { size: 24, bold: true }),
+            txt(q.question, { size: 24 })
           ]
         })
       );
-    } else {
-      q.options.forEach((opt, oIdx) => {
-        const letter = String.fromCharCode(65 + oIdx);
-        questionParagraphs.push(
+
+      // Hình minh họa của câu hỏi (tự động căn giữa & giữ đúng tỷ lệ)
+      const qImg = loadImageForDocx(q.questionImage);
+      if (qImg) {
+        bodyElements.push(
           new Paragraph({
-            spacing: { after: 40 },
-            indent: { left: 360 },
-            children: [
-              txt(`${letter}. `, { size: 24, bold: true }),
-              txt(opt.text, { size: 24 })
-            ]
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 40, after: 80 },
+            children: [makeDocxImageRun(qImg, 430, 175)]
           })
         );
-      });
-    }
-  });
+      }
 
-  // 4. Kết thúc đề thi
-  questionParagraphs.push(
+      // Kiểm tra xem các đáp án có chứa hình ảnh hay không
+      const hasOptionImages = q.options.some((o) => Boolean(o.image));
+
+      if (hasOptionImages) {
+        // Bố cục chuẩn 1 hàng x N cột đều nhau (hình trên, chữ A/B/C/D căn giữa bên dưới)
+        const colPct = Math.floor(100 / Math.max(1, q.options.length));
+        const optionImgTable = new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          borders: NO_BORDERS,
+          rows: [
+            new TableRow({
+              children: q.options.map((opt, oIdx) => {
+                const letter = String.fromCharCode(65 + oIdx);
+                const oImg = loadImageForDocx(opt.image);
+                const cellChildren = [];
+                if (oImg) {
+                  cellChildren.push(
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      spacing: { before: 40, after: 40 },
+                      children: [makeDocxImageRun(oImg, 100, 76)]
+                    })
+                  );
+                }
+                cellChildren.push(
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    spacing: { after: 40 },
+                    children: [
+                      txt(opt.text ? `${letter}. ` : letter, { size: 23, bold: true }),
+                      ...(opt.text ? [txt(opt.text, { size: 22 })] : [])
+                    ]
+                  })
+                );
+                return new TableCell({
+                  width: { size: colPct, type: WidthType.PERCENTAGE },
+                  borders: NO_BORDERS,
+                  children: cellChildren
+                });
+              })
+            })
+          ]
+        });
+        bodyElements.push(optionImgTable);
+      } else {
+        // Bố cục thông minh cho đáp án văn bản:
+        // - Rất ngắn (<= 14 ký tự, VD: "6", "7", "8", "9" hoặc "7 - 1") -> 4 đáp án trên 1 hàng ngang!
+        // - Vừa (<= 28 ký tự) -> 2 hàng x 2 cột!
+        // - Dài -> mỗi đáp án 1 dòng riêng!
+        const allVeryShort =
+          q.options.length === 4 && q.options.every((o) => (o.text || '').length <= 14);
+        const allMedium =
+          q.options.length === 4 && q.options.every((o) => (o.text || '').length <= 28);
+
+        if (allVeryShort) {
+          bodyElements.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: NO_BORDERS,
+              rows: [
+                new TableRow({
+                  children: q.options.map((opt, oIdx) => {
+                    const letter = String.fromCharCode(65 + oIdx);
+                    return new TableCell({
+                      width: { size: 25, type: WidthType.PERCENTAGE },
+                      borders: NO_BORDERS,
+                      children: [
+                        new Paragraph({
+                          spacing: { after: 40 },
+                          indent: { left: 180 },
+                          children: [
+                            txt(`${letter}. `, { size: 24, bold: true }),
+                            txt(opt.text, { size: 24 })
+                          ]
+                        })
+                      ]
+                    });
+                  })
+                })
+              ]
+            })
+          );
+        } else if (allMedium) {
+          bodyElements.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: NO_BORDERS,
+              rows: [
+                new TableRow({
+                  children: [0, 1].map((oIdx) => {
+                    const letter = String.fromCharCode(65 + oIdx);
+                    return new TableCell({
+                      width: { size: 50, type: WidthType.PERCENTAGE },
+                      borders: NO_BORDERS,
+                      children: [
+                        new Paragraph({
+                          spacing: { after: 40 },
+                          indent: { left: 240 },
+                          children: [
+                            txt(`${letter}. `, { size: 24, bold: true }),
+                            txt(q.options[oIdx].text, { size: 24 })
+                          ]
+                        })
+                      ]
+                    });
+                  })
+                }),
+                new TableRow({
+                  children: [2, 3].map((oIdx) => {
+                    const letter = String.fromCharCode(65 + oIdx);
+                    return new TableCell({
+                      width: { size: 50, type: WidthType.PERCENTAGE },
+                      borders: NO_BORDERS,
+                      children: [
+                        new Paragraph({
+                          spacing: { after: 50 },
+                          indent: { left: 240 },
+                          children: [
+                            txt(`${letter}. `, { size: 24, bold: true }),
+                            txt(q.options[oIdx].text, { size: 24 })
+                          ]
+                        })
+                      ]
+                    });
+                  })
+                })
+              ]
+            })
+          );
+        } else {
+          q.options.forEach((opt, oIdx) => {
+            const letter = String.fromCharCode(65 + oIdx);
+            bodyElements.push(
+              new Paragraph({
+                spacing: { after: 40 },
+                indent: { left: 360 },
+                children: [
+                  txt(`${letter}. `, { size: 24, bold: true }),
+                  txt(opt.text, { size: 24 })
+                ]
+              })
+            );
+          });
+        }
+      }
+    });
+  }
+
+  // 4. PHẦN II. TỰ LUẬN (nếu bộ đề có câu tự luận)
+  if (essayQuestions.length > 0) {
+    bodyElements.push(
+      new Paragraph({
+        spacing: { before: 220, after: 100 },
+        children: [txt('PHẦN II. TỰ LUẬN', { size: 24, bold: true })]
+      })
+    );
+
+    essayQuestions.forEach((q, idx) => {
+      bodyElements.push(
+        new Paragraph({
+          spacing: { before: 120, after: 60 },
+          children: [
+            txt(`Bài ${idx + 1}. `, { size: 24, bold: true }),
+            txt(q.question, { size: 24 })
+          ]
+        })
+      );
+
+      const qImg = loadImageForDocx(q.questionImage);
+      if (qImg) {
+        bodyElements.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 40, after: 80 },
+            children: [makeDocxImageRun(qImg, 430, 190)]
+          })
+        );
+      }
+
+      // Dòng kẻ trả lời cho học sinh điền trực tiếp trên giấy
+      bodyElements.push(
+        new Paragraph({
+          spacing: { before: 40, after: 60 },
+          indent: { left: 240 },
+          children: [
+            txt(
+              'Trả lời: ...........................................................................................................................',
+              { size: 23 }
+            )
+          ]
+        }),
+        new Paragraph({
+          spacing: { after: 100 },
+          indent: { left: 240 },
+          children: [
+            txt(
+              '..........................................................................................................................................',
+              { size: 23 }
+            )
+          ]
+        })
+      );
+    });
+  }
+
+  // 5. Kết thúc đề thi
+  bodyElements.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 260, after: 80 },
+      spacing: { before: 240, after: 60 },
       children: [txt('----------- HẾT -----------', { size: 24, bold: true })]
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
       children: [
-        txt('(Thí sinh không được sử dụng tài liệu. Giám thị không giải thích gì thêm.)', {
+        txt('(Học sinh không được sử dụng tài liệu. Giám thị không giải thích gì thêm.)', {
           size: 21,
           italics: true
         })
@@ -334,7 +646,7 @@ async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
       {
         properties: {
           page: {
-            margin: { top: 900, right: 900, bottom: 900, left: 1100 }
+            margin: { top: 850, right: 850, bottom: 850, left: 1050 }
           }
         },
         footers: {
@@ -352,12 +664,7 @@ async function buildSingleExamDocx(meta, examCode, shuffledQuestions) {
             ]
           })
         },
-        children: [
-          headerTable,
-          new Paragraph({ spacing: { before: 80, after: 80 }, children: [] }),
-          studentAndCodeTable,
-          ...questionParagraphs
-        ]
+        children: bodyElements
       }
     ]
   });
@@ -389,14 +696,13 @@ async function buildAnswerKeyDocx(meta, variants) {
       spacing: { after: 180 },
       children: [
         txt(
-          `Môn: ${meta.subject || meta.quizTitle} | Năm học: ${meta.academicYear || '2026 - 2027'} | Tổng: ${variants.length} mã đề (${totalQ} câu/đề)`,
+          `Môn: ${meta.subject || meta.quizTitle} | Năm học: ${meta.academicYear || '2026 - 2027'} | Tổng: ${variants.length} mã đề (${totalQ} câu trắc nghiệm/đề)`,
           { size: 22, italics: true }
         )
       ]
     })
   ];
 
-  // Chia bảng thành từng nhóm tối đa 6 mã đề / bảng để in vừa khổ giấy A4
   const CHUNK_SIZE = 6;
   for (let start = 0; start < variants.length; start += CHUNK_SIZE) {
     const chunk = variants.slice(start, start + CHUNK_SIZE);
@@ -476,9 +782,6 @@ async function buildAnswerKeyDocx(meta, variants) {
   return Packer.toBuffer(doc);
 }
 
-/**
- * Tạo file Excel Bảng Đáp Án Tổng Hợp (.xlsx)
- */
 function buildAnswerKeyXlsx(variants) {
   const totalQ = variants[0]?.answers?.length || 0;
   const header = ['Câu', ...variants.map((v) => `Mã ${v.examCode}`)];
@@ -493,7 +796,7 @@ function buildAnswerKeyXlsx(variants) {
 }
 
 /**
- * Sinh trọn bộ N mã đề chuẩn Việt Nam (.docx) + Bảng đáp án tổng hợp -> nén vào 1 file .zip
+ * Sinh trọn bộ N mã đề chuẩn Việt Nam (.docx) có hỗ trợ ảnh + Bảng đáp án tổng hợp -> nén .zip
  */
 async function generateExamZipBundle(quiz, rawQuestions, options = {}) {
   const variantCount = Math.min(30, Math.max(1, Number(options.variantCount) || 4));
@@ -511,15 +814,20 @@ async function generateExamZipBundle(quiz, rawQuestions, options = {}) {
     durationMinutes: Number(options.durationMinutes) || 45
   };
 
-  const normalizedQuestions = rawQuestions.map((q, idx) => {
+  const normalizedAll = rawQuestions.map((q, idx) => {
     const qId = q.id || `q_${idx + 1}`;
     const opts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
     return {
       questionId: qId,
       question: q.question,
+      questionImage: q.questionImage || '',
+      questionType: q.questionType || 'mcq',
       options: opts
     };
   });
+
+  const mcqBase = normalizedAll.filter((q) => q.questionType !== 'essay');
+  const essayBase = normalizedAll.filter((q) => q.questionType === 'essay');
 
   const zip = new JSZip();
   const variantsSummary = [];
@@ -527,32 +835,28 @@ async function generateExamZipBundle(quiz, rawQuestions, options = {}) {
 
   for (let vIdx = 0; vIdx < variantCount; vIdx += 1) {
     const examCode = String(startCode + vIdx);
-    const shuffledQs = shuffleWithSeed(
-      normalizedQuestions,
+    const shuffledMcq = shuffleWithSeed(
+      mcqBase,
       `${baseSeed}_code_${examCode}_questions`
     ).map((q) => {
       const shuffledOpts = shuffleOptions(
         q.options,
         `${baseSeed}_code_${examCode}_${q.questionId}`
       );
-      return {
-        questionId: q.questionId,
-        question: q.question,
-        options: shuffledOpts
-      };
+      return { ...q, options: shuffledOpts };
     });
 
-    const answers = shuffledQs.map((q) => {
+    const answers = shuffledMcq.map((q) => {
       const cIdx = q.options.findIndex((o) => o.isCorrect);
       return cIdx >= 0 ? String.fromCharCode(65 + cIdx) : '?';
     });
 
-    const docxBuffer = await buildSingleExamDocx(meta, examCode, shuffledQs);
+    const docxBuffer = await buildSingleExamDocx(meta, examCode, shuffledMcq, essayBase);
     zip.file(`De_Thi_Ma_${examCode}.docx`, docxBuffer);
     variantsSummary.push({ examCode, answers });
   }
 
-  if (includeAnswerKey) {
+  if (includeAnswerKey && mcqBase.length > 0) {
     const answerDocx = await buildAnswerKeyDocx(meta, variantsSummary);
     const answerXlsx = buildAnswerKeyXlsx(variantsSummary);
     zip.file('Bang_Dap_An_Tong_Hop.docx', answerDocx);

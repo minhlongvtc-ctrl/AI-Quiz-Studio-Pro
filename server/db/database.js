@@ -167,6 +167,93 @@ try {
   console.error('Migration documents cache columns warning:', err.message);
 }
 
+// Safe migration: add visual/primary-school columns to questions & media_assets table
+try {
+  const qCols = db.prepare('PRAGMA table_info(questions)').all();
+  if (!qCols.some((c) => c.name === 'question_image')) {
+    db.exec("ALTER TABLE questions ADD COLUMN question_image TEXT NOT NULL DEFAULT '';");
+  }
+  if (!qCols.some((c) => c.name === 'question_type')) {
+    db.exec("ALTER TABLE questions ADD COLUMN question_type TEXT NOT NULL DEFAULT 'mcq';");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS media_assets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      file_size INTEGER NOT NULL,
+      width INTEGER NOT NULL DEFAULT 0,
+      height INTEGER NOT NULL DEFAULT 0,
+      content_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_media_user_hash ON media_assets(user_id, content_hash);
+  `);
+} catch (err) {
+  console.error('Migration visual/media warning:', err.message);
+}
+
+// Safe migration: add primary_exam_sets table & idempotent column checks for Primary School Exam Studio (Grades 1-5)
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS primary_exam_sets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      grade INTEGER NOT NULL DEFAULT 1,
+      term TEXT NOT NULL DEFAULT 'ck1',
+      exam_term_code TEXT NOT NULL DEFAULT 'ck1',
+      schema_version INTEGER NOT NULL DEFAULT 2,
+      title TEXT NOT NULL,
+      exam_term TEXT NOT NULL DEFAULT 'KIỂM TRA ĐỊNH KÌ CUỐI HỌC KÌ I',
+      academic_year TEXT NOT NULL DEFAULT '2026 – 2027',
+      duration_minutes INTEGER NOT NULL DEFAULT 40,
+      school_name TEXT NOT NULL DEFAULT '',
+      exam_count INTEGER NOT NULL DEFAULT 1,
+      exams_json TEXT NOT NULL,
+      prompt_used TEXT NOT NULL DEFAULT '',
+      tokens_used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT '',
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_primary_exams_user ON primary_exam_sets(user_id);
+  `);
+
+  const pCols = db.prepare('PRAGMA table_info(primary_exam_sets)').all();
+  const hasCol = (name) => pCols.some((c) => c.name === name);
+
+  const requiredPrimaryCols = [
+    { name: 'term', sql: "ALTER TABLE primary_exam_sets ADD COLUMN term TEXT NOT NULL DEFAULT 'ck1';" },
+    { name: 'exam_term_code', sql: "ALTER TABLE primary_exam_sets ADD COLUMN exam_term_code TEXT NOT NULL DEFAULT 'ck1';" },
+    { name: 'schema_version', sql: 'ALTER TABLE primary_exam_sets ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 2;' },
+    { name: 'exam_term', sql: "ALTER TABLE primary_exam_sets ADD COLUMN exam_term TEXT NOT NULL DEFAULT 'KIỂM TRA ĐỊNH KÌ CUỐI HỌC KÌ I';" },
+    { name: 'academic_year', sql: "ALTER TABLE primary_exam_sets ADD COLUMN academic_year TEXT NOT NULL DEFAULT '2026 – 2027';" },
+    { name: 'duration_minutes', sql: 'ALTER TABLE primary_exam_sets ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 40;' },
+    { name: 'school_name', sql: "ALTER TABLE primary_exam_sets ADD COLUMN school_name TEXT NOT NULL DEFAULT '';" },
+    { name: 'exam_count', sql: 'ALTER TABLE primary_exam_sets ADD COLUMN exam_count INTEGER NOT NULL DEFAULT 1;' },
+    { name: 'prompt_used', sql: "ALTER TABLE primary_exam_sets ADD COLUMN prompt_used TEXT NOT NULL DEFAULT '';" },
+    { name: 'tokens_used', sql: 'ALTER TABLE primary_exam_sets ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0;' }
+  ];
+
+  let addedTermNow = false;
+  for (const col of requiredPrimaryCols) {
+    if (!hasCol(col.name)) {
+      db.exec(col.sql);
+      if (col.name === 'term') addedTermNow = true;
+    }
+  }
+
+  // Đồng bộ giá trị term từ exam_term_code cho các bản ghi cũ nếu cột term vừa được bổ sung
+  if (addedTermNow && hasCol('exam_term_code')) {
+    db.exec("UPDATE primary_exam_sets SET term = exam_term_code WHERE exam_term_code <> '';");
+  }
+} catch (err) {
+  console.error('Migration primary_exam_sets warning:', err.message);
+}
+
 // Safe migration: convert legacy string[] options_json into ID-based [{ id, text, isCorrect, pinToBottom }]
 try {
   const rows = db.prepare('SELECT id, options_json, correct_index FROM questions').all();
