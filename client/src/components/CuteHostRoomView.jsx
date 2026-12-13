@@ -1,4 +1,5 @@
 import React from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Play,
@@ -13,7 +14,8 @@ import {
   Check,
   Sparkles,
   Heart,
-  Star
+  Star,
+  MoreHorizontal
 } from 'lucide-react';
 
 const OPTION_PASTELS = [
@@ -44,6 +46,8 @@ export default function CuteHostRoomView({
   onSaveUrl,
   onCopyPlayUrl
 }) {
+  const [showMoreActions, setShowMoreActions] = useState(false);
+
   return (
     <div className="min-h-screen cute-canvas flex flex-col">
       {/* Kawaii Header */}
@@ -72,7 +76,7 @@ export default function CuteHostRoomView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
           {session?.status === 'WAITING' && (
             <button
               onClick={onStart}
@@ -102,17 +106,26 @@ export default function CuteHostRoomView({
           </button>
           <a
             href={`/api/rooms/${code}/export-csv`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#BAE6FD] hover:bg-[#93D5FA] text-[#2D2438] font-extrabold text-xs cute-btn"
+            className={`${showMoreActions ? 'inline-flex' : 'hidden'} sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#BAE6FD] hover:bg-[#93D5FA] text-[#2D2438] font-extrabold text-xs cute-btn`}
           >
             <Download className="w-4 h-4" />
             Xuất CSV
           </a>
           <button
             onClick={onReset}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#FFC2D1] hover:bg-[#FFA6BC] text-[#2D2438] font-extrabold text-xs cute-btn cursor-pointer"
+            className={`${showMoreActions ? 'inline-flex' : 'hidden'} sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#FFC2D1] hover:bg-[#FFA6BC] text-[#2D2438] font-extrabold text-xs cute-btn cursor-pointer`}
           >
             <RotateCcw className="w-4 h-4" />
             Reset
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowMoreActions((value) => !value)}
+            aria-expanded={showMoreActions}
+            aria-label="Mở thêm điều khiển phòng"
+            className="inline-flex sm:hidden items-center justify-center p-2 rounded-2xl bg-white border-2 border-[#2D2438] text-[#2D2438] cute-btn cursor-pointer"
+          >
+            <MoreHorizontal className="w-5 h-5" />
           </button>
         </div>
       </header>

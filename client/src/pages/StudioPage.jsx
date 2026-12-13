@@ -42,6 +42,7 @@ export default function StudioPage() {
   const [summarizingIds, setSummarizingIds] = useState([]);
   const [aiSummarizedIds, setAiSummarizedIds] = useState({});
   const [error, setError] = useState('');
+  const [studioStep, setStudioStep] = useState(1);
 
   useEffect(() => {
     const init = async () => {
@@ -156,6 +157,7 @@ export default function StudioPage() {
         prompt
       });
       setProposalData(res);
+      setStudioStep(3);
       const rec = (res.proposals || []).find((p) => p.recommended) || res.proposals?.[0];
       if (rec) {
         setSelectedKey(rec.key);
@@ -211,10 +213,33 @@ export default function StudioPage() {
           </div>
         )}
 
+        <nav className="lg:hidden sticky top-2 z-10 -mx-1 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur" aria-label="Tiến trình tạo bộ đề">
+          <div className="grid grid-cols-3 gap-1">
+            {[
+              ['1', 'Tài liệu'],
+              ['2', 'Mục tiêu'],
+              ['3', 'Đề xuất']
+            ].map(([step, label]) => (
+              <button
+                key={step}
+                type="button"
+                onClick={() => setStudioStep(Number(step))}
+                className={`rounded-xl px-2 py-2 text-[11px] font-extrabold transition ${
+                  studioStep === Number(step)
+                    ? 'bg-[#0E2841] text-white shadow-sm'
+                    : 'text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                {step}. {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+
         {/* STEP 1 & STEP 2 GRID */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* STEP 1: Upload & Document List */}
-          <section className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5">
+          <section className={`${studioStep === 1 ? '' : 'hidden'} lg:block lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5`}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-full bg-[#1C79C0] text-white text-xs font-black flex items-center justify-center">
@@ -375,10 +400,18 @@ export default function StudioPage() {
                 })
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setStudioStep(2)}
+              className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0E2841] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d]"
+            >
+              Tiếp tục chọn mục tiêu <ChevronRight className="h-4 w-4" />
+            </button>
           </section>
 
           {/* STEP 2: Prompt Input */}
-          <section className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-5">
+          <section className={`${studioStep === 2 ? '' : 'hidden'} lg:block lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-5`}>
             <form onSubmit={handlePropose} className="space-y-4 flex-1 flex flex-col">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
@@ -444,13 +477,20 @@ export default function StudioPage() {
                   </>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setStudioStep(1)}
+                className="lg:hidden w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-xs font-extrabold text-slate-600 hover:bg-slate-50"
+              >
+                Quay lại tài liệu
+              </button>
             </form>
           </section>
         </div>
 
         {/* STEP 3: AI PROPOSALS BY GOAL */}
         {proposalData && (
-          <section className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
+          <section className={`${studioStep === 3 ? '' : 'hidden'} lg:block bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6`}>
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1.5 max-w-3xl">
                 <div className="flex items-center gap-2.5">

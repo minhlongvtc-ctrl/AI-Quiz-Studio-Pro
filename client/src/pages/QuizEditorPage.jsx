@@ -108,6 +108,7 @@ export default function QuizEditorPage() {
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState(null);
   const [savedToast, setSavedToast] = useState('');
   const [error, setError] = useState('');
+  const [editorStep, setEditorStep] = useState(1);
 
   // Inline AI Rewrite state
   const [openPromptKey, setOpenPromptKey] = useState(null);
@@ -586,8 +587,30 @@ export default function QuizEditorPage() {
           </div>
         )}
 
+        <nav className="lg:hidden sticky top-2 z-30 -mx-1 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur" aria-label="Các bước chỉnh sửa bộ đề">
+          <div className="grid grid-cols-2 gap-1">
+            {[
+              ['1', 'Thông tin bộ đề'],
+              ['2', 'Câu hỏi']
+            ].map(([step, label]) => (
+              <button
+                key={step}
+                type="button"
+                onClick={() => setEditorStep(Number(step))}
+                className={`rounded-xl px-2 py-2 text-[11px] font-extrabold transition ${
+                  editorStep === Number(step)
+                    ? 'bg-[#0E2841] text-white shadow-sm'
+                    : 'text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                {step}. {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+
         {/* Quiz Metadata Card */}
-        <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+        <section className={`${editorStep === 1 ? '' : 'hidden'} lg:block bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4`}>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
             <div className="md:col-span-8">
               <label className="block text-xs font-bold text-slate-600 mb-1">Tên bộ đề</label>
@@ -707,11 +730,19 @@ export default function QuizEditorPage() {
               {showClipartTray ? 'Ẩn kho hình Tiểu học' : 'Kho hình mẫu Tiểu học (Kéo thả)'}
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setEditorStep(2)}
+            className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0E2841] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d]"
+          >
+            Chuyển sang chỉnh sửa câu hỏi <ArrowLeft className="h-4 w-4 rotate-180" />
+          </button>
         </section>
 
         {/* Draggable Primary School Clipart Tray */}
         {showClipartTray && (
-          <section className="sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-2.5">
+          <section className={`${editorStep === 1 ? '' : 'hidden'} lg:block sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-2.5`}>
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-[#0E2841] flex items-center gap-1.5">
                 <Images className="w-4 h-4 text-[#1C79C0]" />
@@ -751,7 +782,7 @@ export default function QuizEditorPage() {
         )}
 
         {/* Questions List with Right Checkpoint History Column */}
-        <div className="space-y-5">
+        <div className={`${editorStep === 2 ? '' : 'hidden'} lg:block space-y-5`}>
           {quiz.questions.map((q, idx) => {
             const qKey = getQKey(q, idx);
             const diff = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;

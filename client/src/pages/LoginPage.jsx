@@ -44,7 +44,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-slate-50">
       {/* Left Hero */}
-      <div className="lg:col-span-7 bg-gradient-to-br from-[#091C2E] via-[#0E2841] to-[#1C79C0] text-white p-8 sm:p-12 lg:p-16 flex flex-col justify-between">
+      <div className="order-2 lg:order-1 lg:col-span-7 bg-gradient-to-br from-[#091C2E] via-[#0E2841] to-[#1C79C0] text-white px-6 py-7 sm:p-12 lg:p-16 flex flex-col justify-between gap-8 lg:gap-0">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
             <Zap className="w-6 h-6 text-[#EF8823]" />
@@ -55,7 +55,7 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="my-10 space-y-6 max-w-xl">
+        <div className="my-2 lg:my-10 space-y-4 lg:space-y-6 max-w-xl">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-amber-300">
             <Sparkles className="w-3.5 h-3.5" />
             Từ Slide / PDF / Word / Excel → Bộ đề thi trực tuyến trong 1 phút
@@ -63,11 +63,11 @@ export default function LoginPage() {
           <h1 className="text-3xl sm:text-5xl font-black leading-tight tracking-tight">
             Tạo bộ đề thông minh theo <span className="text-[#EF8823]">mục tiêu</span> của bạn.
           </h1>
-          <p className="text-blue-100/90 text-sm sm:text-base leading-relaxed">
+          <p className="text-blue-100/90 text-sm sm:text-base leading-relaxed lg:max-w-xl">
             Tải lên tài liệu bài giảng, slide thuyết trình hoặc bảng dữ liệu. AI sẽ tóm tắt Markdown tiết kiệm token, đề xuất nhiều phương án bộ đề theo từng mục tiêu khác nhau và tự động tính thời lượng phù hợp cho từng câu hỏi.
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+          <div className="hidden sm:grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
             <div className="bg-white/10 border border-white/15 rounded-2xl p-4 space-y-1.5">
               <FileSpreadsheet className="w-5 h-5 text-[#EF8823]" />
               <div className="font-bold text-sm">Đa định dạng</div>
@@ -92,9 +92,9 @@ export default function LoginPage() {
       </div>
 
       {/* Right Auth + Quick Join */}
-      <div className="lg:col-span-5 p-6 sm:p-12 flex flex-col justify-center">
+      <div className="order-1 lg:order-2 lg:col-span-5 p-4 sm:p-12 flex flex-col justify-center min-h-[min(100vh,720px)] lg:min-h-0">
         <div className="max-w-md w-full mx-auto space-y-6">
-          <div className="bg-white rounded-3xl p-7 shadow-xl shadow-slate-200/70 border border-slate-200 space-y-6">
+          <div className="bg-white rounded-3xl p-5 sm:p-7 shadow-xl shadow-slate-200/70 border border-slate-200 space-y-5 sm:space-y-6">
             <div className="flex rounded-2xl bg-slate-100 p-1">
               <button
                 type="button"

@@ -590,7 +590,12 @@ export default function PrimaryExamStudioPage() {
               </div>
 
               {/* 5. Thông tin tiêu đề (tùy chọn) */}
-              <div className="grid grid-cols-2 gap-2">
+              <details className="group rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2 lg:contents">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-black text-slate-700 lg:hidden">
+                  <span>Thông tin nâng cao và prompt</span>
+                  <span className="text-slate-400 transition group-open:rotate-180">⌄</span>
+                </summary>
+              <div className="mt-3 grid grid-cols-2 gap-2 lg:mt-0">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-500 mb-1">Tên trường (tùy chọn)</label>
                   <input
@@ -669,6 +674,7 @@ export default function PrimaryExamStudioPage() {
                   </label>
                 )}
               </div>
+              </details>
 
               <button
                 type="submit"
