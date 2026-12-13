@@ -12,8 +12,8 @@ import {
   Download,
   X
 } from 'lucide-react';
-import Navbar from '../components/Navbar';
-import { api } from '../lib/api';
+import AppShell from '../components/layout/AppShell';
+import { api, getCsrfToken } from '../lib/api';
 
 export default function ImportQuizPage() {
   const navigate = useNavigate();
@@ -107,9 +107,11 @@ export default function ImportQuizPage() {
         formData.append('answerKeyText', shuffleAnswerKey.trim());
       }
 
+      const csrf = getCsrfToken();
       const res = await fetch('/api/quizzes/shuffle-file', {
         method: 'POST',
         credentials: 'include',
+        headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
         body: formData
       });
 
@@ -147,10 +149,8 @@ export default function ImportQuizPage() {
   const safeStart = Math.max(1, Number(startCode) || 101);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <Navbar />
-
-      <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1">
+    <AppShell className="flex flex-col">
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-[var(--space-page-x)] py-8">
         {/* Header */}
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 flex items-center gap-2.5">
@@ -624,6 +624,6 @@ export default function ImportQuizPage() {
           </form>
         )}
       </main>
-    </div>
+    </AppShell>
   );
 }

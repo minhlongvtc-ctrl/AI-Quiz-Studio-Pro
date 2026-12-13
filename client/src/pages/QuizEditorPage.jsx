@@ -20,6 +20,7 @@ import {
   Images
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
+import AppShell from '../components/layout/AppShell';
 import ExportExamModal from '../components/ExportExamModal';
 import { api, formatDuration, GOAL_META, DIFFICULTY_META } from '../lib/api';
 import { PRIMARY_CLIPART, svgToDataUrl, clipartToPngFile } from '../lib/primaryClipart';
@@ -533,10 +534,8 @@ export default function QuizEditorPage() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <Navbar />
-
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1">
+    <AppShell className="flex flex-col">
+      <main className="mx-auto flex w-full max-w-[var(--content-max)] flex-1 flex-col gap-6 px-[var(--space-page-x)] py-8">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
@@ -1245,6 +1244,6 @@ export default function QuizEditorPage() {
       {showExportModal && quiz && (
         <ExportExamModal quiz={quiz} onClose={() => setShowExportModal(false)} />
       )}
-    </div>
+    </AppShell>
   );
 }

@@ -10,6 +10,19 @@ function getActiveProvider() {
   return runtimePrimaryProvider;
 }
 
+/**
+ * Chọn ngẫu nhiên nhà cung cấp AI khả dụng cho mỗi lượt gọi (load-balancing ngầm dưới backend)
+ * Nếu chỉ cấu hình 1 kênh thì luôn dùng kênh đó; nếu có cả Gemini và OpenAI thì chia ngẫu nhiên 50/50.
+ */
+function pickRandomConfiguredProvider() {
+  const configured = [];
+  if (env.GEMINI_API_KEY) configured.push('gemini');
+  if (env.OPENAI_API_KEY) configured.push('openai');
+  if (configured.length === 0) return 'gemini';
+  if (configured.length === 1) return configured[0];
+  return configured[Math.floor(Math.random() * configured.length)];
+}
+
 function setActiveProvider(nextProvider) {
   const clean = String(nextProvider || '').trim().toLowerCase();
   if (!ALLOWED_PROVIDERS.includes(clean)) {
@@ -22,7 +35,7 @@ function setActiveProvider(nextProvider) {
 }
 
 function getOpenAICompletionsEndpoint() {
-  const base = String(env.OPENAI_BASE_URL || 'https://models.inference.ai.azure.com')
+  const base = String(env.OPENAI_BASE_URL || 'https://models.github.ai/inference')
     .trim()
     .replace(/\/+$/, '');
   if (base.endsWith('/chat/completions')) return base;
@@ -150,6 +163,7 @@ async function callOpenAIChat({
 module.exports = {
   ALLOWED_PROVIDERS,
   getActiveProvider,
+  pickRandomConfiguredProvider,
   setActiveProvider,
   getProviderStatus,
   getOpenAICompletionsEndpoint,

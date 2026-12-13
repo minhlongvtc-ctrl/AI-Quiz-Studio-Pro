@@ -409,7 +409,7 @@ export default function HostRoomPage() {
                     </span>
                   </div>
 
-                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#091C2E] border border-white/15 font-mono font-black text-xl text-[#EF8823]">
+                  <div className="ui-motion inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#091C2E] px-3.5 py-1.5 font-mono text-xl font-black text-[#EF8823]" role="status" aria-live="polite">
                     <Clock className="w-5 h-5" />
                     {clock.phase === 'PREPARE'
                       ? `${clock.phaseRemainingSec.toFixed(1)}s`

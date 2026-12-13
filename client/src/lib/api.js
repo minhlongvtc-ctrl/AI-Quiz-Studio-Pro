@@ -1,8 +1,38 @@
+export function getCsrfToken() {
+  const isHttps = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+  const parts = String(document.cookie || '').split('; ');
+  const primaryPrefix = isHttps ? '__Host-quiz_csrf=' : 'quiz_csrf=';
+  const fallbackPrefix = isHttps ? 'quiz_csrf=' : '__Host-quiz_csrf=';
+  const hit =
+    parts.find((p) => p.startsWith(primaryPrefix)) ||
+    parts.find((p) => p.startsWith(fallbackPrefix));
+  if (!hit) return '';
+  const rawVal = hit.slice(hit.indexOf('=') + 1);
+  try {
+    return decodeURIComponent(rawVal);
+  } catch {
+    return rawVal;
+  }
+}
+
 async function request(url, options = {}) {
+  const csrf = getCsrfToken();
+  const roomMatch = String(url).match(/\/api\/rooms\/([^/]+)/);
+  let attemptToken = '';
+  if (roomMatch) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(`play_session_${roomMatch[1].toUpperCase()}`) || '{}');
+      attemptToken = saved.attemptToken || '';
+    } catch {
+      attemptToken = '';
+    }
+  }
   const res = await fetch(url, {
     credentials: 'include',
     headers: {
       ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      ...(attemptToken ? { 'X-Attempt-Token': attemptToken } : {}),
       ...(options.headers || {})
     },
     ...options

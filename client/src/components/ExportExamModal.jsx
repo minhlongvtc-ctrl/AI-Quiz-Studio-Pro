@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getCsrfToken } from '../lib/api';
 import { X, FileArchive, Download, Loader2, School, CheckCircle2 } from 'lucide-react';
 
 const EXAM_TERM_PRESETS = [
@@ -32,6 +33,19 @@ export default function ExportExamModal({ quiz, onClose }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !exporting) onClose();
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exporting, onClose]);
+
   const levelInfo = LEVEL_OPTIONS.find((l) => l.value === educationLevel) || LEVEL_OPTIONS[2];
   const safeCount = Math.min(30, Math.max(1, Number(variantCount) || 1));
   const safeStart = Math.max(1, Number(startCode) || 101);
@@ -47,10 +61,14 @@ export default function ExportExamModal({ quiz, onClose }) {
 
     setExporting(true);
     try {
+      const csrf = getCsrfToken();
       const res = await fetch(`/api/quizzes/${quiz.id}/export-zip`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+        },
         body: JSON.stringify({
           educationLevel,
           governingBody: governingBody.trim(),
@@ -95,10 +113,14 @@ export default function ExportExamModal({ quiz, onClose }) {
 
   return (
     <div
+      role="presentation"
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-exam-modal-title"
         className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
@@ -109,7 +131,7 @@ export default function ExportExamModal({ quiz, onClose }) {
               <FileArchive className="w-5 h-5 text-[#EF8823]" />
             </div>
             <div>
-              <h3 className="font-black text-base leading-tight">
+              <h3 id="export-exam-modal-title" className="font-black text-base leading-tight">
                 Xuất đề thi chuẩn Việt Nam (.docx → .zip)
               </h3>
               <p className="text-[11px] text-blue-100 truncate max-w-md">
@@ -120,6 +142,7 @@ export default function ExportExamModal({ quiz, onClose }) {
           <button
             type="button"
             onClick={onClose}
+            aria-label="Đóng hộp thoại xuất đề"
             className="p-1.5 rounded-xl hover:bg-white/15 cursor-pointer"
           >
             <X className="w-5 h-5" />

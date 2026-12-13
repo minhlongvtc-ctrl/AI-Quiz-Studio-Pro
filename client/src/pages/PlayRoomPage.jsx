@@ -86,7 +86,7 @@ export default function PlayRoomPage() {
           const savedRaw = sessionStorage.getItem(sessionStoreKey);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            if (saved?.mssv) {
+            if (saved?.mssv && saved?.attemptToken) {
               setName(saved.name || '');
               setMssv(saved.mssv);
               await loadStudentExam(saved.mssv);
@@ -207,7 +207,8 @@ export default function PlayRoomPage() {
         name: res.player.name,
         mssv: res.player.mssv,
         attemptId: res.attemptId,
-        examCode: res.examCode
+        examCode: res.examCode,
+        attemptToken: res.attemptToken
       };
       sessionStorage.setItem(
         sessionStoreKey,
@@ -215,7 +216,8 @@ export default function PlayRoomPage() {
           name: res.player.name,
           mssv: res.player.mssv,
           attemptId: res.attemptId,
-          examCode: res.examCode
+          examCode: res.examCode,
+          attemptToken: res.attemptToken
         })
       );
       setRegisteredCount(res.registeredCount || 1);
@@ -263,6 +265,7 @@ export default function PlayRoomPage() {
 
   return (
     <div
+      data-theme={isCute ? 'live' : undefined}
       className={`min-h-screen flex flex-col ${
         isCute ? 'cute-canvas' : 'bg-[#F4F7FB] text-[#0E2841]'
       }`}
@@ -413,7 +416,7 @@ export default function PlayRoomPage() {
                 : 'bg-white rounded-3xl p-6 shadow-md border border-slate-200 text-center space-y-4'
             }
           >
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-blue-50 text-[#1C79C0] font-black text-sm animate-pulse">
+            <div className="ui-live-status inline-flex items-center gap-2 rounded-2xl bg-blue-50 px-4 py-2 text-sm font-black text-[#1C79C0]" aria-live="polite">
               <span className="w-2.5 h-2.5 rounded-full bg-[#EF8823]" />
               PHÒNG CHỜ
             </div>
@@ -479,7 +482,7 @@ export default function PlayRoomPage() {
                   </div>
                 )}
               </div>
-              <div className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-200 font-mono font-black text-base text-[#EF8823] shrink-0">
+              <div className="ui-motion inline-flex items-center gap-1 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 font-mono text-base font-black text-[#EF8823] shrink-0" aria-live="polite">
                 <Clock className="w-4 h-4" />
                 {clock.phaseRemainingSec.toFixed(1)}s
               </div>
@@ -566,7 +569,7 @@ export default function PlayRoomPage() {
                         type="button"
                         disabled={clock.phase !== 'ANSWER' || selectedOptId !== undefined}
                         onClick={() => handleChooseOption(currentQ.questionId, opt.id)}
-                        className={`w-full p-3.5 rounded-2xl border-2 text-sm transition cursor-pointer disabled:cursor-default ${
+                        className={`ui-motion w-full rounded-2xl border-2 p-3.5 text-sm cursor-pointer disabled:cursor-default ${
                           hasImg
                             ? 'flex flex-col items-center text-center gap-2'
                             : 'text-left flex items-start gap-3'

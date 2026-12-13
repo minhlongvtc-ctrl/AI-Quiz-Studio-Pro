@@ -29,6 +29,17 @@ function loadPublicRoom(req, res, next) {
   return next();
 }
 
+function requireAttempt(req, res, room, mssv) {
+  const cleanMssv = String(mssv || '').trim().toUpperCase();
+  const state = room.playerProgress.get(cleanMssv);
+  if (!state || !roomMgr.verifyAttemptToken(state, req.get('x-attempt-token'))) {
+    res.status(403).json({ error: 'Phiên làm bài không hợp lệ hoặc đã hết quyền truy cập.' });
+    return null;
+  }
+  req.playerState = state;
+  return state;
+}
+
 // ==================== HOST MANAGEMENT ROUTES ====================
 
 router.post('/', requireAuth, (req, res) => {
@@ -173,6 +184,7 @@ router.get('/:roomCode/clock', loadPublicRoom, (req, res) => {
   const room = req.room;
   const now = Date.now();
   const cleanMssv = String(req.query.mssv || '').trim().toUpperCase();
+  if (cleanMssv && !requireAttempt(req, res, room, cleanMssv)) return;
   const clock = cleanMssv
     ? clockSvc.getStudentClock(room, roomMgr.getStudentExamBundle(room, cleanMssv).timeline, now)
     : clockSvc.getQuizClock(room, now);
@@ -191,6 +203,7 @@ router.get('/:roomCode/session', loadPublicRoom, async (req, res) => {
   roomMgr.checkAutoFinalize(room);
   const now = Date.now();
   const cleanMssv = String(req.query.mssv || '').trim().toUpperCase();
+  if (cleanMssv && !requireAttempt(req, res, room, cleanMssv)) return;
   const clock = cleanMssv
     ? clockSvc.getStudentClock(room, roomMgr.getStudentExamBundle(room, cleanMssv).timeline, now)
     : clockSvc.getQuizClock(room, now);
@@ -283,7 +296,17 @@ router.post('/:roomCode/register', loadPublicRoom, (req, res) => {
     return res.status(400).json({ error: 'Vui lòng nhập đầy đủ Họ tên và MSSV / Mã định danh.' });
   }
 
-  const state = roomMgr.ensurePlayerProgress(room, name, mssv);
+  const existingState = room.playerProgress.get(mssv);
+  if (existingState?.attemptTokenHash && !roomMgr.verifyAttemptToken(existingState, req.get('x-attempt-token'))) {
+    return res.status(409).json({ error: 'Mã định danh đã được đăng ký trong phòng thi này.' });
+  }
+  const attemptToken = existingState?.attemptTokenHash ? null : roomMgr.createAttemptToken();
+  const state = roomMgr.ensurePlayerProgress(
+    room,
+    name,
+    mssv,
+    attemptToken ? roomMgr.hashAttemptToken(attemptToken) : ''
+  );
   const bundle = roomMgr.getStudentExamBundle(room, mssv);
 
   let player = room.registeredPlayers.find((p) => p.mssv === mssv);
@@ -306,6 +329,7 @@ router.post('/:roomCode/register', loadPublicRoom, (req, res) => {
     ok: true,
     attemptId: state.participantId,
     examCode: bundle.examCode,
+    ...(attemptToken ? { attemptToken } : {}),
     player,
     roomTitle: room.title,
     roomTheme: room.roomTheme || 'default',
@@ -325,7 +349,8 @@ router.get('/:roomCode/exam', loadPublicRoom, (req, res) => {
     return res.status(400).json({ error: 'Thiếu mã định danh thí sinh (mssv).' });
   }
 
-  const state = room.playerProgress.get(cleanMssv);
+  const state = requireAttempt(req, res, room, cleanMssv);
+  if (!state) return;
   if (!state) {
     return res.status(404).json({ error: 'Thí sinh chưa đăng ký vào phòng thi này.' });
   }
@@ -375,6 +400,9 @@ router.post('/:roomCode/answer', loadPublicRoom, (req, res) => {
     return res.status(400).json({ error: 'Thiếu thông tin câu hỏi hoặc đáp án đã chọn.' });
   }
 
+  const state = requireAttempt(req, res, room, mssv);
+  if (!state) return;
+
   const rawQ = room.questionById.get(questionId);
   if (!rawQ) {
     return res.status(400).json({ error: 'Mã câu hỏi không hợp lệ.' });
@@ -399,7 +427,6 @@ router.post('/:roomCode/answer', loadPublicRoom, (req, res) => {
     return res.status(400).json({ error: 'Hết thời gian trả lời câu hỏi này.' });
   }
 
-  const state = roomMgr.ensurePlayerProgress(room, name, mssv);
   if (state.answersById.has(questionId)) {
     const prev = state.answersById.get(questionId);
     return res.json({
@@ -435,6 +462,8 @@ router.get('/:roomCode/reveal/:questionId', loadPublicRoom, (req, res) => {
   const room = req.room;
   const questionId = String(req.params.questionId || '').trim();
   const cleanMssv = String(req.query.mssv || '').trim().toUpperCase();
+  const state = requireAttempt(req, res, room, cleanMssv);
+  if (!state) return;
 
   const rawQ = room.questionById.get(questionId);
   if (!rawQ) {
@@ -450,7 +479,6 @@ router.get('/:roomCode/reveal/:questionId', loadPublicRoom, (req, res) => {
   }
 
   const slot = bundle.timeline.slots.find((s) => s.questionId === questionId);
-  const state = room.playerProgress.get(cleanMssv);
   const totals = clockSvc.computeStudentTotals(room, state, bundle.timeline, slot ? slot.qIdx : -1);
   const ans = state ? state.answersById.get(questionId) : null;
 
@@ -480,7 +508,8 @@ router.post('/:roomCode/submit', loadPublicRoom, (req, res) => {
   }
 
   const cleanMssv = String(mssv).trim().toUpperCase();
-  const state = roomMgr.ensurePlayerProgress(room, name, cleanMssv);
+  const state = requireAttempt(req, res, room, cleanMssv);
+  if (!state) return;
   const bundle = roomMgr.getStudentExamBundle(room, cleanMssv);
 
   // Đồng bộ các đáp án client gửi kèm (nếu có câu nào chưa kịp gọi /answer trước khi submit)
@@ -573,6 +602,8 @@ router.get('/:roomCode/my-rank', loadPublicRoom, (req, res) => {
   const room = req.room;
   roomMgr.checkAutoFinalize(room);
   const cleanMssv = String(req.query.mssv || '').trim().toUpperCase();
+  const state = requireAttempt(req, res, room, cleanMssv);
+  if (!state) return;
   const finalized = room.status === 'FINISHED';
   const sorted = roomMgr.sortLeaderboard(room.results);
   const rank = finalized && cleanMssv ? sorted.findIndex((r) => r.mssv === cleanMssv) + 1 : null;

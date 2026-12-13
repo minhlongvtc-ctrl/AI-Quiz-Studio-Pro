@@ -14,7 +14,8 @@ import {
   FileUp,
   GraduationCap
 } from 'lucide-react';
-import Navbar from '../components/Navbar';
+import AppShell from '../components/layout/AppShell';
+import { LoadingState } from '../components/ui';
 import ExportExamModal from '../components/ExportExamModal';
 import { api, formatDuration, GOAL_META } from '../lib/api';
 
@@ -69,12 +70,10 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <Navbar />
-
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8 flex-1">
+    <AppShell className="flex flex-col">
+      <main className="mx-auto flex w-full max-w-[var(--content-max)] flex-1 flex-col gap-8 px-[var(--space-page-x)] py-8">
         {/* Hero Banner */}
-        <section className="rounded-3xl bg-gradient-to-r from-[#0E2841] via-[#12385c] to-[#1C79C0] text-white p-6 sm:p-8 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <section className="rounded-[var(--radius-panel)] bg-gradient-to-br from-[#0E2841] via-[#12385c] to-[#1C79C0] p-6 text-white shadow-[var(--shadow-panel)] sm:p-8">
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold text-amber-300">
               <Sparkles className="w-3.5 h-3.5" />
@@ -88,24 +87,24 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
             <Link
               to="/primary-studio"
-              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-sm shadow-md transition"
+              className="ui-motion inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-white hover:bg-emerald-600"
             >
               <GraduationCap className="w-5 h-5" />
               Soạn đề Tiểu học (L1–5)
             </Link>
             <Link
               to="/import"
-              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold text-sm transition"
+              className="ui-motion inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/15 px-4 text-sm font-extrabold text-white hover:bg-white/25"
             >
               <FileUp className="w-5 h-5" />
               Tải bộ đề có sẵn
             </Link>
             <Link
               to="/studio"
-              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-[#EF8823] hover:bg-orange-600 text-white font-extrabold text-sm shadow-lg transition"
+              className="ui-motion inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#EF8823] px-5 text-sm font-extrabold text-white shadow-md hover:bg-orange-600"
             >
               <Plus className="w-5 h-5" />
               Tạo bộ đề mới với AI
@@ -114,30 +113,34 @@ export default function DashboardPage() {
         </section>
 
         {error && (
-          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm font-semibold text-rose-700">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-700" role="alert">
             {error}
           </div>
         )}
 
         {/* Tabs */}
         <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-200 pb-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1" role="tablist">
             <button
               onClick={() => setTab('quizzes')}
-              className={`px-4 py-2 rounded-xl text-sm font-extrabold transition cursor-pointer ${
+              role="tab"
+              aria-selected={tab === 'quizzes'}
+              className={`ui-motion rounded-lg px-3.5 py-2 text-sm font-extrabold cursor-pointer ${
                 tab === 'quizzes'
                   ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Thư viện Bộ đề ({quizzes.length})
             </button>
             <button
               onClick={() => setTab('rooms')}
-              className={`px-4 py-2 rounded-xl text-sm font-extrabold transition cursor-pointer ${
+              role="tab"
+              aria-selected={tab === 'rooms'}
+              className={`ui-motion rounded-lg px-3.5 py-2 text-sm font-extrabold cursor-pointer ${
                 tab === 'rooms'
                   ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Phòng thi đã mở ({rooms.length})
@@ -148,9 +151,9 @@ export default function DashboardPage() {
         {/* Tab 1: Quiz Library */}
         {tab === 'quizzes' && (
           loading ? (
-            <div className="text-center py-16 text-sm text-slate-500">Đang tải thư viện bộ đề...</div>
+            <LoadingState label="Đang tải thư viện bộ đề..." />
           ) : quizzes.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center space-y-4">
+            <div className="rounded-[var(--radius-panel)] border border-dashed border-slate-300 bg-white p-12 text-center shadow-[var(--shadow-card)]">
               <Sparkles className="w-10 h-10 text-[#1C79C0] mx-auto" />
               <h2 className="text-lg font-extrabold text-slate-800">Chưa có bộ đề nào</h2>
               <p className="text-sm text-slate-500 max-w-md mx-auto">
@@ -170,7 +173,7 @@ export default function DashboardPage() {
                 return (
                   <div
                     key={quiz.id}
-                    className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
+                    className="ui-motion flex flex-col justify-between gap-4 rounded-[var(--radius-card)] border border-slate-200 bg-white p-5 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)]"
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2">
@@ -249,7 +252,7 @@ export default function DashboardPage() {
         {/* Tab 2: Live Rooms History */}
         {tab === 'rooms' && (
           rooms.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center text-sm text-slate-500">
+            <div className="rounded-[var(--radius-panel)] border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500 shadow-[var(--shadow-card)]">
               Bạn chưa mở phòng thi nào. Hãy chọn một bộ đề ở tab Thư viện và bấm <strong>"Mở phòng thi"</strong>.
             </div>
           ) : (
@@ -330,6 +333,6 @@ export default function DashboardPage() {
       {exportingQuiz && (
         <ExportExamModal quiz={exportingQuiz} onClose={() => setExportingQuiz(null)} />
       )}
-    </div>
+    </AppShell>
   );
 }

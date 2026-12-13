@@ -326,7 +326,7 @@ export default function CuteHostRoomView({
                     </span>
                   </div>
 
-                  <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-2xl bg-[#FFE5EC] font-mono font-black text-xl text-[#E64980] cute-pill">
+                  <div className="ui-motion inline-flex items-center gap-1.5 rounded-2xl bg-[#FFE5EC] px-4 py-1.5 font-mono text-xl font-black text-[#E64980] cute-pill" role="status" aria-live="polite">
                     <Clock className="w-5 h-5" />
                     {clock.phase === 'PREPARE'
                       ? `${clock.phaseRemainingSec.toFixed(1)}s`

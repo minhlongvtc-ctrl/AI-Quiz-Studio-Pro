@@ -1,6 +1,6 @@
 const { GoogleGenAI } = require('@google/genai');
 const env = require('../config/env');
-const { getActiveProvider, callOpenAIChat } = require('../services/aiProviderRuntime');
+const { pickRandomConfiguredProvider, callOpenAIChat } = require('../services/aiProviderRuntime');
 const { getCurriculumProfile } = require('./curriculumMatrix');
 const { VIET_ILLUS_IDS } = require('./vectorRenderer');
 const { validateSkinnedTextNumbers } = require('./mathValidator');
@@ -169,7 +169,7 @@ async function callAiWithResilience({
   temperature = 0.45,
   preferredProvider = null
 }) {
-  const activeProv = (preferredProvider || getActiveProvider() || 'gemini').toLowerCase();
+  const activeProv = (preferredProvider || pickRandomConfiguredProvider() || 'gemini').toLowerCase();
   const hasGemini = Boolean(env.GEMINI_API_KEY);
   const hasOpenAI = Boolean(env.OPENAI_API_KEY);
 

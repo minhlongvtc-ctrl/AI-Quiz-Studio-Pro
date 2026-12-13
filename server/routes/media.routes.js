@@ -6,6 +6,7 @@ const multer = require('multer');
 const env = require('../config/env');
 const { db, newId } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
+const { verifyMediaToken } = require('../services/mediaAccess');
 
 const router = express.Router();
 
@@ -72,6 +73,14 @@ function readImageDimensions(buf, mimeType) {
   return { width: 0, height: 0 };
 }
 
+function hasValidImageSignature(buf, mimeType) {
+  if (mimeType === 'image/png') return buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (mimeType === 'image/gif') return buf.subarray(0, 6).toString('ascii') === 'GIF89a' || buf.subarray(0, 6).toString('ascii') === 'GIF87a';
+  if (mimeType === 'image/webp') return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  return false;
+}
+
 router.post('/upload', requireAuth, (req, res) => {
   imageUpload.single('image')(req, res, (err) => {
     if (err) {
@@ -84,6 +93,9 @@ router.post('/upload', requireAuth, (req, res) => {
     try {
       const buf = req.file.buffer;
       const mimeType = req.file.mimetype;
+      if (!hasValidImageSignature(buf, mimeType)) {
+        return res.status(400).json({ error: 'Nội dung ảnh không hợp lệ.' });
+      }
       const ext = ALLOWED_IMAGE_MIMES.get(mimeType) || '.png';
       const contentHash = crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -143,6 +155,9 @@ router.post('/upload', requireAuth, (req, res) => {
 router.get('/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM media_assets WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).end();
+  const ownerAccess = req.user && req.user.id === row.user_id;
+  const signedAccess = verifyMediaToken(row.id, req.query.token);
+  if (!ownerAccess && !signedAccess) return res.status(404).end();
 
   const diskPath = path.join(env.MEDIA_DIR, row.file_name);
   if (!fs.existsSync(diskPath)) return res.status(404).end();

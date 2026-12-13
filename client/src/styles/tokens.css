@@ -1,0 +1,39 @@
+:root {
+  --font-sans: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --color-ink: #0e2841;
+  --color-ink-muted: #475569;
+  --color-ink-subtle: #64748b;
+  --color-brand: #1c79c0;
+  --color-brand-strong: #155f99;
+  --color-accent: #ef8823;
+  --color-success: #138a52;
+  --color-danger: #c93f55;
+  --color-canvas: #f6f8fb;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1f5f9;
+  --color-border: #dbe3ec;
+  --color-focus-ring: #5aa9df;
+
+  --color-live-ink: #2d2438;
+  --color-live-canvas: #fff9f2;
+  --color-live-pink: #ffe5ec;
+  --color-live-mint: #72efdd;
+  --color-live-yellow: #ffd166;
+
+  --radius-control: 0.75rem;
+  --radius-card: 1.25rem;
+  --radius-panel: 1.5rem;
+
+  --shadow-card: 0 1px 2px rgb(14 40 65 / 0.04), 0 8px 24px rgb(14 40 65 / 0.05);
+  --shadow-panel: 0 16px 36px rgb(14 40 65 / 0.08);
+
+  --space-page-x: clamp(1rem, 3vw, 2rem);
+  --content-max: 90rem;
+}
+
+[data-theme='live'] {
+  --color-ink: var(--color-live-ink);
+  --color-canvas: var(--color-live-canvas);
+  --color-border: #eadfe4;
+}

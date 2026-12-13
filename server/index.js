@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const env = require('./config/env');
 const { attachUser } = require('./middleware/auth');
+const { requestId, securityHeaders, csrfProtection, rateLimit, errorHandler } = require('./middleware/security');
 const roomMgr = require('./services/roomManager');
 
 const authRoutes = require('./routes/auth.routes');
@@ -17,8 +18,11 @@ const primaryExamsRoutes = require('./routes/primaryExams.routes');
 const app = express();
 app.set('trust proxy', 1);
 
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
+app.use(requestId);
+app.use(securityHeaders);
+app.use(csrfProtection);
 app.use(attachUser);
 
 // Bảo mật & Chống công cụ tìm kiếm lập chỉ mục (Anti-Indexing)
@@ -53,15 +57,15 @@ app.get('/robots.txt', (req, res) => {
 
 // Healthcheck
 app.get('/healthz', (req, res) => {
-  res.json({ ok: true, service: 'ai-quiz-studio', hasGeminiKey: Boolean(env.GEMINI_API_KEY) });
+  res.json({ ok: true, service: 'ai-quiz-studio' });
 });
 
 // API Routes
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', rateLimit({ windowMs: 60_000, max: 30, key: (req) => `auth:${req.ip}` }), authRoutes);
 app.use('/api/documents', documentsRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/quizzes', quizzesRoutes);
-app.use('/api/rooms', roomsRoutes);
+app.use('/api/rooms', rateLimit({ windowMs: 60_000, max: 240, key: (req) => `room:${req.ip}` }), roomsRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/primary-exams', primaryExamsRoutes);
 
@@ -82,10 +86,13 @@ if (fs.existsSync(clientDistDir)) {
 }
 
 // Global error handler
+app.use(errorHandler);
+/*
 app.use((err, req, res, _next) => {
   console.error('Unhandled API error:', err);
   res.status(err.statusCode || 500).json({ error: err.message || 'Lỗi máy chủ nội bộ.' });
 });
+*/
 
 app.listen(env.PORT, '0.0.0.0', () => {
   const ip = roomMgr.getLocalIPv4();

@@ -1,4 +1,5 @@
 const os = require('os');
+const crypto = require('crypto');
 const QRCode = require('qrcode');
 const env = require('../config/env');
 const { db, newId } = require('../db/database');
@@ -8,6 +9,7 @@ const {
   generateExamCode,
   generateStudentExam
 } = require('./antiCheatShuffle');
+const { signedMediaUrl } = require('./mediaAccess');
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const liveRooms = new Map(); // roomCode -> LiveRoom
@@ -17,7 +19,7 @@ function generateRoomCode() {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     let code = '';
     for (let i = 0; i < 6; i += 1) {
-      code += ROOM_ALPHABET[Math.floor(Math.random() * ROOM_ALPHABET.length)];
+      code += ROOM_ALPHABET[crypto.randomInt(0, ROOM_ALPHABET.length)];
     }
     const exists = db.prepare('SELECT id FROM quiz_sessions WHERE room_code = ?').get(code);
     if (!exists && !liveRooms.has(code)) return code;
@@ -107,6 +109,11 @@ function sortLiveScores(list) {
   });
 }
 
+function roomMediaUrl(value) {
+  const match = String(value || '').match(/\/api\/media\/([^/?#]+)/);
+  return match ? signedMediaUrl(decodeURIComponent(match[1])) : String(value || '');
+}
+
 function normalizeSnapshotQuestion(q, idx) {
   const questionId = String(q.questionId || q.id || `q_${idx + 1}`);
   const options = normalizeQuestionOptions(q.options, q.correct, questionId);
@@ -122,7 +129,7 @@ function normalizeSnapshotQuestion(q, idx) {
     revealDurationSec: Number(q.revealDurationSec) || env.DEFAULT_REVEAL_DURATION_SEC,
     content: q.content || q.question,
     question: q.content || q.question,
-    questionImage: q.questionImage || '',
+    questionImage: roomMediaUrl(q.questionImage),
     questionType: q.questionType || 'mcq',
     options,
     correctOptionId: correctOpt ? correctOpt.id : '',
@@ -213,6 +220,7 @@ function hydrateRoomFromDb(sessionRow) {
 
     playerProgress.set(p.student_code, {
       participantId: p.id,
+      attemptTokenHash: p.attempt_token_hash || '',
       name: p.name,
       mssv: p.student_code,
       examCode,
@@ -296,7 +304,7 @@ function createRoomFromQuiz(hostUserId, quizSetId) {
         revealDurationSec: Number(r.reveal_duration_sec) || env.DEFAULT_REVEAL_DURATION_SEC,
         content: r.question_text,
         question: r.question_text,
-        questionImage: r.question_image || '',
+        questionImage: roomMediaUrl(r.question_image),
         questionType: r.question_type || 'mcq',
         options,
         correctOptionId: correctOpt ? correctOpt.id : '',
@@ -333,7 +341,21 @@ function persistRoomState(room) {
   ).run(room.status, room.customBaseUrl, room.startedAt, room.finishedAt, room.sessionId);
 }
 
-function ensurePlayerProgress(room, name, mssv) {
+function createAttemptToken() {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+function hashAttemptToken(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
+
+function verifyAttemptToken(state, token) {
+  const actual = hashAttemptToken(token);
+  return Boolean(state?.attemptTokenHash && actual.length === state.attemptTokenHash.length &&
+    crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(state.attemptTokenHash)));
+}
+
+function ensurePlayerProgress(room, name, mssv, attemptTokenHash = '') {
   const cleanMssv = String(mssv || '').trim().toUpperCase();
   const cleanName = String(name || '').trim();
   const examCode = generateExamCode(room.sessionId, cleanMssv);
@@ -344,9 +366,9 @@ function ensurePlayerProgress(room, name, mssv) {
     const now = new Date().toISOString();
 
     db.prepare(
-      `INSERT OR IGNORE INTO session_participants (id, session_id, name, student_code, score, correct_count, total_questions, total_time_sec, submitted, joined_order, joined_at)
-       VALUES (?, ?, ?, ?, 0, 0, ?, 0, 0, ?, ?)`
-    ).run(participantId, room.sessionId, cleanName, cleanMssv, room.questions.length, joinedOrder, now);
+      `INSERT OR IGNORE INTO session_participants (id, session_id, name, student_code, attempt_token_hash, score, correct_count, total_questions, total_time_sec, submitted, joined_order, joined_at)
+       VALUES (?, ?, ?, ?, ?, 0, 0, ?, 0, 0, ?, ?)`
+    ).run(participantId, room.sessionId, cleanName, cleanMssv, attemptTokenHash, room.questions.length, joinedOrder, now);
 
     const dbRow = db
       .prepare('SELECT id, joined_order FROM session_participants WHERE session_id = ? AND student_code = ?')
@@ -354,6 +376,7 @@ function ensurePlayerProgress(room, name, mssv) {
 
     state = {
       participantId: dbRow?.id || participantId,
+      attemptTokenHash,
       name: cleanName,
       mssv: cleanMssv,
       examCode,
@@ -363,6 +386,13 @@ function ensurePlayerProgress(room, name, mssv) {
       finalRecord: null
     };
     room.playerProgress.set(cleanMssv, state);
+  } else if (attemptTokenHash && !state.attemptTokenHash) {
+    state.attemptTokenHash = attemptTokenHash;
+    db.prepare('UPDATE session_participants SET attempt_token_hash = ? WHERE id = ?').run(
+      attemptTokenHash,
+      state.participantId
+    );
+    if (cleanName && state.name !== cleanName) state.name = cleanName;
   } else if (cleanName && state.name !== cleanName) {
     state.name = cleanName;
     db.prepare('UPDATE session_participants SET name = ? WHERE id = ?').run(
@@ -469,6 +499,9 @@ module.exports = {
   getRoom,
   createRoomFromQuiz,
   getStudentExamBundle,
+  createAttemptToken,
+  hashAttemptToken,
+  verifyAttemptToken,
   persistRoomState,
   ensurePlayerProgress,
   persistAnswer,

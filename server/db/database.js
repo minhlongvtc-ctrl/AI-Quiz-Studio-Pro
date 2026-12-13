@@ -153,6 +153,15 @@ try {
   console.error('Migration participant_answers warning:', err.message);
 }
 
+try {
+  const participantCols = db.prepare('PRAGMA table_info(session_participants)').all();
+  if (!participantCols.some((c) => c.name === 'attempt_token_hash')) {
+    db.exec("ALTER TABLE session_participants ADD COLUMN attempt_token_hash TEXT NOT NULL DEFAULT '';" );
+  }
+} catch (err) {
+  console.error('Migration attempt token warning:', err.message);
+}
+
 // Safe migration: add SHA-256 content_hash and ai_summarized cache columns to documents
 try {
   const docCols = db.prepare('PRAGMA table_info(documents)').all();

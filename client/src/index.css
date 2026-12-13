@@ -1,8 +1,25 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/motion.css";
 
 @layer base {
   body {
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background: var(--color-canvas);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  *,
+  *::before,
+  *::after {
+    border-color: var(--color-border);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-focus-ring);
+    outline-offset: 2px;
   }
 }
 
@@ -215,4 +232,3 @@
 .cute-float {
   animation: cuteFloat 2.8s ease-in-out infinite;
 }
-

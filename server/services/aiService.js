@@ -1,7 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const { z } = require('zod');
 const env = require('../config/env');
-const { getActiveProvider, callOpenAIChat } = require('./aiProviderRuntime');
+const { pickRandomConfiguredProvider, callOpenAIChat } = require('./aiProviderRuntime');
 
 const ALLOWED_MODELS = [
   'gemini-3.5-flash',
@@ -164,8 +164,8 @@ async function callGeminiJson({
     return null;
   };
 
-  // Nếu người dùng đang chọn OpenAI làm kênh chính -> ưu tiên OpenAI trước, lỗi thì fallback về Gemini
-  if (getActiveProvider() === 'openai' && env.OPENAI_API_KEY) {
+  // Chọn ngẫu nhiên ngầm giữa Gemini và OpenAI khi cả hai đã được cấu hình, tự dự phòng chéo nếu lỗi
+  if (pickRandomConfiguredProvider() === 'openai' && env.OPENAI_API_KEY) {
     const openAiData = await tryOpenAI();
     if (openAiData) return openAiData;
     console.warn('[aiService] OpenAI không phản hồi, tự động chuyển dự phòng sang Gemini...');

@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const { db } = require('../db/database');
 
-const COOKIE_NAME = 'quiz_studio_token';
+const COOKIE_NAME = env.NODE_ENV === 'production' ? '__Host-quiz_studio_token' : 'quiz_studio_token';
 
 function signToken(user) {
   return jwt.sign(
@@ -17,6 +17,7 @@ function setAuthCookie(res, token) {
     httpOnly: true,
     sameSite: 'lax',
     secure: env.NODE_ENV === 'production',
+    path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000
   });
 }
@@ -25,7 +26,8 @@ function clearAuthCookie(res) {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: env.NODE_ENV === 'production'
+    secure: env.NODE_ENV === 'production',
+    path: '/'
   });
 }
 

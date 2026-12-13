@@ -102,8 +102,24 @@ Không đánh dấu production-ready nếu chưa đạt toàn bộ tiêu chí ng
 
 ## Tài liệu tham chiếu
 
+## Trạng thái triển khai phase đầu
+
+Đã triển khai trong source hiện tại:
+
+- Production fail-fast cho JWT secret, request ID, security headers, CSRF double-submit và rate limit cơ bản.
+- Signed media URL + tenant ownership check; media không còn đọc được chỉ bằng ID trần.
+- Attempt token ngẫu nhiên, hash trong database và kiểm tra token cho exam/answer/reveal/submit/rank.
+- Cookie auth production dạng `__Host-...`, upload signature validation cho tài liệu và ảnh, giảm JSON body limit.
+- Client tự gửi CSRF token và attempt token; frontend build và server syntax check đã đạt.
+
+Chưa được coi là hoàn tất production:
+
+- Rate limit hiện là in-memory; khi scale phải đổi sang Redis/managed shared store.
+- `xlsx` vẫn là dependency cần nâng cấp được xác minh hoặc cô lập/tắt XLS/XLSX.
+- SQLite/object storage/parser worker isolation, AV/CDR, refresh-token rotation và MFA chưa được triển khai đầy đủ.
+- Cần test integration/DAST trên domain thật, kiểm tra secret history và diễn tập backup/restore.
+
 - OWASP ASVS 5.0: https://asvs.owasp.org/
 - OWASP Node.js Security Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Nodejs_Security_Cheat_Sheet.html
 - OWASP File Upload Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html
 - OWASP CSRF Prevention Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
-

@@ -4,6 +4,11 @@ const dotenv = require('dotenv');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+const NODE_ENV = process.env.NODE_ENV || 'development';
+if (NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
+  throw new Error('JWT_SECRET must be configured with at least 32 characters in production.');
+}
+
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -20,8 +25,8 @@ module.exports = {
   MEDIA_DIR,
   DB_PATH: path.join(DATA_DIR, 'quiz.db'),
   PORT: Number(process.env.PORT) || 3000,
-  NODE_ENV: process.env.NODE_ENV || 'development',
-  JWT_SECRET: process.env.JWT_SECRET || 'dev-secret-dat-quiz-studio-change-in-prod',
+  NODE_ENV,
+  JWT_SECRET: process.env.JWT_SECRET || 'local-development-only-secret-change-me-32chars',
   GEMINI_API_KEY: (process.env.GEMINI_API_KEY || '').trim(),
   GEMINI_MODEL: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
   GEMINI_FALLBACK_MODELS: (
@@ -36,8 +41,8 @@ module.exports = {
   // hoặc OpenRouter Free (https://openrouter.ai/api/v1)
   AI_PRIMARY_PROVIDER: (process.env.AI_PRIMARY_PROVIDER || 'gemini').trim().toLowerCase(),
   OPENAI_API_KEY: (process.env.OPENAI_API_KEY || '').trim(),
-  OPENAI_BASE_URL: (process.env.OPENAI_BASE_URL || 'https://models.inference.ai.azure.com').trim().replace(/\/+$/, ''),
-  OPENAI_MODEL: (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
+  OPENAI_BASE_URL: (process.env.OPENAI_BASE_URL || 'https://models.github.ai/inference').trim().replace(/\/+$/, ''),
+  OPENAI_MODEL: (process.env.OPENAI_MODEL || 'openai/gpt-4o-mini').trim(),
   GROQ_API_KEY: (process.env.GROQ_API_KEY || '').trim(),
   GROQ_MODEL: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
   PUBLIC_URL: (process.env.PUBLIC_URL || '').trim(),

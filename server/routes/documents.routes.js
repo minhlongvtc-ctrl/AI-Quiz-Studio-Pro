@@ -3,7 +3,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { db, newId } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
-const { upload } = require('../middleware/upload');
+const { upload, hasValidFileSignature } = require('../middleware/upload');
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
 const { parseDocumentFile } = require('../services/documentParser');
 
@@ -60,6 +60,8 @@ router.post('/upload', requireAuth, (req, res) => {
 
         // Tính SHA-256 để tái sử dụng cache (không parse lại & không tốn token Gemini nếu file trùng)
         const fileBuffer = fs.readFileSync(file.path);
+        const ext = String(file.originalname || '').slice(String(file.originalname || '').lastIndexOf('.')).toLowerCase();
+        if (!hasValidFileSignature(file.path, ext)) throw new Error('Nội dung file không khớp định dạng đã chọn.');
         const contentHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
 
         const cachedRow = db
@@ -97,7 +99,7 @@ router.post('/upload', requireAuth, (req, res) => {
         const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
         savedDocs.push(formatDocRow(row, true, false));
       } catch (err) {
-        errors.push({ file: file.originalname, error: err.message });
+        errors.push({ file: file.originalname, error: 'Không thể xử lý file.' });
       } finally {
         // Remove temp uploaded file to keep disk clean
         fs.unlink(file.path, () => {});

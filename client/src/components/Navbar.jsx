@@ -1,99 +1,122 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Sparkles, LayoutDashboard, LogOut, Zap, FileUp, GraduationCap } from 'lucide-react';
+import {
+  FileUp,
+  GraduationCap,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Sparkles,
+  X,
+  Zap
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+
+const navigation = [
+  { path: '/dashboard', label: 'Thư viện & Phòng thi', mobileLabel: 'Thư viện', icon: LayoutDashboard },
+  { path: '/studio', label: 'AI Tạo Bộ đề', mobileLabel: 'AI Tạo đề', icon: Sparkles },
+  { path: '/primary-studio', label: 'Đề Tiểu học (L1–5)', mobileLabel: 'Tiểu học', icon: GraduationCap },
+  { path: '/import', label: 'Nhập Bộ đề', mobileLabel: 'Nhập đề', icon: FileUp }
+];
+
+function isActive(location, path) {
+  return location.pathname === path || (path !== '/dashboard' && location.pathname.startsWith(`${path}/`));
+}
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleLogout = async () => {
+    setMobileOpen(false);
     await logout();
     navigate('/login');
   };
 
-  const navClass = (path) =>
-    `inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-bold transition ${
-      location.pathname === path || (path !== '/dashboard' && location.pathname.startsWith(path + '/'))
+  const linkClass = (path, mobile = false) => {
+    const active = isActive(location, path);
+    return [
+      'ui-motion inline-flex items-center gap-2 rounded-xl font-bold',
+      mobile ? 'w-full px-3.5 py-3 text-sm' : 'px-3 py-2 text-sm',
+      active
         ? 'bg-[#1C79C0] text-white shadow-sm'
         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-    }`;
+    ].join(' ');
+  };
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-6">
-          <Link to="/dashboard" className="flex items-center gap-2.5 group">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0E2841] to-[#1C79C0] text-white flex items-center justify-center shadow">
-              <Zap className="w-5 h-5 text-[#EF8823]" />
-            </div>
-            <div>
-              <div className="font-black text-slate-900 text-base leading-tight tracking-tight">
-                AI Quiz <span className="text-[#1C79C0]">Studio</span>
-              </div>
-              <div className="text-[11px] text-slate-500 font-medium">
-                AI Exam Proposal &amp; Live Arena
-              </div>
-            </div>
-          </Link>
+    <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-[var(--content-max)] items-center justify-between gap-4 px-[var(--space-page-x)]">
+        <Link to="/dashboard" className="group flex min-w-0 items-center gap-2.5" onClick={() => setMobileOpen(false)}>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0E2841] to-[#1C79C0] text-white shadow-sm">
+            <Zap className="h-5 w-5 text-[#EF8823]" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-base font-black leading-tight tracking-tight text-slate-900">
+              AI Quiz <span className="text-[#1C79C0]">Studio</span>
+            </span>
+            <span className="hidden text-[11px] font-medium text-slate-500 sm:block">AI Exam Proposal &amp; Live Arena</span>
+          </span>
+        </Link>
 
-          <nav className="hidden sm:flex items-center gap-1.5">
-            <Link to="/dashboard" className={navClass('/dashboard')}>
-              <LayoutDashboard className="w-4 h-4" />
-              Thư viện &amp; Phòng thi
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Điều hướng chính">
+          {navigation.map(({ path, label, icon: Icon }) => (
+            <Link key={path} to={path} className={linkClass(path)} aria-current={isActive(location, path) ? 'page' : undefined}>
+              <Icon className="h-4 w-4" />
+              {label}
             </Link>
-            <Link to="/studio" className={navClass('/studio')}>
-              <Sparkles className="w-4 h-4" />
-              AI Tạo Bộ Đề
-            </Link>
-            <Link to="/primary-studio" className={navClass('/primary-studio')}>
-              <GraduationCap className="w-4 h-4" />
-              Đề Tiểu học (L1–5)
-            </Link>
-            <Link to="/import" className={navClass('/import')}>
-              <FileUp className="w-4 h-4" />
-              Nhập Bộ Đề
-            </Link>
-          </nav>
-        </div>
+          ))}
+        </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           {user && (
-            <div className="hidden md:block text-right">
-              <div className="text-sm font-bold text-slate-800 leading-tight">{user.fullName}</div>
+            <div className="hidden text-right xl:block">
+              <div className="text-sm font-bold leading-tight text-slate-800">{user.fullName}</div>
               <div className="text-[11px] text-slate-500">{user.email}</div>
             </div>
           )}
           <button
+            type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition cursor-pointer"
+            className="ui-motion inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+            aria-label="Đăng xuất"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="h-4 w-4" />
             <span className="hidden sm:inline">Đăng xuất</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileOpen((value) => !value)}
+            className="ui-motion inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 lg:hidden"
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-navigation"
+            aria-label={mobileOpen ? 'Đóng menu' : 'Mở menu'}
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Nav */}
-      <div className="sm:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-2">
-        <Link to="/dashboard" className={navClass('/dashboard') + ' flex-1 justify-center'}>
-          <LayoutDashboard className="w-4 h-4" />
-          Thư viện
-        </Link>
-        <Link to="/studio" className={navClass('/studio') + ' flex-1 justify-center'}>
-          <Sparkles className="w-4 h-4" />
-          AI Tạo Đề
-        </Link>
-        <Link to="/primary-studio" className={navClass('/primary-studio') + ' flex-1 justify-center'}>
-          <GraduationCap className="w-4 h-4" />
-          Tiểu học
-        </Link>
-        <Link to="/import" className={navClass('/import') + ' flex-1 justify-center'}>
-          <FileUp className="w-4 h-4" />
-          Nhập Đề
-        </Link>
-      </div>
+      {mobileOpen && (
+        <div id="mobile-navigation" className="ui-enter border-t border-slate-100 bg-white px-[var(--space-page-x)] py-3 lg:hidden">
+          <nav className="mx-auto grid max-w-[var(--content-max)] gap-1 sm:grid-cols-2" aria-label="Điều hướng mobile">
+            {navigation.map(({ path, mobileLabel, icon: Icon }) => (
+              <Link
+                key={path}
+                to={path}
+                className={linkClass(path, true)}
+                aria-current={isActive(location, path) ? 'page' : undefined}
+                onClick={() => setMobileOpen(false)}
+              >
+                <Icon className="h-4 w-4" />
+                {mobileLabel}
+              </Link>
+            ))}
+          </nav>
+        </div>
+      )}
     </header>
   );
 }

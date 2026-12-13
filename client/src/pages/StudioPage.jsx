@@ -13,8 +13,7 @@ import {
   Loader2,
   ChevronRight
 } from 'lucide-react';
-import Navbar from '../components/Navbar';
-import AiProviderToggle from '../components/AiProviderToggle';
+import AppShell from '../components/layout/AppShell';
 import { api, formatDuration, GOAL_META } from '../lib/api';
 
 const QUICK_PROMPTS = [
@@ -191,10 +190,8 @@ export default function StudioPage() {
   const selectedProposal = proposalData?.proposals?.find((p) => p.key === selectedKey);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <Navbar />
-
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1">
+    <AppShell className="flex flex-col">
+      <main className="mx-auto flex w-full max-w-[var(--content-max)] flex-1 flex-col gap-6 px-[var(--space-page-x)] py-8">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -206,7 +203,6 @@ export default function StudioPage() {
               Tải tài liệu (Slide / PDF / Word / Excel) → Tóm tắt Markdown tiết kiệm token → AI đề xuất bộ đề theo mục tiêu → Sinh bộ đề hoàn chỉnh.
             </p>
           </div>
-          <AiProviderToggle />
         </div>
 
         {error && (
@@ -670,6 +666,6 @@ export default function StudioPage() {
           </div>
         </div>
       )}
-    </div>
+    </AppShell>
   );
 }

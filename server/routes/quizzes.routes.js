@@ -3,7 +3,7 @@ const fs = require('fs');
 const { z } = require('zod');
 const { db, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
-const { upload } = require('../middleware/upload');
+const { upload, hasValidFileSignature } = require('../middleware/upload');
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
 const { parseDocumentFile } = require('../services/documentParser');
 const aiService = require('../services/aiService');
@@ -183,9 +183,17 @@ router.post('/import', requireAuth, (req, res) => {
         // keep originalName
       }
 
+      const quizExt = originalName.slice(originalName.lastIndexOf('.')).toLowerCase();
+      if (!hasValidFileSignature(quizFile.path, quizExt)) {
+        throw new Error('Nội dung file đề không khớp định dạng đã chọn.');
+      }
       const parsedQuiz = await parseDocumentFile(quizFile.path, originalName);
       let answerMarkdown = '';
       if (answerFile) {
+        const answerExt = String(answerFile.originalname || '').slice(String(answerFile.originalname || '').lastIndexOf('.')).toLowerCase();
+        if (!hasValidFileSignature(answerFile.path, answerExt)) {
+          throw new Error('Nội dung file đáp án không khớp định dạng đã chọn.');
+        }
         const parsedAns = await parseDocumentFile(
           answerFile.path,
           answerFile.originalname || 'Dap_An'

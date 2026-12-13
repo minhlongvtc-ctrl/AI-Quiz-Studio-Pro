@@ -17,12 +17,11 @@ import {
   AlertCircle,
   RefreshCw
 } from 'lucide-react';
-import Navbar from '../components/Navbar';
-import AiProviderToggle from '../components/AiProviderToggle';
+import AppShell from '../components/layout/AppShell';
 import MathExamA4Sheet from '../components/primary/MathExamA4Sheet';
 import VietnameseExamA4Sheet from '../components/primary/VietnameseExamA4Sheet';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
-import { api } from '../lib/api';
+import { api, getCsrfToken } from '../lib/api';
 
 const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 
@@ -46,10 +45,14 @@ async function postJsonWithSilentRetry(url, body, { signal, maxRetries = 2, onRe
     }
 
     try {
+      const csrf = getCsrfToken();
       const res = await fetch(url, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+        },
         body: JSON.stringify(body ?? {}),
         signal
       });
@@ -349,10 +352,14 @@ export default function PrimaryExamStudioPage() {
         setDirty(false);
       }
 
+      const csrf = getCsrfToken();
       const res = await fetch(`/api/primary-exams/${activeSet.id}/export-zip`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+        },
         body: JSON.stringify({
           exportMode,
           schoolName: schoolName || undefined,
@@ -422,10 +429,8 @@ export default function PrimaryExamStudioPage() {
   const currentExam = activeSet?.exams?.[selectedExamIdx] || null;
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <Navbar />
-
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
+    <AppShell>
+      <main className="mx-auto max-w-[var(--content-max)] px-[var(--space-page-x)] py-6">
         {/* Header banner */}
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <div>
@@ -440,7 +445,6 @@ export default function PrimaryExamStudioPage() {
               Toán (0 token mặc định, 18 hàm hình vẽ SVG sắc nét) &amp; Tiếng Việt (tự tách Phiếu Đọc GV, Phiếu Chính tả &amp; kiểm định chính tả c/k, g/gh, ng/ngh).
             </p>
           </div>
-          <AiProviderToggle />
         </div>
 
         {error && (
@@ -901,6 +905,6 @@ export default function PrimaryExamStudioPage() {
           </div>
         </div>
       </main>
-    </div>
+    </AppShell>
   );
 }

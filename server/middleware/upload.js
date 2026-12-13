@@ -41,4 +41,13 @@ const upload = multer({
   }
 });
 
-module.exports = { upload, ALLOWED_EXTENSIONS };
+function hasValidFileSignature(filePath, ext) {
+  const fs = require('fs');
+  const header = fs.readFileSync(filePath).subarray(0, 8);
+  if (['.docx', '.pptx', '.xlsx'].includes(ext)) return header[0] === 0x50 && header[1] === 0x4b;
+  if (ext === '.pdf') return header.toString('ascii', 0, 5) === '%PDF-';
+  if (ext === '.xls') return header[0] === 0xd0 && header[1] === 0xcf && header[2] === 0x11 && header[3] === 0xe0;
+  return ['.csv', '.md', '.txt'].includes(ext);
+}
+
+module.exports = { upload, ALLOWED_EXTENSIONS, hasValidFileSignature };
