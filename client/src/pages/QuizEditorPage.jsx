@@ -23,7 +23,14 @@ import Navbar from '../components/Navbar';
 import AppShell from '../components/layout/AppShell';
 import ExportExamModal from '../components/ExportExamModal';
 import { api, formatDuration, GOAL_META, DIFFICULTY_META } from '../lib/api';
-import { PRIMARY_CLIPART, svgToDataUrl, clipartToPngFile } from '../lib/primaryClipart';
+import {
+  PRIMARY_CLIPART,
+  CLIPART_CATEGORIES,
+  getClipartById,
+  svgToDataUrl,
+  clipartToPngFile,
+  composeClipartUnitsToPngFile
+} from '../lib/primaryClipart';
 
 const QUICK_REWRITE_PROMPTS = [
   'Viết lại câu hỏi rõ ràng hơn, giữ nguyên đáp án đúng',
@@ -105,6 +112,9 @@ export default function QuizEditorPage() {
   const [openingRoom, setOpeningRoom] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showClipartTray, setShowClipartTray] = useState(false);
+  const [clipartCategory, setClipartCategory] = useState('Tất cả');
+  const [questionUnitsMap, setQuestionUnitsMap] = useState({});
+  const [dragOverTarget, setDragOverTarget] = useState(null);
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState(null);
   const [savedToast, setSavedToast] = useState('');
   const [error, setError] = useState('');
@@ -227,12 +237,58 @@ export default function QuizEditorPage() {
     }
   };
 
+  const syncQuestionUnits = async (idx, qKey, nextUnits) => {
+    setQuestionUnitsMap((prev) => ({ ...prev, [qKey]: nextUnits }));
+    if (nextUnits.length === 0) {
+      updateQuestion(idx, { questionImage: '' });
+      return;
+    }
+    const pngFile = await composeClipartUnitsToPngFile(nextUnits);
+    if (pngFile) {
+      await uploadImageFile(pngFile, `q_${qKey}`, (url) =>
+        updateQuestion(idx, { questionImage: url })
+      );
+    }
+  };
+
+  const handleDropQuestionImage = async (e, idx, qKey) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverTarget(null);
+
+    const clipartId = e.dataTransfer.getData('application/x-primary-clipart');
+    if (clipartId) {
+      const item = getClipartById(clipartId);
+      if (item) {
+        const currentUnits = questionUnitsMap[qKey] || [];
+        if (currentUnits.length >= 20) {
+          setError('Mỗi câu hỏi hỗ trợ ghép tối đa 20 hình đơn vị để đảm bảo bố cục in đẹp.');
+          return;
+        }
+        await syncQuestionUnits(idx, qKey, [...currentUnits, clipartId]);
+      }
+      return;
+    }
+
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      setQuestionUnitsMap((prev) => {
+        const next = { ...prev };
+        delete next[qKey];
+        return next;
+      });
+      await uploadImageFile(file, `q_${qKey}`, (url) =>
+        updateQuestion(idx, { questionImage: url })
+      );
+    }
+  };
+
   const handleDropImage = async (e, targetKey, onUrl) => {
     e.preventDefault();
     e.stopPropagation();
     const clipartId = e.dataTransfer.getData('application/x-primary-clipart');
     if (clipartId) {
-      const item = PRIMARY_CLIPART.find((c) => c.id === clipartId);
+      const item = getClipartById(clipartId);
       if (item) {
         const pngFile = await clipartToPngFile(item);
         await uploadImageFile(pngFile, targetKey, onUrl);
@@ -740,13 +796,13 @@ export default function QuizEditorPage() {
           </button>
         </section>
 
-        {/* Draggable Primary School Clipart Tray */}
+        {/* Draggable Primary School 1-Unit Clipart Tray */}
         {showClipartTray && (
-          <section className={`${editorStep === 1 ? '' : 'hidden'} lg:block sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-2.5`}>
-            <div className="flex items-center justify-between gap-2">
+          <section className={`${editorStep === 1 ? '' : 'hidden'} lg:block sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-3`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-[#0E2841] flex items-center gap-1.5">
                 <Images className="w-4 h-4 text-[#1C79C0]" />
-                Kéo thả hình từ kho bên dưới (hoặc kéo file ảnh từ máy tính) trực tiếp vào ô ảnh Câu hỏi hoặc Đáp án A/B/C/D!
+                Kho {PRIMARY_CLIPART.length} hình 1 đơn vị — Kéo thả nhiều lần vào ô ảnh Câu hỏi để tự ghép dãy hình (hoặc thả vào Đáp án A/B/C/D)!
               </div>
               <button
                 type="button"
@@ -756,21 +812,50 @@ export default function QuizEditorPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex items-center gap-2.5 overflow-x-auto pb-1">
-              {PRIMARY_CLIPART.map((item) => (
+
+            {/* Category filter pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CLIPART_CATEGORIES.map((cat) => {
+                const count =
+                  cat === 'Tất cả'
+                    ? PRIMARY_CLIPART.length
+                    : PRIMARY_CLIPART.filter((c) => c.category === cat).length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setClipartCategory(cat)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                      clipartCategory === cat
+                        ? 'bg-[#0E2841] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Compact draggable grid of 1-unit items */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1.5">
+              {PRIMARY_CLIPART.filter(
+                (item) => clipartCategory === 'Tất cả' || item.category === clipartCategory
+              ).map((item) => (
                 <div
                   key={item.id}
                   draggable
                   onDragStart={(e) => {
                     e.dataTransfer.setData('application/x-primary-clipart', item.id);
+                    e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  className="shrink-0 p-2 rounded-2xl border border-slate-200 hover:border-[#1C79C0] bg-slate-50 hover:bg-blue-50/40 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1.5 w-28 transition"
-                  title="Kéo thả vào câu hỏi hoặc đáp án"
+                  className="shrink-0 p-1.5 rounded-2xl border border-slate-200 hover:border-[#1C79C0] hover:scale-[1.03] bg-slate-50 hover:bg-blue-50/50 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 w-20 transition shadow-2xs"
+                  title={`Kéo "${item.label}" vào ô ảnh câu hỏi (có thể kéo nhiều hình để ghép)`}
                 >
                   <img
                     src={svgToDataUrl(item.svg)}
                     alt={item.label}
-                    className="h-11 max-w-full object-contain pointer-events-none rounded bg-white border border-slate-100 px-1"
+                    className="h-11 w-11 object-contain pointer-events-none rounded-lg bg-white border border-slate-100 p-0.5"
                   />
                   <span className="text-[10px] font-bold text-slate-700 truncate w-full text-center">
                     {item.label}
@@ -949,64 +1034,154 @@ export default function QuizEditorPage() {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
                     />
 
-                    {/* Question Image Dropzone */}
-                    <div
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) =>
-                        handleDropImage(e, `q_${qKey}`, (url) =>
-                          updateQuestion(idx, { questionImage: url })
-                        )
-                      }
-                      className={`rounded-2xl border-2 border-dashed p-3 transition flex items-center justify-between gap-3 ${
-                        q.questionImage
-                          ? 'border-blue-300 bg-blue-50/30'
-                          : 'border-slate-200 hover:border-[#1C79C0] bg-slate-50/50'
-                      }`}
-                    >
-                      {q.questionImage ? (
-                        <div className="flex items-center gap-3 w-full">
-                          <img
-                            src={q.questionImage}
-                            alt="Minh họa câu hỏi"
-                            className="h-16 max-w-[240px] object-contain rounded-xl bg-white border border-slate-200 p-1"
-                          />
-                          <div className="flex-1 text-[11px] text-slate-500">
-                            Ảnh minh họa sẽ tự động căn giữa &amp; giữ đúng tỷ lệ khi in đề Word (.docx)
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => updateQuestion(idx, { questionImage: '' })}
-                            className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
-                            title="Gỡ ảnh câu hỏi"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
+                    {/* Question Image Multi-Unit Dropzone */}
+                    {(() => {
+                      const units = questionUnitsMap[qKey] || [];
+                      const isOver = dragOverTarget === `q_${qKey}`;
+                      const isUploading = uploadingMediaTarget === `q_${qKey}`;
+
+                      return (
+                        <div
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (dragOverTarget !== `q_${qKey}`) setDragOverTarget(`q_${qKey}`);
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverTarget === `q_${qKey}`) setDragOverTarget(null);
+                          }}
+                          onDrop={(e) => handleDropQuestionImage(e, idx, qKey)}
+                          className={`rounded-2xl border-2 border-dashed p-3 transition ${
+                            isOver
+                              ? 'border-[#1C79C0] bg-sky-50/80 ring-2 ring-[#1C79C0]/20'
+                              : units.length > 0 || q.questionImage
+                                ? 'border-blue-300 bg-blue-50/30'
+                                : 'border-slate-200 hover:border-[#1C79C0] bg-slate-50/50'
+                          }`}
+                        >
+                          {units.length > 0 ? (
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#0E2841] text-white text-[11px] font-extrabold">
+                                    Đã ghép {units.length} hình
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    {isUploading
+                                      ? 'Đang ghép ảnh PNG chuẩn in Word...'
+                                      : 'Kéo thêm hình từ thư viện vào đây để ghép tiếp'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  {units.length < 20 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        syncQuestionUnits(idx, qKey, [...units, units[units.length - 1]])
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 text-[11px] font-extrabold transition cursor-pointer"
+                                      title="Nhân đôi nhanh hình vừa thả"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                      Thêm 1 hình nữa
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => syncQuestionUnits(idx, qKey, [])}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold transition cursor-pointer"
+                                    title="Xóa toàn bộ hình đã ghép"
+                                  >
+                                    <X className="w-3 h-3" />
+                                    Xóa hết
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-white border border-slate-200">
+                                {units.map((uId, uIdx) => {
+                                  const uItem = getClipartById(uId);
+                                  if (!uItem) return null;
+                                  return (
+                                    <div
+                                      key={`${uId}_${uIdx}`}
+                                      className="group relative w-12 h-12 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-center p-1"
+                                      title={uItem.label}
+                                    >
+                                      <img
+                                        src={svgToDataUrl(uItem.svg)}
+                                        alt={uItem.label}
+                                        className="w-full h-full object-contain pointer-events-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          syncQuestionUnits(
+                                            idx,
+                                            qKey,
+                                            units.filter((_, i) => i !== uIdx)
+                                          )
+                                        }
+                                        className="opacity-90 sm:opacity-0 group-hover:opacity-100 absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer transition"
+                                        title={`Xóa ${uItem.label}`}
+                                      >
+                                        <X className="w-2.5 h-2.5" />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ) : q.questionImage ? (
+                            <div className="flex items-center gap-3 w-full">
+                              <img
+                                src={q.questionImage}
+                                alt="Minh họa câu hỏi"
+                                className="h-16 max-w-[260px] object-contain rounded-xl bg-white border border-slate-200 p-1"
+                              />
+                              <div className="flex-1 text-[11px] text-slate-500">
+                                Ảnh minh họa sẽ tự động căn giữa &amp; giữ đúng tỷ lệ khi in đề Word (.docx). Kéo hình từ kho để tạo dãy hình mới.
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => updateQuestion(idx, { questionImage: '' })}
+                                className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
+                                title="Gỡ ảnh câu hỏi"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <label className="w-full flex items-center justify-between gap-2 text-xs text-slate-500 cursor-pointer">
+                              <span className="inline-flex items-center gap-2 font-semibold">
+                                <ImagePlus className="w-4 h-4 text-[#1C79C0]" />
+                                {isUploading
+                                  ? 'Đang tải ảnh lên...'
+                                  : 'Kéo thả 1 hoặc nhiều hình từ kho Tiểu học vào đây để tự ghép (hoặc bấm chọn ảnh từ máy)...'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) {
+                                    setQuestionUnitsMap((prev) => {
+                                      const next = { ...prev };
+                                      delete next[qKey];
+                                      return next;
+                                    });
+                                    uploadImageFile(f, `q_${qKey}`, (url) =>
+                                      updateQuestion(idx, { questionImage: url })
+                                    );
+                                  }
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
                         </div>
-                      ) : (
-                        <label className="w-full flex items-center justify-between gap-2 text-xs text-slate-500 cursor-pointer">
-                          <span className="inline-flex items-center gap-2 font-semibold">
-                            <ImagePlus className="w-4 h-4 text-[#1C79C0]" />
-                            {uploadingMediaTarget === `q_${qKey}`
-                              ? 'Đang tải ảnh lên...'
-                              : 'Kéo thả ảnh (từ Kho hình Tiểu học hoặc máy tính) hoặc bấm để thêm hình minh họa câu hỏi'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,image/gif"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) {
-                                uploadImageFile(f, `q_${qKey}`, (url) =>
-                                  updateQuestion(idx, { questionImage: url })
-                                );
-                              }
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
-                      )}
-                    </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Per-question Metadata & Timer */}
