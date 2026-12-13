@@ -4,6 +4,10 @@ const env = require('../config/env');
 const { db, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const aiService = require('../services/aiService');
+const {
+  getProviderStatus,
+  setActiveProvider
+} = require('../services/aiProviderRuntime');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
 
 const router = express.Router();
@@ -16,8 +20,44 @@ router.get('/config', requireAuth, (req, res) => {
     defaultModel: env.GEMINI_MODEL,
     defaultThinkingLevel: env.GEMINI_THINKING_LEVEL,
     availableModels: aiService.ALLOWED_MODELS,
-    availableThinkingLevels: aiService.ALLOWED_THINKING_LEVELS
+    availableThinkingLevels: aiService.ALLOWED_THINKING_LEVELS,
+    ...getProviderStatus()
   });
+});
+
+// Lấy trạng thái các nhà cung cấp AI (Gemini Free / OpenAI Free) — không lộ API key
+router.get('/providers', requireAuth, (req, res) => {
+  return res.json({
+    ok: true,
+    ...getProviderStatus()
+  });
+});
+
+// Chuyển đổi qua lại giữa Gemini Free và OpenAI Free
+router.post('/provider', requireAuth, (req, res) => {
+  try {
+    const requested = String(req.body?.provider || '').trim().toLowerCase();
+    if (requested === 'openai' && !env.OPENAI_API_KEY) {
+      return res.status(400).json({
+        error:
+          'Chưa cấu hình OPENAI_API_KEY trong file .env. Hãy thêm OPENAI_API_KEY (từ GitHub Models Free / OpenRouter Free / OpenAI) vào .env rồi khởi động lại server.',
+        ...getProviderStatus()
+      });
+    }
+    if (requested === 'gemini' && !env.GEMINI_API_KEY) {
+      return res.status(400).json({
+        error: 'Chưa cấu hình GEMINI_API_KEY trong file .env.',
+        ...getProviderStatus()
+      });
+    }
+    setActiveProvider(requested);
+    return res.json({
+      ok: true,
+      ...getProviderStatus()
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ error: err.message });
+  }
 });
 
 // Tóm tắt sâu 1 tài liệu bằng Gemini -> lưu lại dưới dạng Markdown tiết kiệm token (có cache tránh gọi trùng)

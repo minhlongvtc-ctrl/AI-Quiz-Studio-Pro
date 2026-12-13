@@ -31,8 +31,12 @@ module.exports = {
     .map((s) => s.trim())
     .filter(Boolean),
   GEMINI_THINKING_LEVEL: (process.env.GEMINI_THINKING_LEVEL || 'MEDIUM').trim().toUpperCase(),
-  // Optional secondary AI providers (cross-provider fallback when configured in .env)
+  // Optional secondary AI providers (cross-provider fallback / active switch when configured in .env)
+  // Hỗ trợ cả OpenAI chính thức (https://api.openai.com/v1), GitHub Models Free (https://models.inference.ai.azure.com),
+  // hoặc OpenRouter Free (https://openrouter.ai/api/v1)
+  AI_PRIMARY_PROVIDER: (process.env.AI_PRIMARY_PROVIDER || 'gemini').trim().toLowerCase(),
   OPENAI_API_KEY: (process.env.OPENAI_API_KEY || '').trim(),
+  OPENAI_BASE_URL: (process.env.OPENAI_BASE_URL || 'https://models.inference.ai.azure.com').trim().replace(/\/+$/, ''),
   OPENAI_MODEL: (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
   GROQ_API_KEY: (process.env.GROQ_API_KEY || '').trim(),
   GROQ_MODEL: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),

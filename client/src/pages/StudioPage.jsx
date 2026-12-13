@@ -14,6 +14,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
+import AiProviderToggle from '../components/AiProviderToggle';
 import { api, formatDuration, GOAL_META } from '../lib/api';
 
 const QUICK_PROMPTS = [
@@ -205,6 +206,7 @@ export default function StudioPage() {
               Tải tài liệu (Slide / PDF / Word / Excel) → Tóm tắt Markdown tiết kiệm token → AI đề xuất bộ đề theo mục tiêu → Sinh bộ đề hoàn chỉnh.
             </p>
           </div>
+          <AiProviderToggle />
         </div>
 
         {error && (

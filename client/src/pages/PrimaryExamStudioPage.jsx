@@ -18,6 +18,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
+import AiProviderToggle from '../components/AiProviderToggle';
 import MathExamA4Sheet from '../components/primary/MathExamA4Sheet';
 import VietnameseExamA4Sheet from '../components/primary/VietnameseExamA4Sheet';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
@@ -439,6 +440,7 @@ export default function PrimaryExamStudioPage() {
               Toán (0 token mặc định, 18 hàm hình vẽ SVG sắc nét) &amp; Tiếng Việt (tự tách Phiếu Đọc GV, Phiếu Chính tả &amp; kiểm định chính tả c/k, g/gh, ng/ngh).
             </p>
           </div>
+          <AiProviderToggle />
         </div>
 
         {error && (

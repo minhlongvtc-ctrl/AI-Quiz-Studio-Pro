@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const { z } = require('zod');
 const env = require('../config/env');
+const { getActiveProvider, callOpenAIChat } = require('./aiProviderRuntime');
 
 const ALLOWED_MODELS = [
   'gemini-3.5-flash',
@@ -136,6 +137,40 @@ async function callGeminiJson({
   schema,
   temperature = 0.4
 }) {
+  const tryOpenAI = async () => {
+    if (!env.OPENAI_API_KEY) return null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await callOpenAIChat({
+          systemInstruction,
+          prompt:
+            attempt === 0
+              ? prompt
+              : `${prompt}\n\n[LƯU Ý SỬA LỖI]: Lần trước bị lỗi schema (${lastErr?.message}). Hãy CHỈ trả về JSON hợp lệ đúng schema.`,
+          temperature,
+          jsonMode: true
+        });
+        const validated = schema.safeParse(res.data);
+        if (validated.success) return validated.data;
+        lastErr = new Error(
+          validated.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
+        );
+      } catch (err) {
+        lastErr = err;
+        break;
+      }
+    }
+    return null;
+  };
+
+  // Nếu người dùng đang chọn OpenAI làm kênh chính -> ưu tiên OpenAI trước, lỗi thì fallback về Gemini
+  if (getActiveProvider() === 'openai' && env.OPENAI_API_KEY) {
+    const openAiData = await tryOpenAI();
+    if (openAiData) return openAiData;
+    console.warn('[aiService] OpenAI không phản hồi, tự động chuyển dự phòng sang Gemini...');
+  }
+
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response;
@@ -155,6 +190,12 @@ async function callGeminiJson({
         }
       });
     } catch (apiErr) {
+      // Nếu Gemini lỗi tạm thời (503/429) và có OPENAI_API_KEY -> tự động fallback sang OpenAI
+      if (env.OPENAI_API_KEY) {
+        console.warn('[aiService] Gemini gặp sự cố, tự động chuyển dự phòng sang OpenAI...');
+        const openAiData = await tryOpenAI();
+        if (openAiData) return openAiData;
+      }
       throw formatGeminiError(apiErr, model);
     }
 
@@ -172,7 +213,7 @@ async function callGeminiJson({
       lastError = err;
     }
   }
-  throw new Error(`Gemini trả về định dạng JSON chưa hợp lệ sau 2 lần thử: ${lastError?.message}`);
+  throw new Error(`Hệ thống AI trả về định dạng JSON chưa hợp lệ sau 2 lần thử: ${lastError?.message}`);
 }
 
 /**

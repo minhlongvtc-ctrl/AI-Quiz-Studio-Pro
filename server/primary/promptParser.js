@@ -1,5 +1,6 @@
 const { GoogleGenAI } = require('@google/genai');
 const env = require('../config/env');
+const { getActiveProvider, callOpenAIChat } = require('../services/aiProviderRuntime');
 const { getCurriculumProfile } = require('./curriculumMatrix');
 const { VIET_ILLUS_IDS } = require('./vectorRenderer');
 const { validateSkinnedTextNumbers } = require('./mathValidator');
@@ -165,119 +166,167 @@ async function callAiWithResilience({
   systemInstruction,
   prompt,
   thinkingLevel = 'MEDIUM',
-  temperature = 0.45
+  temperature = 0.45,
+  preferredProvider = null
 }) {
-  const { ai, modelChain } = getGeminiClient();
+  const activeProv = (preferredProvider || getActiveProvider() || 'gemini').toLowerCase();
+  const hasGemini = Boolean(env.GEMINI_API_KEY);
+  const hasOpenAI = Boolean(env.OPENAI_API_KEY);
+
+  if (!hasGemini && !hasOpenAI) {
+    const err = new Error('Chưa cấu hình GEMINI_API_KEY hoặc OPENAI_API_KEY trong file .env.');
+    err.statusCode = 400;
+    err.retryable = false;
+    throw err;
+  }
+
   let lastErr = null;
   let lastClass = { kind: 'unknown', statusCode: 503, retryable: true };
 
-  // Xây dựng danh sách thử nghiệm: [model chính -> fallback 1 -> fallback 2 ...]
-  // Với mỗi model: nếu gặp 503/429/network sẽ thử backoff hoặc chuyển ngay sang fallback khi quá tải
-  let backoffStep = 0;
-
-  for (let mIdx = 0; mIdx < modelChain.length; mIdx += 1) {
-    const modelName = modelChain[mIdx];
-    const maxAttemptsForModel = mIdx === 0 ? 2 : 2;
+  // Helper chạy OpenAI (hỗ trợ OpenAI API / GitHub Models Free / OpenRouter Free)
+  const tryOpenAIProvider = async () => {
+    if (!hasOpenAI) return null;
     let jsonHint = '';
-
-    for (let attempt = 0; attempt < maxAttemptsForModel; attempt += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const contents = jsonHint ? `${prompt}\n\n${jsonHint}` : prompt;
-        const config = {
+        const finalPrompt = jsonHint ? `${prompt}\n\n${jsonHint}` : prompt;
+        return await callOpenAIChat({
           systemInstruction,
-          responseMimeType: 'application/json',
-          temperature
-        };
-        // Chỉ gắn thinkingConfig cho dòng Gemini 3.5+ / 4+ hỗ trợ
-        if (/gemini-(3|4)/i.test(modelName) && thinkingLevel) {
-          config.thinkingConfig = { thinkingLevel };
-        }
-
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents,
-          config
+          prompt: finalPrompt,
+          temperature,
+          jsonMode: true
         });
-
-        const rawText = response.text || '';
-        const jsonText = extractJsonString(rawText);
-        let parsed;
-        try {
-          parsed = JSON.parse(jsonText);
-        } catch (parseErr) {
-          parseErr.isJsonParse = true;
-          throw parseErr;
-        }
-
-        const tokensUsed =
-          (response.usageMetadata?.promptTokenCount || 0) +
-          (response.usageMetadata?.candidatesTokenCount || 0);
-        return { data: parsed, tokensUsed, modelUsed: modelName };
       } catch (err) {
         lastErr = err;
         lastClass = classifyAiError(err);
-
         if (lastClass.kind === 'json_parse') {
           jsonHint =
-            '[LƯU Ý ĐỊNH DẠNG]: Lần trả lời trước bị lỗi cú pháp JSON. Hãy CHỈ trả về JSON hợp lệ 100%, không thêm ký tự ngoài dấu ngoặc nhọn.';
+            '[LƯU Ý ĐỊNH DẠNG]: Lần trả lời trước bị lỗi cú pháp JSON. Hãy CHỈ trả về JSON hợp lệ 100%, không thêm chữ ngoài dấu ngoặc nhọn.';
         } else {
           jsonHint = '';
         }
-
-        // Nếu model không tồn tại hoặc bị khóa free-tier -> nhảy ngay sang model dự phòng tiếp theo
-        if (lastClass.skipModel) {
-          break;
-        }
-
-        // Nếu quá tải (503/429) ở model chính và đã thử 1 lần -> chuyển nhanh sang model dự phòng sau 1 nhịp backoff ngắn
-        const delay = BACKOFF_DELAYS_MS[Math.min(backoffStep, BACKOFF_DELAYS_MS.length - 1)];
-        backoffStep += 1;
-
-        if ((lastClass.kind === 'overloaded' || lastClass.kind === 'rate_limit') && mIdx < modelChain.length - 1) {
-          console.warn(
-            `[AI Resilience] Model "${modelName}" gặp ${lastClass.kind}, chuyển sang model dự phòng sau ${delay}ms...`
-          );
-          await sleep(Math.min(delay, 2000));
-          break;
-        }
-
-        const isLastTryOverall =
-          mIdx === modelChain.length - 1 && attempt === maxAttemptsForModel - 1;
-        if (!isLastTryOverall && lastClass.retryable) {
-          const jitter = Math.floor(Math.random() * 250);
-          console.warn(
-            `[AI Resilience] Model "${modelName}" thử lại lần ${attempt + 2} sau ${delay + jitter}ms (${lastClass.kind})`
-          );
-          await sleep(delay + jitter);
+        if (lastClass.skipModel || lastClass.kind === 'auth') break;
+        if (attempt === 0 && lastClass.retryable) {
+          console.warn(`[AI Resilience] OpenAI (${env.OPENAI_MODEL}) gặp ${lastClass.kind}, thử lại sau 1500ms...`);
+          await sleep(1500);
         }
       }
     }
+    return null;
+  };
+
+  // Helper chạy chuỗi Gemini (model chính -> các model dự phòng)
+  const tryGeminiProvider = async () => {
+    if (!hasGemini) return null;
+    const { ai, modelChain } = getGeminiClient();
+    let backoffStep = 0;
+
+    for (let mIdx = 0; mIdx < modelChain.length; mIdx += 1) {
+      const modelName = modelChain[mIdx];
+      const maxAttemptsForModel = 2;
+      let jsonHint = '';
+
+      for (let attempt = 0; attempt < maxAttemptsForModel; attempt += 1) {
+        try {
+          const contents = jsonHint ? `${prompt}\n\n${jsonHint}` : prompt;
+          const config = {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            temperature
+          };
+          if (/gemini-(3|4)/i.test(modelName) && thinkingLevel) {
+            config.thinkingConfig = { thinkingLevel };
+          }
+
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents,
+            config
+          });
+
+          const rawText = response.text || '';
+          const jsonText = extractJsonString(rawText);
+          let parsed;
+          try {
+            parsed = JSON.parse(jsonText);
+          } catch (parseErr) {
+            parseErr.isJsonParse = true;
+            throw parseErr;
+          }
+
+          const tokensUsed =
+            (response.usageMetadata?.promptTokenCount || 0) +
+            (response.usageMetadata?.candidatesTokenCount || 0);
+          return { data: parsed, tokensUsed, modelUsed: modelName };
+        } catch (err) {
+          lastErr = err;
+          lastClass = classifyAiError(err);
+
+          if (lastClass.kind === 'json_parse') {
+            jsonHint =
+              '[LƯU Ý ĐỊNH DẠNG]: Lần trả lời trước bị lỗi cú pháp JSON. Hãy CHỈ trả về JSON hợp lệ 100%, không thêm ký tự ngoài dấu ngoặc nhọn.';
+          } else {
+            jsonHint = '';
+          }
+
+          if (lastClass.skipModel) {
+            break;
+          }
+
+          const delay = BACKOFF_DELAYS_MS[Math.min(backoffStep, BACKOFF_DELAYS_MS.length - 1)];
+          backoffStep += 1;
+
+          if ((lastClass.kind === 'overloaded' || lastClass.kind === 'rate_limit') && mIdx < modelChain.length - 1) {
+            console.warn(
+              `[AI Resilience] Model "${modelName}" gặp ${lastClass.kind}, chuyển sang model dự phòng sau ${delay}ms...`
+            );
+            await sleep(Math.min(delay, 2000));
+            break;
+          }
+
+          const isLastTryOverall =
+            mIdx === modelChain.length - 1 && attempt === maxAttemptsForModel - 1;
+          if (!isLastTryOverall && lastClass.retryable) {
+            const jitter = Math.floor(Math.random() * 250);
+            console.warn(
+              `[AI Resilience] Model "${modelName}" thử lại lần ${attempt + 2} sau ${delay + jitter}ms (${lastClass.kind})`
+            );
+            await sleep(delay + jitter);
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  // Thứ tự ưu tiên 2 chiều theo lựa chọn người dùng (Gemini ↔ OpenAI)
+  if (activeProv === 'openai' && hasOpenAI) {
+    const openAiRes = await tryOpenAIProvider();
+    if (openAiRes) return openAiRes;
+    if (hasGemini) {
+      console.warn('[AI Resilience] OpenAI gặp sự cố, tự động chuyển dự phòng sang Gemini...');
+      const gemRes = await tryGeminiProvider();
+      if (gemRes) return gemRes;
+    }
+  } else {
+    const gemRes = await tryGeminiProvider();
+    if (gemRes) return gemRes;
+    if (hasOpenAI) {
+      console.warn('[AI Resilience] Gemini gặp sự cố, tự động chuyển dự phòng sang OpenAI...');
+      const openAiRes = await tryOpenAIProvider();
+      if (openAiRes) return openAiRes;
+    }
   }
 
-  // Fallback chéo sang các nhà cung cấp AI khác nếu đã được cấu hình trong .env
-  const externalProviders = [];
+  // Fallback bổ sung sang Groq nếu được cấu hình trong .env
   if (env.GROQ_API_KEY) {
-    externalProviders.push({
-      providerName: 'groq',
-      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-      apiKey: env.GROQ_API_KEY,
-      model: env.GROQ_MODEL
-    });
-  }
-  if (env.OPENAI_API_KEY) {
-    externalProviders.push({
-      providerName: 'openai',
-      endpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: env.OPENAI_API_KEY,
-      model: env.OPENAI_MODEL
-    });
-  }
-
-  for (const prov of externalProviders) {
     try {
-      console.warn(`[AI Resilience] Đang chuyển dự phòng sang nhà cung cấp ${prov.providerName} (${prov.model})...`);
+      console.warn(`[AI Resilience] Đang chuyển dự phòng sang Groq (${env.GROQ_MODEL})...`);
       return await callOpenAICompatibleFallback({
-        ...prov,
+        providerName: 'groq',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: env.GROQ_API_KEY,
+        model: env.GROQ_MODEL,
         systemInstruction,
         prompt,
         temperature
