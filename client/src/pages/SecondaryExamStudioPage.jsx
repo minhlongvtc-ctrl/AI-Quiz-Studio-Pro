@@ -14,6 +14,7 @@ import {
 import AppShell from '../components/layout/AppShell';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
 import SecondaryExamA4Sheet from '../components/secondary/SecondaryExamA4Sheet';
+import WalletTopupModal from '../components/WalletTopupModal';
 import { api, getCsrfToken } from '../lib/api';
 
 const FALLBACK_SUBJECTS = [
@@ -62,17 +63,24 @@ export default function SecondaryExamStudioPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [warnings, setWarnings] = useState([]);
+  const [freeTrialsRemaining, setFreeTrialsRemaining] = useState(3);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletRequiredAmount, setWalletRequiredAmount] = useState(0);
   const abortRef = useRef(null);
 
   const selectedSubjectObj = subjects.find((s) => s.id === subject) || FALLBACK_SUBJECTS[0];
 
   const loadList = async () => {
     try {
-      const [metaRes, listRes] = await Promise.all([
+      const [metaRes, listRes, billRes] = await Promise.all([
         api.get('/api/secondary-exams/meta').catch(() => null),
-        api.get('/api/secondary-exams')
+        api.get('/api/secondary-exams'),
+        api.get('/api/billing/me').catch(() => null)
       ]);
       if (metaRes?.subjects?.length) setSubjects(metaRes.subjects);
+      if (typeof billRes?.freeTrials?.remaining === 'number') {
+        setFreeTrialsRemaining(billRes.freeTrials.remaining);
+      }
       setSavedSets(listRes.sets || []);
     } catch (err) {
       setError(err.message);
@@ -156,11 +164,18 @@ export default function SecondaryExamStudioPage() {
       });
       const res = await resp.json().catch(() => ({}));
       if (!resp.ok) {
+        if (resp.status === 402 || res.code === 'INSUFFICIENT_BALANCE') {
+          setWalletRequiredAmount(Number(res.requiredAmount || count * 5000));
+          setWalletModalOpen(true);
+        }
         throw new Error(res.error || 'Không thể sinh bộ đề THCS lúc này.');
       }
       setActiveSet(res.set);
       setActiveExamIndex(0);
       setWarnings(res.warnings || []);
+      if (typeof res.freeTrials?.remaining === 'number') {
+        setFreeTrialsRemaining(res.freeTrials.remaining);
+      }
       window.dispatchEvent(new Event('wallet:updated'));
       loadList();
     } catch (err) {
@@ -185,7 +200,17 @@ export default function SecondaryExamStudioPage() {
         questionIndex
       });
       setActiveSet(res.set);
+      window.dispatchEvent(new Event('wallet:updated'));
+      setNotice(
+        res.chargedAmount > 0
+          ? `Đã đổi câu hỏi thành công (-${res.chargedAmount.toLocaleString('vi-VN')}đ).`
+          : 'Đã đổi câu hỏi thành công.'
+      );
     } catch (err) {
+      if (err?.status === 402 || err?.data?.code === 'INSUFFICIENT_BALANCE') {
+        setWalletRequiredAmount(Number(err?.data?.requiredAmount || 1000));
+        setWalletModalOpen(true);
+      }
       setError(err.message || 'Không thể đổi câu hỏi này.');
     } finally {
       setRerollingKey('');
@@ -439,12 +464,14 @@ export default function SecondaryExamStudioPage() {
                 {!generating && (
                   <span
                     className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
-                      count <= 1
+                      count <= 1 && freeTrialsRemaining > 0
                         ? 'bg-emerald-400/25 text-emerald-100'
                         : 'bg-amber-400/25 text-amber-100'
                     }`}
                   >
-                    {count <= 1 ? 'Miễn phí' : `${(count * 5000).toLocaleString('vi-VN')}đ`}
+                    {count <= 1 && freeTrialsRemaining > 0
+                      ? `Miễn phí (${freeTrialsRemaining}/3)`
+                      : `${(count * 5000).toLocaleString('vi-VN')}đ`}
                   </span>
                 )}
               </button>
@@ -580,6 +607,16 @@ export default function SecondaryExamStudioPage() {
           </section>
         </div>
       </main>
+
+      <WalletTopupModal
+        open={walletModalOpen}
+        suggestedAmount={walletRequiredAmount || 5000}
+        onClose={() => setWalletModalOpen(false)}
+        onPaidSuccess={() => {
+          window.dispatchEvent(new Event('wallet:updated'));
+          setWalletModalOpen(false);
+        }}
+      />
     </AppShell>
   );
 }

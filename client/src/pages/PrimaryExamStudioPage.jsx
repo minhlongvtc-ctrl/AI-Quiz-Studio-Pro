@@ -152,8 +152,26 @@ export default function PrimaryExamStudioPage() {
   const [notice, setNotice] = useState('');
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [shortfallInfo, setShortfallInfo] = useState(null);
+  const [freeTrialsRemaining, setFreeTrialsRemaining] = useState(3);
   const abortRef = useRef(null);
   const lastRetryFnRef = useRef(null);
+
+  const refreshFreeTrials = async () => {
+    try {
+      const data = await api.get('/api/billing/me');
+      if (typeof data?.freeTrials?.remaining === 'number') {
+        setFreeTrialsRemaining(data.freeTrials.remaining);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    refreshFreeTrials();
+    window.addEventListener('wallet:updated', refreshFreeTrials);
+    return () => window.removeEventListener('wallet:updated', refreshFreeTrials);
+  }, []);
 
   const loadSavedSets = async () => {
     try {
@@ -280,8 +298,17 @@ export default function PrimaryExamStudioPage() {
         itemIndex
       });
       setActiveSet(data.set);
-      setNotice('Đã đổi sang câu Toán khác cùng chuẩn kiến thức (0 token)!');
+      window.dispatchEvent(new Event('wallet:updated'));
+      setNotice(
+        data.chargedAmount > 0
+          ? `Đã đổi sang bài Toán khác (-${data.chargedAmount.toLocaleString('vi-VN')}đ).`
+          : 'Đã đổi sang câu Toán khác cùng chuẩn kiến thức (lượt miễn phí)!'
+      );
     } catch (err) {
+      if (err?.status === 402 || err?.data?.code === 'INSUFFICIENT_BALANCE') {
+        setShortfallInfo(err?.data || { requiredAmount: 500 });
+        setWalletModalOpen(true);
+      }
       setError(sanitizeFriendlyError(err.message));
     } finally {
       setRerollingKey('');
@@ -313,11 +340,18 @@ export default function PrimaryExamStudioPage() {
         }
       );
       setActiveSet(data.set);
+      window.dispatchEvent(new Event('wallet:updated'));
       setNotice(
-        `Hệ thống AI đã làm mới phần ${scope === 'reading' ? 'Đọc hiểu' : 'Kiểm tra Viết'} (+${data.tokensAdded || 0} tokens).`
+        `Hệ thống AI đã làm mới phần ${scope === 'reading' ? 'Đọc hiểu' : 'Kiểm tra Viết'}${
+          data.chargedAmount > 0 ? ` (-${data.chargedAmount.toLocaleString('vi-VN')}đ)` : ''
+        }.`
       );
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      if (err?.status === 402 || err?.data?.code === 'INSUFFICIENT_BALANCE') {
+        setShortfallInfo(err?.data || { requiredAmount: 2500 });
+        setWalletModalOpen(true);
+      }
       setError(sanitizeFriendlyError(err.message));
       setCanRetryAction(true);
     } finally {
@@ -709,13 +743,13 @@ export default function PrimaryExamStudioPage() {
                 {!generating && (
                   <span
                     className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
-                      count <= 1
+                      count <= 1 && freeTrialsRemaining > 0
                         ? 'bg-emerald-400/25 text-emerald-100'
                         : 'bg-amber-400/25 text-amber-100'
                     }`}
                   >
-                    {count <= 1
-                      ? 'Miễn phí'
+                    {count <= 1 && freeTrialsRemaining > 0
+                      ? `Miễn phí (${freeTrialsRemaining}/3)`
                       : `Phí gói: ${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ`}
                   </span>
                 )}

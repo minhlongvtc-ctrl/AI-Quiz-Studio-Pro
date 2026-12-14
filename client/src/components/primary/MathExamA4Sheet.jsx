@@ -5,10 +5,17 @@ import PrimaryVisualSvg from './PrimaryVisualSvg';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
+function stripOptionPrefix(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '')
+    .trim();
+}
+
 function getOptionText(opt) {
-  if (typeof opt === 'string') return opt;
-  if (opt && typeof opt === 'object') return String(opt.text ?? opt.label ?? '');
-  return String(opt ?? '');
+  if (typeof opt === 'string') return stripOptionPrefix(opt);
+  if (opt && typeof opt === 'object') return stripOptionPrefix(opt.text ?? opt.label ?? '');
+  return stripOptionPrefix(opt ?? '');
 }
 
 function getOptionVisual(opt) {
@@ -41,6 +48,10 @@ export default function MathExamA4Sheet({
   onUpdateExam
 }) {
   const [activeTab, setActiveTab] = useState('student');
+  const mathRerollsUsed = Number(exam?.mathRerollsUsed) || 0;
+  const freeMathRerollsLeft = Math.max(0, 3 - mathRerollsUsed);
+  const mcqRerollLabel = freeMathRerollsLeft > 0 ? `Đổi câu (${freeMathRerollsLeft}/3 miễn phí)` : 'Đổi câu · 500đ';
+  const essayRerollLabel = freeMathRerollsLeft > 0 ? `Đổi bài (${freeMathRerollsLeft}/3 miễn phí)` : 'Đổi bài · 500đ';
 
   if (!exam) return null;
 
@@ -178,11 +189,11 @@ export default function MathExamA4Sheet({
                           type="button"
                           disabled={Boolean(rerollingKey)}
                           onClick={() => onRerollItem('mcq', idx)}
-                          title="Đổi nhanh sang câu Toán khác cùng chuẩn kiến thức (0 token)"
+                          title={freeMathRerollsLeft > 0 ? `Đổi nhanh câu Toán khác (còn ${freeMathRerollsLeft}/3 lượt miễn phí)` : 'Đổi nhanh câu Toán khác (500đ/lượt)'}
                           className="opacity-80 sm:opacity-0 group-hover:opacity-100 absolute top-1 right-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-sky-200 text-sky-700 hover:bg-sky-600 hover:text-white text-[11px] font-sans font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
                         >
                           <Dices className={`w-3.5 h-3.5 ${isRolling ? 'animate-spin' : ''}`} />
-                          Đổi câu (0đ token)
+                          {mcqRerollLabel}
                         </button>
                       )}
 
@@ -287,11 +298,11 @@ export default function MathExamA4Sheet({
                           type="button"
                           disabled={Boolean(rerollingKey)}
                           onClick={() => onRerollItem('essay', idx)}
-                          title="Đổi bài tự luận khác (0 token)"
+                          title={freeMathRerollsLeft > 0 ? `Đổi bài tự luận khác (còn ${freeMathRerollsLeft}/3 lượt miễn phí)` : 'Đổi bài tự luận khác (500đ/lượt)'}
                           className="opacity-80 sm:opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-amber-200 text-amber-800 hover:bg-amber-500 hover:text-white text-[11px] font-sans font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
                         >
                           <Dices className={`w-3.5 h-3.5 ${isRolling ? 'animate-spin' : ''}`} />
-                          Đổi bài (0đ token)
+                          {essayRerollLabel}
                         </button>
                       )}
 

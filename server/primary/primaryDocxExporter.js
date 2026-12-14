@@ -64,10 +64,17 @@ function txt(text, opts = {}) {
   });
 }
 
+function stripOptionPrefix(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '')
+    .trim();
+}
+
 function getOptionText(opt) {
-  if (typeof opt === 'string') return opt;
-  if (opt && typeof opt === 'object') return String(opt.text ?? opt.label ?? '');
-  return String(opt ?? '');
+  if (typeof opt === 'string') return stripOptionPrefix(opt);
+  if (opt && typeof opt === 'object') return stripOptionPrefix(opt.text ?? opt.label ?? '');
+  return stripOptionPrefix(opt ?? '');
 }
 
 function getOptionVisual(opt) {

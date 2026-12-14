@@ -61,11 +61,11 @@ export default function SecondaryExamA4Sheet({
         type="button"
         onClick={() => onRerollQuestion(examIndex, section, qIdx)}
         disabled={Boolean(rerollingKey)}
-        title="Đổi riêng câu hỏi này bằng AI"
+        title="Đổi riêng câu hỏi này bằng AI (1.000đ/lượt)"
         className="print:hidden ml-2 inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-sans font-bold text-slate-600 hover:border-[#1C79C0] hover:bg-sky-50 hover:text-[#1C79C0] disabled:opacity-50"
       >
         <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} />
-        {busy ? 'Đang đổi...' : 'Đổi câu'}
+        {busy ? 'Đang đổi...' : 'Đổi câu · 1.000đ'}
       </button>
     );
   };
@@ -173,7 +173,9 @@ export default function SecondaryExamA4Sheet({
                       {q.options.map((opt, oi) => (
                         <div key={oi}>
                           <span className="font-bold">{LETTERS[oi]}. </span>
-                          <RichStemText text={opt} />
+                          <RichStemText
+                            text={String(opt ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim()}
+                          />
                         </div>
                       ))}
                     </div>

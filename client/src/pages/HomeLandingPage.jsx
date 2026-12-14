@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -174,6 +174,32 @@ const WORKFLOW_STEPS = [
   }
 ];
 
+function useScrollReveal() {
+  const ref = useRef(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true);
+          observer.unobserve(el);
+        }
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -40px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return [ref, visible];
+}
+
 export default function HomeLandingPage() {
   const { user, openAuthModal } = useAuth();
   const navigate = useNavigate();
@@ -181,6 +207,23 @@ export default function HomeLandingPage() {
   const [previewTab, setPreviewTab] = useState(HERO_PREVIEW_TABS[0].id);
   const [activeUseCase, setActiveUseCase] = useState(USE_CASES[0].id);
   const [joinCode, setJoinCode] = useState('');
+  const [scrollProgress, setScrollProgress] = useState(0);
+
+  const [featuresRef, featuresVisible] = useScrollReveal();
+  const [useCasesRef, useCasesVisible] = useScrollReveal();
+  const [workflowRef, workflowVisible] = useScrollReveal();
+  const [ctaRef, ctaVisible] = useScrollReveal();
+
+  useEffect(() => {
+    const onScroll = () => {
+      const doc = document.documentElement;
+      const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+      setScrollProgress(Math.min(100, Math.max(0, (window.scrollY / maxScroll) * 100)));
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     const authParam = searchParams.get('auth');
@@ -223,9 +266,24 @@ export default function HomeLandingPage() {
 
   return (
     <AppShell className="flex flex-col">
+      {/* Subtle Determinate Reading Progress Bar */}
+      <div
+        role="progressbar"
+        aria-label="Tiến độ xem trang chủ"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(scrollProgress)}
+        className="pointer-events-none fixed left-0 right-0 top-16 z-20 h-[2.5px] bg-transparent"
+      >
+        <div
+          className="h-full bg-gradient-to-r from-[#1C79C0] via-sky-400 to-[#EF8823] transition-[width] duration-150 ease-out"
+          style={{ width: `${scrollProgress}%` }}
+        />
+      </div>
+
       <main className="mx-auto flex w-full max-w-[var(--content-max)] flex-1 flex-col gap-10 px-[var(--space-page-x)] py-8 sm:gap-12 sm:py-10">
         {/* 1. HERO SECTION */}
-        <section className="relative overflow-hidden rounded-[var(--radius-panel)] bg-gradient-to-br from-[#091C2E] via-[#0E2841] to-[#1C79C0] p-6 text-white shadow-[var(--shadow-panel)] sm:p-10 lg:p-12">
+        <section className="ui-enter relative overflow-hidden rounded-[var(--radius-panel)] bg-gradient-to-br from-[#091C2E] via-[#0E2841] to-[#1C79C0] p-6 text-white shadow-[var(--shadow-panel)] sm:p-10 lg:p-12">
           <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-sky-400/15 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-[#EF8823]/15 blur-3xl" />
 
@@ -355,7 +413,7 @@ export default function HomeLandingPage() {
                   })}
                 </div>
 
-                <div className="mt-4 space-y-4">
+                <div key={currentPreview.id} className="panel-spring-enter mt-4 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <h2 className="text-base font-extrabold leading-snug text-white">
                       {currentPreview.title}
@@ -414,7 +472,11 @@ export default function HomeLandingPage() {
         </section>
 
         {/* 3. BENTO GRID SHOWCASE (Qiaomu UI Learn Bento Grid Pattern: 4-col track + spanning tiles + uniform radius) */}
-        <section id="features" className="scroll-mt-20 space-y-5">
+        <section
+          id="features"
+          ref={featuresRef}
+          className={`reveal-section scroll-mt-20 space-y-5 ${featuresVisible ? 'is-visible' : ''}`}
+        >
           <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
             <div>
               <div className="text-xs font-extrabold uppercase tracking-wider text-[#1C79C0]">
@@ -429,7 +491,7 @@ export default function HomeLandingPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className={`reveal-stagger grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 ${featuresVisible ? 'is-visible' : ''}`}>
             {/* Bento Tile 1 (Span 2): AI Tạo Bộ đề */}
             <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)] lg:col-span-2">
               <div className="space-y-3">
@@ -609,7 +671,8 @@ export default function HomeLandingPage() {
         {/* 4. INTERACTIVE USE-CASE TABS (Qiaomu UI Learn ARIA Tabs Pattern) */}
         <section
           id="use-cases"
-          className="scroll-mt-20 rounded-[var(--radius-panel)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8"
+          ref={useCasesRef}
+          className={`reveal-section scroll-mt-20 rounded-[var(--radius-panel)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8 ${useCasesVisible ? 'is-visible' : ''}`}
         >
           <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end">
             <div>
@@ -656,10 +719,11 @@ export default function HomeLandingPage() {
           </div>
 
           <div
+            key={currentUseCase.id}
             id={`usecase-panel-${currentUseCase.id}`}
             role="tabpanel"
             aria-labelledby={`usecase-tab-${currentUseCase.id}`}
-            className="mt-6 grid grid-cols-1 items-center gap-6 lg:grid-cols-12"
+            className="panel-spring-enter mt-6 grid grid-cols-1 items-center gap-6 lg:grid-cols-12"
           >
             <div className="space-y-4 lg:col-span-8">
               <div className="text-xs font-extrabold text-[#EF8823]">{currentUseCase.eyebrow}</div>
@@ -704,7 +768,11 @@ export default function HomeLandingPage() {
         </section>
 
         {/* 5. 3-STEP WORKFLOW */}
-        <section id="workflow" className="scroll-mt-20 space-y-5">
+        <section
+          id="workflow"
+          ref={workflowRef}
+          className={`reveal-section scroll-mt-20 space-y-5 ${workflowVisible ? 'is-visible' : ''}`}
+        >
           <div className="text-center">
             <div className="text-xs font-extrabold uppercase tracking-wider text-[#1C79C0]">
               Quy trình tinh gọn
@@ -714,7 +782,7 @@ export default function HomeLandingPage() {
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className={`reveal-stagger grid grid-cols-1 gap-4 md:grid-cols-3 ${workflowVisible ? 'is-visible' : ''}`}>
             {WORKFLOW_STEPS.map((step) => (
               <div
                 key={step.number}
@@ -731,7 +799,10 @@ export default function HomeLandingPage() {
         </section>
 
         {/* 6. CLOSING CTA BANNER */}
-        <section className="rounded-[var(--radius-panel)] bg-[#0E2841] p-6 text-white shadow-[var(--shadow-panel)] sm:p-10">
+        <section
+          ref={ctaRef}
+          className={`reveal-section rounded-[var(--radius-panel)] bg-[#0E2841] p-6 text-white shadow-[var(--shadow-panel)] sm:p-10 ${ctaVisible ? 'is-visible' : ''}`}
+        >
           <div className="flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
             <div className="max-w-2xl space-y-2">
               <h2 className="text-2xl font-black tracking-tight sm:text-3xl">

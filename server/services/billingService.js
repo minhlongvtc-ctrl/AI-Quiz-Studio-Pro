@@ -5,6 +5,13 @@ const { db, newId } = require('../db/database');
 const ORDER_CODE_PREFIX = 'AIQUIZ';
 const ORDER_EXPIRE_MINUTES = 20;
 
+const MAX_FREE_TRIALS = 3;
+const SECONDARY_REROLL_PRICE_VND = 1000;
+const PRIMARY_VIET_SECTION_REROLL_PRICE_VND = 2500;
+const PRIMARY_VIET_ALL_REROLL_PRICE_VND = 5000;
+const PRIMARY_MATH_FREE_REROLLS_PER_EXAM = 3;
+const PRIMARY_MATH_REROLL_PRICE_VND = 500;
+
 /**
  * Chạy transaction SQLite nguyên tử (BEGIN IMMEDIATE) chống Race Condition tuyệt đối
  */
@@ -26,13 +33,65 @@ function runAtomic(fn) {
 
 /**
  * Tính phí tạo bộ đề:
- * - Miễn phí 1 đề / lượt
- * - Từ 2 đến 10 đề: 5.000đ / đề, tối đa 50.000đ cho trọn gói 10 đề
+ * - Gói 1 đề: miễn phí trong 3 lượt dùng thử đầu tiên của tài khoản (free_trials_used < 3);
+ *   hết 3 lượt dùng thử: 5.000đ / đề.
+ * - Từ 2 đến 10 đề: 5.000đ / đề, tối đa 50.000đ cho trọn gói 10 đề.
  */
-function calculateExamPackCost(examCount) {
+function calculateExamPackCost(examCount, { useFreeTrial = false } = {}) {
   const n = Math.max(1, Math.min(10, Number(examCount) || 1));
-  if (n <= 1) return 0;
+  if (n <= 1 && useFreeTrial) return 0;
   return Math.min(env.MAX_PACK_PRICE_VND, n * env.PRICE_PER_EXAM_VND);
+}
+
+function getUserFreeTrialInfo(userId) {
+  const row = db.prepare('SELECT free_trials_used FROM users WHERE id = ?').get(userId);
+  const used = Math.max(0, Number(row?.free_trials_used) || 0);
+  const remaining = Math.max(0, MAX_FREE_TRIALS - used);
+  return { used, limit: MAX_FREE_TRIALS, remaining };
+}
+
+/**
+ * Tiêu thụ 1 lượt dùng thử miễn phí một cách nguyên tử (chống race condition khi bấm song song)
+ */
+function consumeFreeTrialAtomic(userId) {
+  return runAtomic(() => {
+    const row = db.prepare('SELECT free_trials_used FROM users WHERE id = ?').get(userId);
+    const used = Math.max(0, Number(row?.free_trials_used) || 0);
+    if (used >= MAX_FREE_TRIALS) {
+      return { consumed: false, used, limit: MAX_FREE_TRIALS, remaining: 0 };
+    }
+    const nextUsed = used + 1;
+    db.prepare('UPDATE users SET free_trials_used = ? WHERE id = ?').run(nextUsed, userId);
+    return { consumed: true, used: nextUsed, limit: MAX_FREE_TRIALS, remaining: Math.max(0, MAX_FREE_TRIALS - nextUsed) };
+  });
+}
+
+function restoreFreeTrialAtomic(userId) {
+  return runAtomic(() => {
+    const row = db.prepare('SELECT free_trials_used FROM users WHERE id = ?').get(userId);
+    const used = Math.max(0, Number(row?.free_trials_used) || 0);
+    const nextUsed = Math.max(0, used - 1);
+    db.prepare('UPDATE users SET free_trials_used = ? WHERE id = ?').run(nextUsed, userId);
+    return { used: nextUsed, limit: MAX_FREE_TRIALS, remaining: Math.max(0, MAX_FREE_TRIALS - nextUsed) };
+  });
+}
+
+/**
+ * Tính phí Đổi câu / AI viết lại (chống lạm dụng):
+ * - THCS: 1.000đ / câu (trừ ngay từ lượt đầu)
+ * - Tiểu học Tiếng Việt: 2.500đ / phần (reading | writing), 5.000đ nếu đổi cả đề (all)
+ * - Tiểu học Toán (0 token): miễn phí 3 lượt đầu / đề, từ lượt thứ 4 trở đi 500đ / lượt
+ */
+function calculatePrimaryRerollCost({ subject, scope = 'reading', mathRerollsUsed = 0 } = {}) {
+  if (subject === 'math') {
+    const used = Math.max(0, Number(mathRerollsUsed) || 0);
+    return used < PRIMARY_MATH_FREE_REROLLS_PER_EXAM ? 0 : PRIMARY_MATH_REROLL_PRICE_VND;
+  }
+  return scope === 'all' ? PRIMARY_VIET_ALL_REROLL_PRICE_VND : PRIMARY_VIET_SECTION_REROLL_PRICE_VND;
+}
+
+function calculateSecondaryRerollCost() {
+  return SECONDARY_REROLL_PRICE_VND;
 }
 
 /**
@@ -576,7 +635,18 @@ function adminToggleUserLock({ adminId, userId, isLocked, reason, ipAddress = ''
 
 module.exports = {
   runAtomic,
+  MAX_FREE_TRIALS,
+  SECONDARY_REROLL_PRICE_VND,
+  PRIMARY_VIET_SECTION_REROLL_PRICE_VND,
+  PRIMARY_VIET_ALL_REROLL_PRICE_VND,
+  PRIMARY_MATH_FREE_REROLLS_PER_EXAM,
+  PRIMARY_MATH_REROLL_PRICE_VND,
   calculateExamPackCost,
+  getUserFreeTrialInfo,
+  consumeFreeTrialAtomic,
+  restoreFreeTrialAtomic,
+  calculatePrimaryRerollCost,
+  calculateSecondaryRerollCost,
   calculateExportVariantsCost,
   buildVietQrUrl,
   extractOrderCodeFromContent,

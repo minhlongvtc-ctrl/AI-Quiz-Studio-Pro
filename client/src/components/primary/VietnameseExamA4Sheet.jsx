@@ -11,6 +11,13 @@ import PrimaryVisualSvg from './PrimaryVisualSvg';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
+function stripOptionPrefix(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '')
+    .trim();
+}
+
 const DEFAULT_VIET_SCORING = {
   1: { readAloud: 7, readComprehension: 3, readingTotal: 10, writingTotal: 10, targetWpm: '25–35 tiếng/phút' },
   2: { readAloud: 4, readComprehension: 6, readingTotal: 10, writingTotal: 10, targetWpm: '40–60 tiếng/phút' },
@@ -211,7 +218,7 @@ export default function VietnameseExamA4Sheet({
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    AI đổi bài đọc khác
+                    AI đổi bài đọc khác · 2.500đ
                   </button>
                 )}
               </div>
@@ -286,7 +293,7 @@ export default function VietnameseExamA4Sheet({
                       {(q.options || []).map((opt, oi) => (
                         <div key={oi}>
                           <span className="font-bold">{LETTERS[oi]}. </span>
-                          <span>{opt}</span>
+                          <span>{stripOptionPrefix(opt)}</span>
                         </div>
                       ))}
                     </div>
@@ -344,7 +351,7 @@ export default function VietnameseExamA4Sheet({
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    AI đổi phần viết
+                    AI đổi phần viết · 2.500đ
                   </button>
                 )}
               </div>

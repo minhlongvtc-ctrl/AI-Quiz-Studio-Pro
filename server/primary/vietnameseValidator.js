@@ -286,7 +286,11 @@ function validateAndBuildVietnameseExam(raw, opts = {}) {
   const expectedOptCount = grade === 1 ? 3 : 4;
   const rawMcqs = Array.isArray(raw?.readingMcqs) ? raw.readingMcqs : [];
   const mcqs = rawMcqs.map((q, idx) => {
-    let options = Array.isArray(q.options) ? q.options.map(normalizeNFC).filter(Boolean) : [];
+    let options = Array.isArray(q.options)
+      ? q.options
+          .map((opt) => normalizeNFC(opt).replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim())
+          .filter(Boolean)
+      : [];
     while (options.length < expectedOptCount) {
       options.push(`Phương án ${String.fromCharCode(65 + options.length)}`);
     }

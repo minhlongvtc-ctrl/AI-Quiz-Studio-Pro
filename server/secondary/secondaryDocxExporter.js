@@ -227,6 +227,7 @@ function buildStudentExamBlocks(exam, meta) {
       appendVisualBlocks(blocks, q);
       const letters = ['A', 'B', 'C', 'D'];
       q.options.forEach((opt, oi) => {
+        const cleanOpt = String(opt ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim();
         blocks.push(
           new Paragraph({
             indent: { left: 320 },
@@ -234,7 +235,7 @@ function buildStudentExamBlocks(exam, meta) {
             keepLines: true,
             children: [
               new TextRun({ text: `${letters[oi]}. `, bold: true, font: 'Times New Roman', size: 24 }),
-              ...buildRichDocxRuns(opt, { size: 24 })
+              ...buildRichDocxRuns(cleanOpt, { size: 24 })
             ]
           })
         );

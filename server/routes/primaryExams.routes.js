@@ -97,9 +97,15 @@ router.post('/generate', requireAuth, async (req, res) => {
     const academicYear = String(req.body?.academicYear || '2026 – 2027').trim();
     const enableSkinning = Boolean(req.body?.enableSkinning);
 
-    // Kiểm tra phí ví theo quy mô bộ đề (miễn phí 1 đề; từ 2–10 đề: 5.000đ/đề, tối đa 50.000đ)
-    // Tài khoản Admin được miễn trừ phí khi kiểm thử nội bộ nếu muốn, hoặc tính chuẩn như user thường (ở đây tính chuẩn cho user thường, Admin được test miễn phí chỉ khi gửi bypassBilling=true ở dev)
-    const requiredCost = billing.calculateExamPackCost(rawCount);
+    // Kiểm tra phí ví theo quy mô bộ đề:
+    // - 1 đề: miễn phí trong 3 lượt dùng thử đầu tiên của tài khoản; hết 3 lượt tính 5.000đ/đề
+    // - 2–10 đề: 5.000đ/đề, tối đa 50.000đ
+    let usedFreeTrial = false;
+    if (rawCount === 1) {
+      const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+      usedFreeTrial = trialRes.consumed;
+    }
+    const requiredCost = billing.calculateExamPackCost(rawCount, { useFreeTrial: usedFreeTrial });
     let chargedAmount = 0;
 
     if (requiredCost > 0) {
@@ -175,7 +181,14 @@ router.post('/generate', requireAuth, async (req, res) => {
         notes = result.fixes.slice(0, 6);
       }
     } catch (genErr) {
-      // AI lỗi hoàn toàn -> Tự động hoàn 100% số tiền đã khấu trừ vào ví người dùng!
+      // AI lỗi hoàn toàn -> Tự động hoàn 100% số tiền đã khấu trừ hoặc hoàn lượt dùng thử!
+      if (usedFreeTrial) {
+        try {
+          billing.restoreFreeTrialAtomic(req.user.id);
+        } catch {
+          // ignore
+        }
+      }
       if (chargedAmount > 0) {
         billing.refundWalletAtomic(req.user.id, chargedAmount, {
           referenceType: 'primary_exam_generate',
@@ -246,6 +259,8 @@ router.post('/generate', requireAuth, async (req, res) => {
       set: formatSetDetail(saved),
       tokensUsed,
       chargedAmount,
+      usedFreeTrial,
+      freeTrials: billing.getUserFreeTrialInfo(req.user.id),
       walletBalance: billing.getUserWalletBalance(req.user.id),
       notes
     });
@@ -309,18 +324,68 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Chỉ số đề không hợp lệ.' });
     }
 
+    const currentMathRerolls = Number(exams[examIndex]?.mathRerollsUsed) || 0;
+    const scope = ['reading', 'writing', 'all'].includes(req.body?.scope) ? req.body.scope : 'reading';
+    const rerollCost = billing.calculatePrimaryRerollCost({
+      subject: row.subject,
+      scope,
+      mathRerollsUsed: currentMathRerolls
+    });
+
+    let chargedAmount = 0;
+    if (rerollCost > 0) {
+      try {
+        billing.chargeWalletAtomic(req.user.id, rerollCost, {
+          referenceType: 'primary_reroll',
+          referenceId: row.id,
+          note:
+            row.subject === 'math'
+              ? `Đổi bài Toán Lớp ${row.grade} (lượt #${currentMathRerolls + 1})`
+              : `AI viết lại Tiếng Việt Lớp ${row.grade} (${scope})`
+        });
+        chargedAmount = rerollCost;
+      } catch (billErr) {
+        if (billErr.code === 'INSUFFICIENT_BALANCE') {
+          return res.status(402).json({
+            error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi nội dung này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+            code: 'INSUFFICIENT_BALANCE',
+            requiredAmount: rerollCost,
+            currentBalance: billErr.currentBalance,
+            shortfall: billErr.shortfall
+          });
+        }
+        throw billErr;
+      }
+    }
+
     let tokensAdded = 0;
-    if (row.subject === 'math') {
-      const sectionKind = req.body?.sectionKind === 'essay' ? 'essay' : 'mcq';
-      const itemIndex = Number(req.body?.itemIndex) || 0;
-      const rerolled = rerollMathBlock(exams[examIndex], sectionKind, itemIndex);
-      exams[examIndex] = validateMathExam(rerolled).exam;
-    } else {
-      const scope = ['reading', 'writing', 'all'].includes(req.body?.scope) ? req.body.scope : 'reading';
-      const instruction = String(req.body?.instruction || '').trim();
-      const result = await rerollVietnameseBlock(exams[examIndex], scope, instruction);
-      exams[examIndex] = result.exam;
-      tokensAdded = result.tokensUsed || 0;
+    try {
+      if (row.subject === 'math') {
+        const sectionKind = req.body?.sectionKind === 'essay' ? 'essay' : 'mcq';
+        const itemIndex = Number(req.body?.itemIndex) || 0;
+        const rerolled = rerollMathBlock(exams[examIndex], sectionKind, itemIndex);
+        const validated = validateMathExam(rerolled).exam;
+        validated.mathRerollsUsed = currentMathRerolls + 1;
+        exams[examIndex] = validated;
+      } else {
+        const instruction = String(req.body?.instruction || '').trim();
+        const result = await rerollVietnameseBlock(exams[examIndex], scope, instruction);
+        exams[examIndex] = result.exam;
+        tokensAdded = result.tokensUsed || 0;
+      }
+    } catch (rerollErr) {
+      if (chargedAmount > 0) {
+        try {
+          billing.refundWalletAtomic(req.user.id, chargedAmount, {
+            referenceType: 'primary_reroll_refund',
+            referenceId: row.id,
+            note: `Hoàn tiền tự động 100% do lỗi đổi nội dung ${row.subject}`
+          });
+        } catch {
+          // ignore
+        }
+      }
+      throw rerollErr;
     }
 
     const now = new Date().toISOString();
@@ -334,7 +399,9 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
     return res.json({
       ok: true,
       set: formatSetDetail(updated),
-      tokensAdded
+      tokensAdded,
+      chargedAmount,
+      walletBalance: billing.getUserWalletBalance(req.user.id)
     });
   } catch (err) {
     console.error('Primary reroll error:', err);

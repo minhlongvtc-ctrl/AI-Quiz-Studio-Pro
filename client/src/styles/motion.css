@@ -36,7 +36,77 @@
   }
 }
 
+/* ==================== QIAOMU UI LEARN: SPRING SCROLL REVEAL & PANEL TRANSITIONS ==================== */
+:root {
+  /* Pure CSS spring curve (Qiaomu UI Learn Spring pattern — crisp settle, minimal overshoot) */
+  --ease-spring-soft: linear(
+    0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
+    1.017, 1.041 21.1%, 1.028 24.4%, 1.006 28.6%, 0.996 33.4%, 1.001 41%, 1
+  );
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-section {
+  opacity: 0;
+  transform: translateY(24px) scale(0.985);
+  filter: blur(4px);
+  transition:
+    opacity 640ms var(--ease-glide) var(--reveal-delay, 0ms),
+    transform 760ms var(--ease-glide) var(--reveal-delay, 0ms),
+    filter 560ms var(--ease-glide) var(--reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+.reveal-section.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+}
+
+.reveal-stagger > * {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 540ms var(--ease-glide),
+    transform 680ms var(--ease-glide);
+}
+
+.reveal-stagger.is-visible > * {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.reveal-stagger.is-visible > *:nth-child(1) { transition-delay: 40ms; }
+.reveal-stagger.is-visible > *:nth-child(2) { transition-delay: 110ms; }
+.reveal-stagger.is-visible > *:nth-child(3) { transition-delay: 180ms; }
+.reveal-stagger.is-visible > *:nth-child(4) { transition-delay: 250ms; }
+.reveal-stagger.is-visible > *:nth-child(5) { transition-delay: 320ms; }
+.reveal-stagger.is-visible > *:nth-child(6) { transition-delay: 390ms; }
+
+@keyframes panelSpringIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.panel-spring-enter {
+  animation: panelSpringIn 380ms var(--ease-glide) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .reveal-section,
+  .reveal-stagger > * {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+
   *,
   *::before,
   *::after {

@@ -337,6 +337,9 @@ function validateSecondaryExam(rawExam, policy) {
   // 1. Validate công thức & cân bằng hóa học cho tất cả các phần
   exam.mcq4.forEach((q, idx) => {
     const prefix = `mcq4[${idx}]`;
+    q.options = q.options.map((o) =>
+      String(o ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim()
+    );
     errors.push(...validateFormulaText(q.stem, `${prefix}.stem`));
     warnings.push(...checkChemicalEquations(q.stem, `${prefix}.stem`));
 

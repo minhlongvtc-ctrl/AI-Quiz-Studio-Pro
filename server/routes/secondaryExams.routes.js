@@ -166,7 +166,12 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
   const policy = resolveExamPolicy(input);
   const { matrix, specification } = buildMatrixAndSpec(policy);
 
-  const requiredCost = billing.calculateExamPackCost(input.count);
+  let usedFreeTrial = false;
+  if (input.count === 1) {
+    const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+    usedFreeTrial = trialRes.consumed;
+  }
+  const requiredCost = billing.calculateExamPackCost(input.count, { useFreeTrial: usedFreeTrial });
   let chargedAmount = 0;
 
   if (requiredCost > 0) {
@@ -240,10 +245,20 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
       ok: true,
       set: formatSetDetail(savedRow),
       warnings: genRes.warnings || [],
-      chargedAmount
+      chargedAmount,
+      usedFreeTrial,
+      freeTrials: billing.getUserFreeTrialInfo(req.user.id),
+      walletBalance: billing.getUserWalletBalance(req.user.id)
     });
   } catch (err) {
-    // Hoàn tiền tự động nếu AI thất bại
+    // Hoàn lượt dùng thử hoặc hoàn tiền tự động nếu AI thất bại
+    if (usedFreeTrial) {
+      try {
+        billing.restoreFreeTrialAtomic(req.user.id);
+      } catch {
+        // ignore
+      }
+    }
     if (chargedAmount > 0) {
       try {
         billing.refundWalletAtomic(req.user.id, chargedAmount, {
@@ -288,6 +303,32 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
     return res.status(404).json({ error: 'Không tìm thấy câu hỏi cần đổi.', requestId: req.requestId });
   }
 
+  // Thu phí 1.000đ / lần đổi câu THCS (trừ ví nguyên tử trước khi gọi AI; tự hoàn tiền nếu lỗi)
+  const rerollCost = billing.calculateSecondaryRerollCost();
+  let chargedAmount = 0;
+  if (rerollCost > 0) {
+    try {
+      billing.chargeWalletAtomic(req.user.id, rerollCost, {
+        referenceType: 'secondary_reroll',
+        referenceId: row.id,
+        note: `Đổi 1 câu THCS ${row.subject} Lớp ${row.grade} (${section} #${questionIndex + 1})`
+      });
+      chargedAmount = rerollCost;
+    } catch (billErr) {
+      if (billErr.code === 'INSUFFICIENT_BALANCE') {
+        return res.status(402).json({
+          error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi câu hỏi này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+          code: 'INSUFFICIENT_BALANCE',
+          requiredAmount: rerollCost,
+          currentBalance: billErr.currentBalance,
+          shortfall: billErr.shortfall,
+          requestId: req.requestId
+        });
+      }
+      return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
+    }
+  }
+
   try {
     const policy = resolveExamPolicy({
       subject: row.subject,
@@ -320,12 +361,25 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
     return res.json({
       ok: true,
       set: formatSetDetail(updated),
-      warnings: validation.warnings || []
+      warnings: validation.warnings || [],
+      chargedAmount,
+      walletBalance: billing.getUserWalletBalance(req.user.id)
     });
   } catch (err) {
+    if (chargedAmount > 0) {
+      try {
+        billing.refundWalletAtomic(req.user.id, chargedAmount, {
+          referenceType: 'secondary_reroll_refund',
+          referenceId: row.id,
+          note: `Hoàn tiền tự động 100% do lỗi đổi câu THCS ${row.subject} Lớp ${row.grade}`
+        });
+      } catch (refundErr) {
+        console.error(`[${req.requestId}] Secondary reroll refund error:`, refundErr.message);
+      }
+    }
     console.error(`[${req.requestId}] Secondary reroll error:`, err.message);
     return res.status(503).json({
-      error: 'Không thể đổi câu hỏi lúc này. Vui lòng thử lại.',
+      error: 'Không thể đổi câu hỏi lúc này. Hệ thống đã tự động hoàn tiền về ví.',
       requestId: req.requestId
     });
   }

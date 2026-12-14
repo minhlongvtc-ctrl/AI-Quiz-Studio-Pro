@@ -11,6 +11,7 @@ const router = express.Router();
  */
 router.get('/me', requireAuth, (req, res) => {
   const walletBalance = billing.getUserWalletBalance(req.user.id);
+  const freeTrials = billing.getUserFreeTrialInfo(req.user.id);
   const recentLedger = db
     .prepare(
       `SELECT id, order_id, type, amount_vnd, balance_before, balance_after, reference_type, reference_id, note, created_at
@@ -34,10 +35,17 @@ router.get('/me', requireAuth, (req, res) => {
   return res.json({
     ok: true,
     walletBalance,
+    freeTrials,
     pricing: {
       freeExamCount: 1,
+      freeTrialsLimit: billing.MAX_FREE_TRIALS,
       pricePerExamVnd: env.PRICE_PER_EXAM_VND,
-      maxPackPriceVnd: env.MAX_PACK_PRICE_VND
+      maxPackPriceVnd: env.MAX_PACK_PRICE_VND,
+      secondaryRerollVnd: billing.SECONDARY_REROLL_PRICE_VND,
+      primaryVietSectionRerollVnd: billing.PRIMARY_VIET_SECTION_REROLL_PRICE_VND,
+      primaryVietAllRerollVnd: billing.PRIMARY_VIET_ALL_REROLL_PRICE_VND,
+      primaryMathFreeRerollsPerExam: billing.PRIMARY_MATH_FREE_REROLLS_PER_EXAM,
+      primaryMathRerollVnd: billing.PRIMARY_MATH_REROLL_PRICE_VND
     },
     recentLedger,
     recentOrders
