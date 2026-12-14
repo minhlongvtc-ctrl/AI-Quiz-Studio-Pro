@@ -48,11 +48,11 @@ export default function LoginPage() {
         <div className="flex items-center gap-3">
           <img
             src="/logo.png"
-            alt="AI Quiz Studio"
+            alt="AI Quiz Studio Pro"
             className="w-12 h-12 rounded-2xl shadow-lg object-contain ring-1 ring-white/20"
           />
           <div>
-            <div className="text-xl font-black tracking-tight">AI Quiz Studio</div>
+            <div className="text-xl font-black tracking-tight">AI Quiz Studio Pro</div>
             <div className="text-xs text-blue-200">Powered by Smart AI &amp; Live Sync Engine</div>
           </div>
         </div>
@@ -120,7 +120,7 @@ export default function LoginPage() {
 
             <div>
               <h2 className="text-2xl font-black text-slate-900">
-                {mode === 'login' ? 'Chào mừng trở lại' : 'Bắt đầu với AI Quiz Studio'}
+                {mode === 'login' ? 'Chào mừng trở lại' : 'Bắt đầu với AI Quiz Studio Pro'}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
                 {mode === 'login'

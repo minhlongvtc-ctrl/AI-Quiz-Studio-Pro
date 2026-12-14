@@ -173,7 +173,7 @@ export default function HostRoomPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {session?.status === 'WAITING' && (
+          {session?.status === 'WAITING' && view === 'leaderboard' && (
             <button
               onClick={handleStart}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00B050] hover:bg-emerald-600 font-extrabold text-xs sm:text-sm shadow cursor-pointer"
@@ -354,35 +354,35 @@ export default function HostRoomPage() {
               </div>
             )}
 
-            <div className="w-full space-y-2 text-left">
-              <div className="flex items-center justify-between gap-2 text-xs text-blue-200">
+            <div className="w-full space-y-2.5 text-left">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-blue-200">
                 <a
                   href={session?.playUrl || `/play/${code}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="underline font-bold text-[#EF8823] truncate"
+                  className="underline font-bold text-[#EF8823] break-all"
                 >
                   {session?.playUrl || `/play/${code}`}
                 </a>
                 <button
                   onClick={handleCopyPlayUrl}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0 cursor-pointer"
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold shrink-0 cursor-pointer"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                   {copied ? 'Đã copy' : 'Copy link'}
                 </button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={customUrl}
                   onChange={(e) => setCustomUrl(e.target.value)}
-                  placeholder="Đổi domain QR (VD: https://xxx.onrender.com)"
-                  className="flex-1 px-3 py-2 rounded-xl bg-[#091C2E] border border-white/20 text-xs text-white placeholder-blue-300/60 focus:outline-none focus:border-[#EF8823]"
+                  placeholder="Đổi domain QR (VD: https://quiz.example.com)"
+                  className="flex-1 min-h-10 px-3 py-2 rounded-xl bg-[#091C2E] border border-white/20 text-xs text-white placeholder-blue-300/60 focus:outline-none focus:border-[#EF8823]"
                 />
                 <button
                   onClick={handleSaveUrl}
-                  className="px-3 py-2 rounded-xl bg-[#1C79C0] hover:bg-blue-600 text-xs font-bold shrink-0 cursor-pointer"
+                  className="min-h-10 px-4 py-2 rounded-xl bg-[#1C79C0] hover:bg-blue-600 text-xs font-bold shrink-0 cursor-pointer"
                 >
                   Đổi link
                 </button>
@@ -497,7 +497,7 @@ export default function HostRoomPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-96 overflow-y-auto pr-1">
                   {(session?.registeredPlayers || []).length === 0 ? (
                     <div className="sm:col-span-2 text-center py-12 text-sm text-blue-200/80">
-                      Chưa có thí sinh nào quét QR. Hãy chiếu mã QR bên trái lên màn hình!
+                      Chưa có thí sinh nào quét QR. Hãy chiếu mã QR lên màn hình để thí sinh tham gia!
                     </div>
                   ) : (
                     session.registeredPlayers.map((p) => (

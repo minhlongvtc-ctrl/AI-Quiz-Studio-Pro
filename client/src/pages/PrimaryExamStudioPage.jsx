@@ -15,7 +15,8 @@ import {
   Zap,
   CheckCircle2,
   AlertCircle,
-  RefreshCw
+  RefreshCw,
+  ChevronDown
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
 import MathExamA4Sheet from '../components/primary/MathExamA4Sheet';
@@ -607,9 +608,9 @@ export default function PrimaryExamStudioPage() {
 
               {/* 5. Thông tin tiêu đề (tùy chọn) */}
               <details className="group rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2 lg:contents">
-                <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-black text-slate-700 lg:hidden">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-1 text-xs font-black text-slate-700 lg:hidden">
                   <span>Thông tin nâng cao và prompt</span>
-                  <span className="text-slate-400 transition group-open:rotate-180">⌄</span>
+                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
                 </summary>
               <div className="mt-3 grid grid-cols-2 gap-2 lg:mt-0">
                 <div>
@@ -695,17 +696,19 @@ export default function PrimaryExamStudioPage() {
               <button
                 type="submit"
                 disabled={generating}
-                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-black text-sm shadow-md flex flex-wrap items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
-                <Zap className="w-4 h-4 text-[#EF8823]" />
-                {generating
-                  ? 'Đang biên soạn bộ đề...'
-                  : subject === 'math' && !prompt.trim()
-                    ? `Sinh ngay ${count} đề Toán Lớp ${grade} (0 token)`
-                    : `Tạo ${count} đề ${subject === 'math' ? 'Toán' : 'Tiếng Việt'} Lớp ${grade}`}
+                <Zap className="w-4 h-4 text-[#EF8823] shrink-0" />
+                <span>
+                  {generating
+                    ? 'Đang biên soạn bộ đề...'
+                    : subject === 'math' && !prompt.trim()
+                      ? `Sinh ngay ${count} đề Toán Lớp ${grade}`
+                      : `Tạo ${count} đề ${subject === 'math' ? 'Toán' : 'Tiếng Việt'} Lớp ${grade}`}
+                </span>
                 {!generating && (
                   <span
-                    className={`ml-1 px-2 py-0.5 rounded-full text-[11px] font-black ${
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
                       count <= 1
                         ? 'bg-emerald-400/25 text-emerald-100'
                         : 'bg-amber-400/25 text-amber-100'
@@ -713,14 +716,16 @@ export default function PrimaryExamStudioPage() {
                   >
                     {count <= 1
                       ? 'Miễn phí'
-                      : `${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ`}
+                      : `Phí gói: ${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ`}
                   </span>
                 )}
               </button>
               <p className="text-[11px] text-center text-slate-500">
                 {count <= 1
-                  ? 'Tạo 1 đề luôn miễn phí 100%.'
-                  : `Gói ${count} đề khác nhau: ${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ (5.000đ/đề, tối đa 50.000đ cho 10 đề). Hoàn tiền tự động nếu AI gặp sự cố.`}
+                  ? subject === 'math' && !prompt.trim()
+                    ? 'Tạo 1 đề luôn miễn phí 100% (Toán mặc định sinh chuẩn hóa, không tốn AI token).'
+                    : 'Tạo 1 đề luôn miễn phí 100%.'
+                  : `Gói ${count} đề khác nhau: ${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ (5.000đ/đề, tối đa 50.000đ cho 10 đề${subject === 'math' && !prompt.trim() ? ' • không tốn AI token' : ''}). Hoàn tiền tự động nếu AI gặp sự cố.`}
               </p>
             </form>
 
@@ -806,7 +811,7 @@ export default function PrimaryExamStudioPage() {
                   Sẵn sàng biên soạn đề thi Tiểu học Lớp 1 – 5
                 </h2>
                 <p className="text-sm text-slate-500 max-w-md mx-auto">
-                  Chọn <strong>Môn học</strong>, <strong>Khối lớp</strong>, <strong>Kỳ thi</strong> ở cột bên trái rồi bấm tạo để xem trước ngay trang A4 chuẩn Thông tư 27 &amp; 89/2026 và xuất Word (.docx / .zip).
+                  Chọn <strong>Môn học</strong>, <strong>Khối lớp</strong>, <strong>Kỳ thi</strong> trong bảng cấu hình rồi bấm tạo để xem trước ngay trang A4 chuẩn Thông tư 27 &amp; 89/2026 và xuất Word (.docx / .zip).
                 </p>
               </div>
             )}

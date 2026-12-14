@@ -17,7 +17,8 @@ import {
   Pin,
   Download,
   ImagePlus,
-  Images
+  Images,
+  ChevronDown
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import AppShell from '../components/layout/AppShell';
@@ -119,6 +120,8 @@ export default function QuizEditorPage() {
   const [savedToast, setSavedToast] = useState('');
   const [error, setError] = useState('');
   const [editorStep, setEditorStep] = useState(1);
+  const [collapsedMap, setCollapsedMap] = useState({});
+  const [clipartTarget, setClipartTarget] = useState(null); // { idx, qKey } for tap-to-insert on mobile/desktop
 
   // Inline AI Rewrite state
   const [openPromptKey, setOpenPromptKey] = useState(null);
@@ -179,6 +182,14 @@ export default function QuizEditorPage() {
           }
         });
         setHistoryMap(initialized);
+        // On mobile viewports, keep only Question 1 expanded initially to avoid huge scroll
+        if (typeof window !== 'undefined' && window.innerWidth < 1024 && (loadedQuiz.questions || []).length > 1) {
+          const initialCollapsed = {};
+          (loadedQuiz.questions || []).forEach((q, idx) => {
+            if (idx > 0) initialCollapsed[getQKey(q, idx)] = true;
+          });
+          setCollapsedMap(initialCollapsed);
+        }
       } catch (err) {
         setError(err.message || 'Không tìm thấy bộ đề.');
       } finally {
@@ -249,6 +260,29 @@ export default function QuizEditorPage() {
         updateQuestion(idx, { questionImage: url })
       );
     }
+  };
+
+  const handleAddClipartToQuestion = async (clipartId, idx, qKey) => {
+    const item = getClipartById(clipartId);
+    if (!item) return;
+    const currentUnits = questionUnitsMap[qKey] || [];
+    if (currentUnits.length >= 20) {
+      setError('Mỗi câu hỏi hỗ trợ ghép tối đa 20 hình đơn vị để đảm bảo bố cục in đẹp.');
+      return;
+    }
+    await syncQuestionUnits(idx, qKey, [...currentUnits, clipartId]);
+  };
+
+  const toggleQuestionCollapsed = (qKey) => {
+    setCollapsedMap((prev) => ({ ...prev, [qKey]: !prev[qKey] }));
+  };
+
+  const jumpToQuestion = (idx, qKey) => {
+    setCollapsedMap((prev) => ({ ...prev, [qKey]: false }));
+    setTimeout(() => {
+      const el = document.getElementById(`question-card-${idx}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
   };
 
   const handleDropQuestionImage = async (e, idx, qKey) => {
@@ -696,10 +730,10 @@ export default function QuizEditorPage() {
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">Mô tả bộ đề</label>
             <textarea
-              rows={2}
+              rows={4}
               value={quiz.description}
               onChange={(e) => setQuiz((p) => ({ ...p, description: e.target.value }))}
-              className="w-full px-4 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
             />
           </div>
 
@@ -796,18 +830,26 @@ export default function QuizEditorPage() {
           </button>
         </section>
 
-        {/* Draggable Primary School 1-Unit Clipart Tray */}
+        {/* Draggable / Tap-to-insert Primary School 1-Unit Clipart Tray */}
         {showClipartTray && (
-          <section className={`${editorStep === 1 ? '' : 'hidden'} lg:block sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-3`}>
+          <section className="sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-[#0E2841] flex items-center gap-1.5">
-                <Images className="w-4 h-4 text-[#1C79C0]" />
-                Kho {PRIMARY_CLIPART.length} hình 1 đơn vị — Kéo thả nhiều lần vào ô ảnh Câu hỏi để tự ghép dãy hình (hoặc thả vào Đáp án A/B/C/D)!
+                <Images className="w-4 h-4 text-[#1C79C0] shrink-0" />
+                <span>
+                  {clipartTarget
+                    ? `Đang chọn hình cho Câu ${clipartTarget.idx + 1} — Chạm vào hình để ghép ngay (hoặc kéo thả trên máy tính)`
+                    : `Kho ${PRIMARY_CLIPART.length} hình 1 đơn vị — Kéo thả vào ô ảnh Câu hỏi / Đáp án, hoặc bấm "Chọn từ kho" ở từng câu để chạm ghép nhanh`}
+                </span>
               </div>
               <button
                 type="button"
-                onClick={() => setShowClipartTray(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                onClick={() => {
+                  setShowClipartTray(false);
+                  setClipartTarget(null);
+                }}
+                aria-label="Đóng kho hình Tiểu học"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -837,20 +879,31 @@ export default function QuizEditorPage() {
               })}
             </div>
 
-            {/* Compact draggable grid of 1-unit items */}
+            {/* Compact draggable + tappable grid of 1-unit items */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1.5">
               {PRIMARY_CLIPART.filter(
                 (item) => clipartCategory === 'Tất cả' || item.category === clipartCategory
               ).map((item) => (
-                <div
+                <button
+                  type="button"
                   key={item.id}
                   draggable
+                  onClick={() => {
+                    const target = clipartTarget || (quiz.questions[0] ? { idx: 0, qKey: getQKey(quiz.questions[0], 0) } : null);
+                    if (target) {
+                      handleAddClipartToQuestion(item.id, target.idx, target.qKey);
+                    }
+                  }}
                   onDragStart={(e) => {
                     e.dataTransfer.setData('application/x-primary-clipart', item.id);
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  className="shrink-0 p-1.5 rounded-2xl border border-slate-200 hover:border-[#1C79C0] hover:scale-[1.03] bg-slate-50 hover:bg-blue-50/50 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 w-20 transition shadow-2xs"
-                  title={`Kéo "${item.label}" vào ô ảnh câu hỏi (có thể kéo nhiều hình để ghép)`}
+                  className="shrink-0 p-1.5 rounded-2xl border border-slate-200 hover:border-[#1C79C0] hover:scale-[1.03] bg-slate-50 hover:bg-blue-50/50 cursor-pointer lg:cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 w-20 transition shadow-2xs"
+                  title={
+                    clipartTarget
+                      ? `Bấm để thêm "${item.label}" vào Câu ${clipartTarget.idx + 1}`
+                      : `Kéo hoặc bấm để thêm "${item.label}" vào câu hỏi`
+                  }
                 >
                   <img
                     src={svgToDataUrl(item.svg)}
@@ -860,7 +913,7 @@ export default function QuizEditorPage() {
                   <span className="text-[10px] font-bold text-slate-700 truncate w-full text-center">
                     {item.label}
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           </section>
@@ -868,20 +921,83 @@ export default function QuizEditorPage() {
 
         {/* Questions List with Right Checkpoint History Column */}
         <div className={`${editorStep === 2 ? '' : 'hidden'} lg:block space-y-5`}>
+          {/* Sticky Question Navigator & Toolbar */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-700">
+                Danh sách câu hỏi ({quiz.questions.length} câu)
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowClipartTray((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                    showClipartTray
+                      ? 'bg-[#0E2841] text-white border-[#0E2841]'
+                      : 'bg-blue-50 text-[#1C79C0] border-blue-200 hover:bg-blue-100'
+                  }`}
+                >
+                  <Images className="w-3.5 h-3.5" />
+                  {showClipartTray ? 'Ẩn kho hình' : 'Kho hình Tiểu học'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allCollapsed = quiz.questions.every((q, i) => collapsedMap[getQKey(q, i)]);
+                    if (allCollapsed) {
+                      setCollapsedMap({});
+                    } else {
+                      const next = {};
+                      quiz.questions.forEach((q, i) => {
+                        next[getQKey(q, i)] = true;
+                      });
+                      setCollapsedMap(next);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-slate-600 cursor-pointer"
+                >
+                  {quiz.questions.every((q, i) => collapsedMap[getQKey(q, i)]) ? 'Mở tất cả' : 'Thu gọn tất cả'}
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {quiz.questions.map((q, idx) => {
+                const qKey = getQKey(q, idx);
+                const isCollapsed = Boolean(collapsedMap[qKey]);
+                return (
+                  <button
+                    key={qKey}
+                    type="button"
+                    onClick={() => jumpToQuestion(idx, qKey)}
+                    className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                      !isCollapsed
+                        ? 'bg-[#0E2841] text-white border-[#0E2841]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-[#1C79C0]'
+                    }`}
+                  >
+                    Câu {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {quiz.questions.map((q, idx) => {
             const qKey = getQKey(q, idx);
             const diff = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
             const isPromptOpen = openPromptKey === qKey;
             const isRewriting = rewritingKey === qKey;
+            const isCollapsed = Boolean(collapsedMap[qKey]);
             const historyEntry = historyMap[qKey] || { activeId: null, items: [] };
 
             return (
               <div
+                id={`question-card-${idx}`}
                 key={qKey}
-                className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12"
+                className="scroll-mt-24 bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12"
               >
                 {/* LEFT COLUMN: Question Editor */}
-                <div className="lg:col-span-8 p-5 sm:p-6 space-y-4 relative">
+                <div className={`${isCollapsed ? 'lg:col-span-12' : 'lg:col-span-8'} p-5 sm:p-6 space-y-4 relative`}>
                   {/* AI Pulse & Shimmer Processing Overlay */}
                   {isRewriting && (
                     <div className="absolute inset-0 z-20 bg-white/88 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-5">
@@ -912,44 +1028,68 @@ export default function QuizEditorPage() {
                   )}
 
                   {/* Card Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                    <div className="flex items-center gap-2">
-                      <span className="px-3 py-1 rounded-xl bg-[#0E2841] text-white text-xs font-black">
+                  <div className={`flex flex-wrap items-center justify-between gap-2 ${isCollapsed ? '' : 'pb-3 border-b border-slate-100'}`}>
+                    <button
+                      type="button"
+                      onClick={() => toggleQuestionCollapsed(qKey)}
+                      className={`flex flex-wrap items-center gap-1.5 text-left cursor-pointer ${isCollapsed ? 'flex-1 min-w-0 flex-nowrap' : ''}`}
+                    >
+                      <span className="px-3 py-1 rounded-xl bg-[#0E2841] text-white text-xs font-black shrink-0">
                         Câu {idx + 1}
                       </span>
-                      <span className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${diff.className}`}>
+                      <span className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0 ${diff.className}`}>
                         {diff.label}
                       </span>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 text-[#EF8823] text-xs font-black">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 text-[#EF8823] text-xs font-black shrink-0">
                         <Clock className="w-3.5 h-3.5" />
                         {q.timeLimitSec}s
                       </span>
-                    </div>
+                      {isCollapsed && (
+                        <span className="truncate text-xs font-semibold text-slate-600 ml-1">
+                          {q.question || '(Chưa có nội dung)'}
+                        </span>
+                      )}
+                    </button>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => togglePromptPanel(qKey)}
-                        disabled={Boolean(rewritingKey)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
-                          isPromptOpen
-                            ? 'bg-[#1C79C0] text-white shadow-sm'
-                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/70'
-                        }`}
-                      >
-                        <Wand2 className="w-3.5 h-3.5" />
-                        AI viết lại
-                      </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => togglePromptPanel(qKey)}
+                          disabled={Boolean(rewritingKey)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
+                            isPromptOpen
+                              ? 'bg-[#1C79C0] text-white shadow-sm'
+                              : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/70'
+                          }`}
+                        >
+                          <Wand2 className="w-3.5 h-3.5" />
+                          AI viết lại
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => removeQuestion(idx)}
                         className="p-1.5 rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         title="Xóa câu này"
+                        aria-label={`Xóa câu ${idx + 1}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleQuestionCollapsed(qKey)}
+                        className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+                        title={isCollapsed ? 'Mở rộng câu hỏi' : 'Thu gọn câu hỏi'}
+                        aria-label={isCollapsed ? `Mở rộng câu ${idx + 1}` : `Thu gọn câu ${idx + 1}`}
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform ${isCollapsed ? '' : 'rotate-180'}`} />
+                      </button>
                     </div>
                   </div>
+
+                  {!isCollapsed && (
+                    <>
 
                   {/* Inline AI Prompt Input Box */}
                   {isPromptOpen && (
@@ -1151,33 +1291,46 @@ export default function QuizEditorPage() {
                               </button>
                             </div>
                           ) : (
-                            <label className="w-full flex items-center justify-between gap-2 text-xs text-slate-500 cursor-pointer">
-                              <span className="inline-flex items-center gap-2 font-semibold">
-                                <ImagePlus className="w-4 h-4 text-[#1C79C0]" />
-                                {isUploading
-                                  ? 'Đang tải ảnh lên...'
-                                  : 'Kéo thả 1 hoặc nhiều hình từ kho Tiểu học vào đây để tự ghép (hoặc bấm chọn ảnh từ máy)...'}
-                              </span>
-                              <input
-                                type="file"
-                                accept="image/png,image/jpeg,image/webp,image/gif"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (f) {
-                                    setQuestionUnitsMap((prev) => {
-                                      const next = { ...prev };
-                                      delete next[qKey];
-                                      return next;
-                                    });
-                                    uploadImageFile(f, `q_${qKey}`, (url) =>
-                                      updateQuestion(idx, { questionImage: url })
-                                    );
-                                  }
-                                  e.target.value = '';
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <label className="flex-1 flex items-center gap-2 text-xs text-slate-500 cursor-pointer">
+                                <ImagePlus className="w-4 h-4 text-[#1C79C0] shrink-0" />
+                                <span className="font-semibold leading-snug">
+                                  {isUploading
+                                    ? 'Đang tải ảnh lên...'
+                                    : 'Tải ảnh từ máy hoặc kéo thả hình từ kho Tiểu học vào đây'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/gif"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) {
+                                      setQuestionUnitsMap((prev) => {
+                                        const next = { ...prev };
+                                        delete next[qKey];
+                                        return next;
+                                      });
+                                      uploadImageFile(f, `q_${qKey}`, (url) =>
+                                        updateQuestion(idx, { questionImage: url })
+                                      );
+                                    }
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setClipartTarget({ idx, qKey });
+                                  setShowClipartTray(true);
                                 }}
-                              />
-                            </label>
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1C79C0] text-[11px] font-extrabold border border-blue-200 shrink-0 cursor-pointer"
+                              >
+                                <Images className="w-3.5 h-3.5" />
+                                Chọn từ kho Tiểu học
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
@@ -1268,11 +1421,11 @@ export default function QuizEditorPage() {
                                   : 'border-slate-200 bg-slate-50/50'
                               }`}
                             >
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-start gap-2">
                                 <button
                                   type="button"
                                   onClick={() => setCorrectOption(idx, optIdx)}
-                                  className={`w-7 h-7 rounded-lg text-xs font-black shrink-0 cursor-pointer transition ${
+                                  className={`w-7 h-7 mt-0.5 rounded-lg text-xs font-black shrink-0 cursor-pointer transition ${
                                     isCorrect
                                       ? 'bg-[#00B050] text-white'
                                       : 'bg-white border border-slate-300 text-slate-600 hover:border-[#00B050]'
@@ -1281,12 +1434,12 @@ export default function QuizEditorPage() {
                                 >
                                   {letter}
                                 </button>
-                                <input
-                                  type="text"
+                                <textarea
+                                  rows={2}
                                   value={opt.text}
                                   placeholder={opt.image ? '(Tùy chọn) Chú thích thêm...' : `Nội dung đáp án ${letter}`}
                                   onChange={(e) => updateOptionText(idx, optIdx, e.target.value)}
-                                  className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
+                                  className="flex-1 min-w-0 bg-transparent text-xs font-semibold leading-snug text-slate-800 focus:outline-none resize-y py-0.5"
                                 />
                                 <label
                                   className="p-1.5 rounded-lg text-slate-400 hover:text-[#1C79C0] hover:bg-blue-50 shrink-0 cursor-pointer transition"
@@ -1355,16 +1508,19 @@ export default function QuizEditorPage() {
                     <label className="block text-[11px] font-bold text-slate-500 mb-1">
                       Giải thích đáp án (hiển thị ở Pha Công Bố)
                     </label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={q.explanation}
                       onChange={(e) => updateQuestion(idx, { explanation: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs leading-relaxed text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
                     />
                   </div>
+                    </>
+                  )}
                 </div>
 
                 {/* RIGHT COLUMN: Checkpoint & Change History */}
+                {!isCollapsed && (
                 <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/75 p-4 sm:p-5 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
                     <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
@@ -1432,19 +1588,20 @@ export default function QuizEditorPage() {
                     })}
                   </div>
                 </aside>
+                )}
               </div>
             );
           })}
-        </div>
 
-        <button
-          type="button"
-          onClick={addQuestion}
-          className="w-full py-3.5 rounded-2xl border-2 border-dashed border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40 text-slate-600 hover:text-[#1C79C0] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
-        >
-          <Plus className="w-5 h-5" />
-          Thêm câu hỏi mới
-        </button>
+          <button
+            type="button"
+            onClick={addQuestion}
+            className="w-full py-3.5 rounded-2xl border-2 border-dashed border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40 text-slate-600 hover:text-[#1C79C0] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <Plus className="w-5 h-5" />
+            Thêm câu hỏi mới
+          </button>
+        </div>
       </main>
 
       {showExportModal && quiz && (

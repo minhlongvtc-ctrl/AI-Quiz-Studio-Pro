@@ -77,7 +77,7 @@ export default function DashboardPage() {
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold text-amber-300">
               <Sparkles className="w-3.5 h-3.5" />
-              AI Quiz Studio
+              AI Quiz Studio Pro
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
               Tải Slide, PDF, Word hoặc Excel → Tạo bộ đề theo mục tiêu
@@ -163,7 +163,7 @@ export default function DashboardPage() {
                 to="/studio"
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1C79C0] text-white font-bold text-sm"
               >
-                Vào AI Quiz Studio
+                Vào AI Quiz Studio Pro
               </Link>
             </div>
           ) : (
@@ -256,76 +256,132 @@ export default function DashboardPage() {
               Bạn chưa mở phòng thi nào. Hãy chọn một bộ đề ở tab Thư viện và bấm <strong>"Mở phòng thi"</strong>.
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-                    <tr>
-                      <th className="py-3 px-4">Mã phòng</th>
-                      <th className="py-3 px-4">Bộ đề</th>
-                      <th className="py-3 px-4">Trạng thái</th>
-                      <th className="py-3 px-4">Thí sinh</th>
-                      <th className="py-3 px-4">Thời điểm tạo</th>
-                      <th className="py-3 px-4 text-right">Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {rooms.map((r) => (
-                      <tr key={r.sessionId} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono font-black text-[#1C79C0]">
-                          {r.roomCode}
-                        </td>
-                        <td className="py-3 px-4 font-bold text-slate-800">{r.title}</td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
-                              r.status === 'LIVE'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : r.status === 'FINISHED'
-                                  ? 'bg-slate-200 text-slate-700'
-                                  : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {r.status === 'LIVE'
-                              ? 'Đang thi'
-                              : r.status === 'FINISHED'
-                                ? 'Đã kết thúc'
-                                : 'Phòng chờ'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs font-semibold text-slate-600">
-                          <span className="inline-flex items-center gap-1">
-                            <Users className="w-3.5 h-3.5" />
-                            {r.completedCount}/{r.participantCount} nộp bài
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-500">
-                          {new Date(r.createdAt).toLocaleString('vi-VN')}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            <Link
-                              to={`/host/${r.roomCode}`}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0E2841] text-white text-xs font-bold hover:bg-[#1C79C0]"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              Màn hình Host
-                            </Link>
-                            <a
-                              href={`/api/rooms/${r.roomCode}/export-csv`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              CSV
-                            </a>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <>
+              {/* Mobile stacked cards (< md) */}
+              <div className="md:hidden space-y-3">
+                {rooms.map((r) => (
+                  <div
+                    key={r.sessionId}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-black text-base text-[#1C79C0]">{r.roomCode}</span>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 ${
+                          r.status === 'LIVE'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : r.status === 'FINISHED'
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {r.status === 'LIVE'
+                          ? 'Đang thi'
+                          : r.status === 'FINISHED'
+                            ? 'Đã kết thúc'
+                            : 'Phòng chờ'}
+                      </span>
+                    </div>
+                    <div className="font-bold text-sm text-slate-900 leading-snug">{r.title}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                        <Users className="w-3.5 h-3.5" />
+                        {r.completedCount}/{r.participantCount} nộp bài
+                      </span>
+                      <span>{new Date(r.createdAt).toLocaleString('vi-VN')}</span>
+                    </div>
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                      <Link
+                        to={`/host/${r.roomCode}`}
+                        className="flex-1 inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0E2841] text-white text-xs font-bold hover:bg-[#1C79C0]"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Màn hình Host
+                      </Link>
+                      <a
+                        href={`/api/rooms/${r.roomCode}/export-csv`}
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        CSV
+                      </a>
+                    </div>
+                  </div>
+                ))}
               </div>
-            </div>
+
+              {/* Desktop table (>= md) */}
+              <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="py-3 px-4">Mã phòng</th>
+                        <th className="py-3 px-4">Bộ đề</th>
+                        <th className="py-3 px-4">Trạng thái</th>
+                        <th className="py-3 px-4">Thí sinh</th>
+                        <th className="py-3 px-4">Thời điểm tạo</th>
+                        <th className="py-3 px-4 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {rooms.map((r) => (
+                        <tr key={r.sessionId} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 font-mono font-black text-[#1C79C0]">
+                            {r.roomCode}
+                          </td>
+                          <td className="py-3 px-4 font-bold text-slate-800">{r.title}</td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap ${
+                                r.status === 'LIVE'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : r.status === 'FINISHED'
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {r.status === 'LIVE'
+                                ? 'Đang thi'
+                                : r.status === 'FINISHED'
+                                  ? 'Đã kết thúc'
+                                  : 'Phòng chờ'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-xs font-semibold text-slate-600 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5" />
+                              {r.completedCount}/{r.participantCount} nộp bài
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
+                            {new Date(r.createdAt).toLocaleString('vi-VN')}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <Link
+                                to={`/host/${r.roomCode}`}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0E2841] text-white text-xs font-bold hover:bg-[#1C79C0]"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Màn hình Host
+                              </Link>
+                              <a
+                                href={`/api/rooms/${r.roomCode}/export-csv`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                CSV
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
           )
         )}
       </main>

@@ -199,7 +199,7 @@ export default function StudioPage() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 flex items-center gap-2.5">
               <Sparkles className="w-7 h-7 text-[#EF8823]" />
-              AI Quiz Studio
+              AI Quiz Studio Pro
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
               Tải tài liệu (Slide / PDF / Word / Excel) → Tóm tắt Markdown tiết kiệm token → AI đề xuất bộ đề theo mục tiêu → Sinh bộ đề hoàn chỉnh.
@@ -216,18 +216,21 @@ export default function StudioPage() {
         <nav className="lg:hidden sticky top-2 z-10 -mx-1 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur" aria-label="Tiến trình tạo bộ đề">
           <div className="grid grid-cols-3 gap-1">
             {[
-              ['1', 'Tài liệu'],
-              ['2', 'Mục tiêu'],
-              ['3', 'Đề xuất']
-            ].map(([step, label]) => (
+              { step: 1, label: 'Tài liệu', disabled: false },
+              { step: 2, label: 'Mục tiêu', disabled: selectedDocIds.length === 0 },
+              { step: 3, label: 'Đề xuất', disabled: !proposalData }
+            ].map(({ step, label, disabled }) => (
               <button
                 key={step}
                 type="button"
-                onClick={() => setStudioStep(Number(step))}
+                disabled={disabled}
+                onClick={() => setStudioStep(step)}
                 className={`rounded-xl px-2 py-2 text-[11px] font-extrabold transition ${
-                  studioStep === Number(step)
+                  studioStep === step
                     ? 'bg-[#0E2841] text-white shadow-sm'
-                    : 'text-slate-500 hover:bg-slate-100'
+                    : disabled
+                      ? 'text-slate-300 cursor-not-allowed'
+                      : 'text-slate-600 hover:bg-slate-100 cursor-pointer'
                 }`}
               >
                 {step}. {label}
@@ -240,14 +243,14 @@ export default function StudioPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* STEP 1: Upload & Document List */}
           <section className={`${studioStep === 1 ? '' : 'hidden'} lg:block lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5`}>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
               <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-full bg-[#1C79C0] text-white text-xs font-black flex items-center justify-center">
+                <span className="w-7 h-7 rounded-full bg-[#1C79C0] text-white text-xs font-black flex items-center justify-center shrink-0">
                   1
                 </span>
                 <h2 className="font-extrabold text-slate-900">Tải tài liệu nguồn</h2>
               </div>
-              <span className="text-[11px] font-bold text-slate-400">
+              <span className="text-[11px] font-bold text-slate-400 pl-9 sm:pl-0">
                 PPTX • PDF • DOCX • XLSX • CSV
               </span>
             </div>
@@ -403,10 +406,13 @@ export default function StudioPage() {
 
             <button
               type="button"
+              disabled={selectedDocIds.length === 0}
               onClick={() => setStudioStep(2)}
-              className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0E2841] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d]"
+              className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0E2841] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d] cursor-pointer disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
             >
-              Tiếp tục chọn mục tiêu <ChevronRight className="h-4 w-4" />
+              {selectedDocIds.length === 0
+                ? 'Hãy tải lên ít nhất 1 tài liệu để tiếp tục'
+                : <>Tiếp tục chọn mục tiêu <ChevronRight className="h-4 w-4" /></>}
             </button>
           </section>
 
@@ -429,7 +435,7 @@ export default function StudioPage() {
                 rows={5}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="VD: Tôi sắp tổ chức buổi hội thảo 200 sinh viên năm 3 ngành Tự động hóa. Hãy đề xuất bộ đề tập trung vào kiến trúc ISA-95, số liệu thị trường và định hướng nghề nghiệp..."
+                placeholder="VD: Tôi sắp tổ chức buổi ôn tập cho 60 học viên. Hãy đề xuất bộ đề tập trung vào các khái niệm cốt lõi, tình huống thực tế và câu hỏi vận dụng nhanh..."
                 className="w-full flex-1 px-4 py-3 rounded-2xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0] resize-none"
               />
 
@@ -443,9 +449,9 @@ export default function StudioPage() {
                       key={idx}
                       type="button"
                       onClick={() => setPrompt(qp)}
-                      className="text-left text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-[#1C79C0] text-slate-600 font-medium transition cursor-pointer"
+                      className="text-left text-xs leading-snug px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-[#1C79C0] text-slate-700 font-medium transition cursor-pointer"
                     >
-                      {qp.slice(0, 62)}...
+                      {qp}
                     </button>
                   ))}
                 </div>
@@ -458,7 +464,7 @@ export default function StudioPage() {
                   selectedDocIds.length === 0 ||
                   selectedDocIds.some((id) => summarizingIds.includes(id))
                 }
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-55"
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 {proposing ? (
                   <>

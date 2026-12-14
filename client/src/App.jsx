@@ -18,7 +18,7 @@ function ProtectedRoute({ children }) {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm font-bold text-slate-500">
-        Đang tải AI Quiz Studio...
+        Đang tải AI Quiz Studio Pro...
       </div>
     );
   }
@@ -47,7 +47,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Suspense fallback={<LoadingState label="Đang mở AI Quiz Studio..." className="min-h-screen" />}>
+        <Suspense fallback={<LoadingState label="Đang mở AI Quiz Studio Pro..." className="min-h-screen" />}>
           <Routes>
             <Route
               path="/login"

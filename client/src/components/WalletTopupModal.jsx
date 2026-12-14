@@ -168,6 +168,7 @@ export default function WalletTopupModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Đóng ví"
             className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -226,7 +227,7 @@ export default function WalletTopupModal({
 
               <div className="space-y-2">
                 <div className="text-xs font-black uppercase tracking-wider text-slate-500">
-                  Chọn mức nạp nhanh (5.000đ / bộ đề • tối đa 50.000đ / 10 đề)
+                  Chọn mức nạp nhanh (5.000đ / bộ đề)
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {QUICK_AMOUNTS.map((item) => (

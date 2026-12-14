@@ -455,7 +455,7 @@ export default function ImportQuizPage() {
               <button
                 type="submit"
                 disabled={importing || !quizFile}
-                className="w-full py-3.5 rounded-2xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+                className="w-full py-3.5 rounded-2xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 Render bộ đề vào ứng dụng &amp; Mở trình chỉnh sửa
                 <ArrowRight className="w-5 h-5" />
@@ -605,7 +605,7 @@ export default function ImportQuizPage() {
                 3. Bảng đáp án đề gốc (tùy chọn — điền để tự xuất kèm file Excel đáp án cho cả {safeCount} mã đề mới)
               </label>
               <textarea
-                rows={2}
+                rows={4}
                 value={shuffleAnswerKey}
                 onChange={(e) => setShuffleAnswerKey(e.target.value)}
                 placeholder="VD: 1A, 2C, 3B, 4D, 5A... (bắt buộc nếu tải file PDF/TXT không có sẵn đáp án bên trong)"
@@ -616,7 +616,7 @@ export default function ImportQuizPage() {
             <button
               type="submit"
               disabled={shuffling || !shuffleFile}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
             >
               <Download className="w-5 h-5" />
               Xáo {safeCount} mã đề ({safeStart} → {safeStart + safeCount - 1}) &amp; Tải file .zip

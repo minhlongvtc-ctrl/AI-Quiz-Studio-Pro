@@ -82,22 +82,23 @@ export default function Navbar() {
         <Link to="/dashboard" className="group flex min-w-0 items-center gap-2.5" onClick={() => setMobileOpen(false)}>
           <img
             src="/logo.png"
-            alt="AI Quiz Studio"
+            alt="AI Quiz Studio Pro"
             className="h-9 w-9 shrink-0 rounded-xl shadow-sm object-contain transition-transform group-hover:scale-105"
           />
           <span className="min-w-0">
             <span className="block truncate text-base font-black leading-tight tracking-tight text-slate-900">
-              AI Quiz <span className="text-[#1C79C0]">Studio</span>
+              AI Quiz <span className="text-[#1C79C0]">Studio Pro</span>
             </span>
             <span className="hidden text-[11px] font-medium text-slate-500 sm:block">AI Exam Proposal &amp; Live Arena</span>
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Điều hướng chính">
-          {navigation.map(({ path, label, icon: Icon }) => (
+        <nav className="hidden items-center gap-1 md:flex" aria-label="Điều hướng chính">
+          {navigation.map(({ path, label, mobileLabel, icon: Icon }) => (
             <Link key={path} to={path} className={linkClass(path)} aria-current={isActive(location, path) ? 'page' : undefined}>
-              <Icon className="h-4 w-4" />
-              {label}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="hidden xl:inline">{label}</span>
+              <span className="xl:hidden">{mobileLabel}</span>
             </Link>
           ))}
           {user?.role === 'admin' && (
@@ -106,7 +107,7 @@ export default function Navbar() {
               className={linkClass('/admin')}
               aria-current={isActive(location, '/admin') ? 'page' : undefined}
             >
-              <ShieldCheck className="h-4 w-4" />
+              <ShieldCheck className="h-4 w-4 shrink-0" />
               Quản trị
             </Link>
           )}
@@ -133,16 +134,16 @@ export default function Navbar() {
           <button
             type="button"
             onClick={handleLogout}
-            className="ui-motion inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+            className="ui-motion hidden md:inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
             aria-label="Đăng xuất"
           >
             <LogOut className="h-4 w-4" />
-            <span className="hidden sm:inline">Đăng xuất</span>
+            <span>Đăng xuất</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileOpen((value) => !value)}
-            className="ui-motion inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 lg:hidden"
+            className="ui-motion inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 md:hidden cursor-pointer"
             aria-expanded={mobileOpen}
             aria-controls="mobile-navigation"
             aria-label={mobileOpen ? 'Đóng menu' : 'Mở menu'}
@@ -153,7 +154,15 @@ export default function Navbar() {
       </div>
 
       {mobileOpen && (
-        <div id="mobile-navigation" className="ui-enter border-t border-slate-100 bg-white px-[var(--space-page-x)] py-3 lg:hidden">
+        <div id="mobile-navigation" className="ui-enter border-t border-slate-100 bg-white px-[var(--space-page-x)] py-3 md:hidden">
+          {user && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 border border-slate-100">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-slate-800">{user.fullName}</div>
+                <div className="truncate text-[11px] text-slate-500">{user.email}</div>
+              </div>
+            </div>
+          )}
           <nav className="mx-auto grid max-w-[var(--content-max)] gap-1 sm:grid-cols-2" aria-label="Điều hướng mobile">
             {navigation.map(({ path, mobileLabel, icon: Icon }) => (
               <Link
@@ -178,6 +187,14 @@ export default function Navbar() {
                 Quản trị Admin
               </Link>
             )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="ui-motion inline-flex w-full items-center gap-2 rounded-xl px-3.5 py-3 text-sm font-bold text-rose-600 hover:bg-rose-50 cursor-pointer sm:col-span-2 border-t border-slate-100 mt-1 pt-3"
+            >
+              <LogOut className="h-4 w-4" />
+              Đăng xuất tài khoản
+            </button>
           </nav>
         </div>
       )}

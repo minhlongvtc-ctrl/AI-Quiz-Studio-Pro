@@ -378,7 +378,7 @@ export default function PlayRoomPage() {
                   maxLength={30}
                   value={mssv}
                   onChange={(e) => setMssv(e.target.value.toUpperCase())}
-                  placeholder="VD: N22DCCN001"
+                  placeholder="VD: HS2026001"
                   className={
                     isCute
                       ? 'w-full px-3.5 py-3 rounded-2xl border-2 border-[#2D2438] bg-[#FFFDF9] text-sm uppercase font-mono font-bold focus:outline-none focus:bg-[#FFF6CC]/40'
