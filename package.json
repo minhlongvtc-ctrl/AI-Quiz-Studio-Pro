@@ -26,9 +26,11 @@
     "jsonwebtoken": "^9.0.3",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
+    "mathml2omml": "^0.5.0",
     "multer": "^2.5.0",
     "pdf-parse": "^2.4.5",
     "qrcode": "^1.5.4",
+    "temml": "^0.14.1",
     "xlsx": "^0.18.5",
     "zod": "^4.6.7"
   }

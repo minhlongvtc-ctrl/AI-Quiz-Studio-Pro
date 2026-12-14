@@ -14,6 +14,7 @@ const quizzesRoutes = require('./routes/quizzes.routes');
 const roomsRoutes = require('./routes/rooms.routes');
 const mediaRoutes = require('./routes/media.routes');
 const primaryExamsRoutes = require('./routes/primaryExams.routes');
+const secondaryExamsRoutes = require('./routes/secondaryExams.routes');
 const billingRoutes = require('./routes/billing.routes');
 const adminSecurityRoutes = require('./routes/adminSecurity.routes');
 const adminRoutes = require('./routes/admin.routes');
@@ -52,6 +53,7 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /quizzes/',
       'Disallow: /dashboard',
       'Disallow: /primary-studio',
+      'Disallow: /secondary-studio',
       'Disallow: /admin',
       'Disallow: /host/',
       'Disallow: /play/'
@@ -72,6 +74,7 @@ app.use('/api/quizzes', quizzesRoutes);
 app.use('/api/rooms', rateLimit({ windowMs: 60_000, max: 240, key: (req) => `room:${req.ip}` }), roomsRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/primary-exams', primaryExamsRoutes);
+app.use('/api/secondary-exams', secondaryExamsRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/admin/security', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);

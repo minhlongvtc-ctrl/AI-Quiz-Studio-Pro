@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Atom,
   FileUp,
   GraduationCap,
+  Home,
   LayoutDashboard,
+  LogIn,
   LogOut,
   Menu,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   Wallet,
   X
 } from 'lucide-react';
@@ -15,19 +19,27 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import WalletTopupModal from './WalletTopupModal';
 
-const navigation = [
-  { path: '/dashboard', label: 'Thư viện & Phòng thi', mobileLabel: 'Thư viện', icon: LayoutDashboard },
-  { path: '/studio', label: 'AI Tạo Bộ đề', mobileLabel: 'AI Tạo đề', icon: Sparkles },
-  { path: '/primary-studio', label: 'Đề Tiểu học (L1–5)', mobileLabel: 'Tiểu học', icon: GraduationCap },
-  { path: '/import', label: 'Nhập Bộ đề', mobileLabel: 'Nhập đề', icon: FileUp }
+const authNavigation = [
+  { path: '/', label: 'Trang chủ', wideLabel: 'Trang chủ', icon: Home },
+  { path: '/dashboard', label: 'Thư viện', wideLabel: 'Thư viện', icon: LayoutDashboard },
+  { path: '/studio', label: 'AI Tạo đề', wideLabel: 'AI Tạo đề', icon: Sparkles },
+  { path: '/primary-studio', label: 'Tiểu học', wideLabel: 'Tiểu học (L1–5)', icon: GraduationCap },
+  { path: '/secondary-studio', label: 'THCS', wideLabel: 'THCS (L6–9)', icon: Atom },
+  { path: '/import', label: 'Nhập đề', wideLabel: 'Nhập đề', icon: FileUp }
 ];
 
 function isActive(location, path) {
-  return location.pathname === path || (path !== '/dashboard' && location.pathname.startsWith(`${path}/`));
+  if (path === '/') {
+    return location.pathname === '/' || location.pathname === '/home';
+  }
+  return (
+    location.pathname === path ||
+    (path !== '/dashboard' && location.pathname.startsWith(`${path}/`))
+  );
 }
 
 export default function Navbar() {
-  const { user, logout } = useAuth();
+  const { user, logout, openAuthModal } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -47,6 +59,7 @@ export default function Navbar() {
   };
 
   useEffect(() => {
+    if (!user) return;
     if (typeof user?.walletBalance === 'number') {
       setWalletBalance(user.walletBalance);
     }
@@ -54,6 +67,7 @@ export default function Navbar() {
   }, [user?.id]);
 
   useEffect(() => {
+    if (!user) return undefined;
     const handler = () => refreshWallet();
     window.addEventListener('wallet:updated', handler);
     return () => window.removeEventListener('wallet:updated', handler);
@@ -62,14 +76,14 @@ export default function Navbar() {
   const handleLogout = async () => {
     setMobileOpen(false);
     await logout();
-    navigate('/login');
+    navigate('/');
   };
 
   const linkClass = (path, mobile = false) => {
     const active = isActive(location, path);
     return [
-      'ui-motion inline-flex items-center gap-2 rounded-xl font-bold',
-      mobile ? 'w-full px-3.5 py-3 text-sm' : 'px-3 py-2 text-sm',
+      'ui-motion inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl font-bold',
+      mobile ? 'w-full px-3.5 py-3 text-sm' : 'px-3 py-2 text-[13px]',
       active
         ? 'bg-[#1C79C0] text-white shadow-sm'
         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -78,72 +92,139 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-[var(--content-max)] items-center justify-between gap-4 px-[var(--space-page-x)]">
-        <Link to="/dashboard" className="group flex min-w-0 items-center gap-2.5" onClick={() => setMobileOpen(false)}>
+      <div className="mx-auto flex h-16 max-w-[var(--content-max)] items-center justify-between gap-3 px-[var(--space-page-x)]">
+        {/* Brand */}
+        <Link
+          to="/"
+          className="group flex shrink-0 items-center gap-2.5 whitespace-nowrap"
+          onClick={() => setMobileOpen(false)}
+        >
           <img
             src="/logo.png"
             alt="AI Quiz Studio Pro"
-            className="h-9 w-9 shrink-0 rounded-xl shadow-sm object-contain transition-transform group-hover:scale-105"
+            className="h-9 w-9 shrink-0 rounded-xl object-contain shadow-sm transition-transform group-hover:scale-105"
           />
-          <span className="min-w-0">
-            <span className="block truncate text-base font-black leading-tight tracking-tight text-slate-900">
+          <span className="leading-tight">
+            <span className="block text-[15px] font-black tracking-tight text-slate-900">
               AI Quiz <span className="text-[#1C79C0]">Studio Pro</span>
             </span>
-            <span className="hidden text-[11px] font-medium text-slate-500 sm:block">AI Exam Proposal &amp; Live Arena</span>
+            <span className="hidden text-[11px] font-medium text-slate-500 2xl:block">
+              AI Exam Proposal &amp; Live Arena
+            </span>
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1 md:flex" aria-label="Điều hướng chính">
-          {navigation.map(({ path, label, mobileLabel, icon: Icon }) => (
-            <Link key={path} to={path} className={linkClass(path)} aria-current={isActive(location, path) ? 'page' : undefined}>
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="hidden xl:inline">{label}</span>
-              <span className="xl:hidden">{mobileLabel}</span>
-            </Link>
-          ))}
-          {user?.role === 'admin' && (
-            <Link
-              to="/admin"
-              className={linkClass('/admin')}
-              aria-current={isActive(location, '/admin') ? 'page' : undefined}
+        {/* Desktop Nav */}
+        {user ? (
+          <nav className="hidden items-center gap-1 lg:flex" aria-label="Điều hướng chính">
+            {authNavigation.map(({ path, label, wideLabel, icon: Icon }) => (
+              <Link
+                key={path}
+                to={path}
+                className={linkClass(path)}
+                aria-current={isActive(location, path) ? 'page' : undefined}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="hidden 2xl:inline">{wideLabel}</span>
+                <span className="2xl:hidden">{label}</span>
+              </Link>
+            ))}
+            {user.role === 'admin' && (
+              <Link
+                to="/admin"
+                className={linkClass('/admin')}
+                aria-current={isActive(location, '/admin') ? 'page' : undefined}
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>Quản trị</span>
+              </Link>
+            )}
+          </nav>
+        ) : (
+          <nav className="hidden items-center gap-1 md:flex" aria-label="Điều hướng khách">
+            <a
+              href="#features"
+              className="ui-motion whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             >
-              <ShieldCheck className="h-4 w-4 shrink-0" />
-              Quản trị
-            </Link>
-          )}
-        </nav>
+              Tính năng
+            </a>
+            <a
+              href="#use-cases"
+              className="ui-motion whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              Ứng dụng
+            </a>
+            <a
+              href="#workflow"
+              className="ui-motion whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              Cách hoạt động
+            </a>
+          </nav>
+        )}
 
-        <div className="flex items-center gap-2">
-          {user && (
-            <button
-              type="button"
-              onClick={() => setShowWalletModal(true)}
-              title="Mở Ví & Nạp tiền qua VietQR / SePay"
-              className="ui-motion inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3 text-xs font-black text-amber-900 hover:border-amber-300 hover:bg-amber-100 cursor-pointer"
-            >
-              <Wallet className="h-4 w-4 text-amber-600" />
-              <span>{Number(walletBalance || 0).toLocaleString('vi-VN')}đ</span>
-            </button>
-          )}
-          {user && (
-            <div className="hidden text-right xl:block">
-              <div className="text-sm font-bold leading-tight text-slate-800">{user.fullName}</div>
-              <div className="text-[11px] text-slate-500">{user.email}</div>
+        {/* Right Actions */}
+        <div className="flex shrink-0 items-center gap-2">
+          {user ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowWalletModal(true)}
+                title="Mở Ví & Nạp tiền qua VietQR / SePay"
+                className="ui-motion inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50/90 px-3 text-xs font-black text-amber-900 hover:border-amber-300 hover:bg-amber-100"
+              >
+                <Wallet className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>{Number(walletBalance || 0).toLocaleString('vi-VN')}đ</span>
+              </button>
+
+              <div className="hidden text-right 2xl:block">
+                <div className="max-w-[140px] truncate text-xs font-bold leading-tight text-slate-800">
+                  {user.fullName}
+                </div>
+                <div className="max-w-[140px] truncate text-[11px] text-slate-500">
+                  {user.email}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="ui-motion hidden min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 lg:inline-flex"
+                aria-label="Đăng xuất"
+                title="Đăng xuất"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span className="hidden xl:inline">Đăng xuất</span>
+              </button>
+            </>
+          ) : (
+            <div className="hidden items-center gap-2 sm:flex">
+              <button
+                type="button"
+                onClick={() => openAuthModal('login', '/dashboard')}
+                className="ui-motion inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <LogIn className="h-4 w-4 shrink-0" />
+                Đăng nhập
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('register', '/dashboard')}
+                className="ui-motion inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1C79C0] px-4 text-sm font-extrabold text-white shadow-sm hover:bg-[#155f99]"
+              >
+                <UserPlus className="h-4 w-4 shrink-0" />
+                Đăng ký miễn phí
+              </button>
             </div>
           )}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="ui-motion hidden md:inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-            aria-label="Đăng xuất"
-          >
-            <LogOut className="h-4 w-4" />
-            <span>Đăng xuất</span>
-          </button>
+
+          {/* Mobile Hamburger */}
           <button
             type="button"
             onClick={() => setMobileOpen((value) => !value)}
-            className="ui-motion inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 md:hidden cursor-pointer"
+            className={`ui-motion inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 ${
+              user ? 'lg:hidden' : 'sm:hidden'
+            }`}
             aria-expanded={mobileOpen}
             aria-controls="mobile-navigation"
             aria-label={mobileOpen ? 'Đóng menu' : 'Mở menu'}
@@ -153,59 +234,120 @@ export default function Navbar() {
         </div>
       </div>
 
+      {/* Mobile Drawer */}
       {mobileOpen && (
-        <div id="mobile-navigation" className="ui-enter border-t border-slate-100 bg-white px-[var(--space-page-x)] py-3 md:hidden">
-          {user && (
-            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 border border-slate-100">
-              <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-slate-800">{user.fullName}</div>
-                <div className="truncate text-[11px] text-slate-500">{user.email}</div>
+        <div
+          id="mobile-navigation"
+          className={`ui-enter border-t border-slate-100 bg-white px-[var(--space-page-x)] py-3 ${
+            user ? 'lg:hidden' : 'sm:hidden'
+          }`}
+        >
+          {user ? (
+            <>
+              <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-800">{user.fullName}</div>
+                  <div className="truncate text-[11px] text-slate-500">{user.email}</div>
+                </div>
               </div>
-            </div>
+              <nav
+                className="mx-auto grid max-w-[var(--content-max)] gap-1 sm:grid-cols-2"
+                aria-label="Điều hướng mobile"
+              >
+                {authNavigation.map(({ path, wideLabel, icon: Icon }) => (
+                  <Link
+                    key={path}
+                    to={path}
+                    className={linkClass(path, true)}
+                    aria-current={isActive(location, path) ? 'page' : undefined}
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {wideLabel}
+                  </Link>
+                ))}
+                {user.role === 'admin' && (
+                  <Link
+                    to="/admin"
+                    className={linkClass('/admin', true)}
+                    aria-current={isActive(location, '/admin') ? 'page' : undefined}
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    Quản trị Admin
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="ui-motion mt-1 inline-flex w-full cursor-pointer items-center gap-2 rounded-xl border-t border-slate-100 px-3.5 py-3 pt-3 text-sm font-bold text-rose-600 hover:bg-rose-50 sm:col-span-2"
+                >
+                  <LogOut className="h-4 w-4 shrink-0" />
+                  Đăng xuất tài khoản
+                </button>
+              </nav>
+            </>
+          ) : (
+            <nav className="flex flex-col gap-2" aria-label="Điều hướng khách mobile">
+              <a
+                href="#features"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Tính năng nổi bật
+              </a>
+              <a
+                href="#use-cases"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Ứng dụng theo vai trò
+              </a>
+              <a
+                href="#workflow"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Quy trình 3 bước
+              </a>
+              <div className="mt-1 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    openAuthModal('login', '/dashboard');
+                  }}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Đăng nhập
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    openAuthModal('register', '/dashboard');
+                  }}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#1C79C0] px-3 text-sm font-extrabold text-white"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Đăng ký
+                </button>
+              </div>
+            </nav>
           )}
-          <nav className="mx-auto grid max-w-[var(--content-max)] gap-1 sm:grid-cols-2" aria-label="Điều hướng mobile">
-            {navigation.map(({ path, mobileLabel, icon: Icon }) => (
-              <Link
-                key={path}
-                to={path}
-                className={linkClass(path, true)}
-                aria-current={isActive(location, path) ? 'page' : undefined}
-                onClick={() => setMobileOpen(false)}
-              >
-                <Icon className="h-4 w-4" />
-                {mobileLabel}
-              </Link>
-            ))}
-            {user?.role === 'admin' && (
-              <Link
-                to="/admin"
-                className={linkClass('/admin', true)}
-                aria-current={isActive(location, '/admin') ? 'page' : undefined}
-                onClick={() => setMobileOpen(false)}
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Quản trị Admin
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="ui-motion inline-flex w-full items-center gap-2 rounded-xl px-3.5 py-3 text-sm font-bold text-rose-600 hover:bg-rose-50 cursor-pointer sm:col-span-2 border-t border-slate-100 mt-1 pt-3"
-            >
-              <LogOut className="h-4 w-4" />
-              Đăng xuất tài khoản
-            </button>
-          </nav>
         </div>
       )}
 
-      <WalletTopupModal
-        open={showWalletModal}
-        onClose={() => setShowWalletModal(false)}
-        onPaidSuccess={() => {
-          refreshWallet();
-        }}
-      />
+      {user && (
+        <WalletTopupModal
+          open={showWalletModal}
+          onClose={() => setShowWalletModal(false)}
+          onPaidSuccess={() => {
+            refreshWallet();
+          }}
+        />
+      )}
     </header>
   );
 }

@@ -39,6 +39,30 @@ const STAGE_SETS = {
       title: 'Đang kiểm định lại đáp án & cập nhật cấu trúc đề...',
       sub: 'Đồng bộ Phiếu giáo viên và ma trận TT 27 & 89/2026.'
     }
+  ],
+  secondary_generate: [
+    {
+      title: 'Hệ thống AI đang phân tích ma trận TT 22 & Công văn 7991...',
+      sub: 'Khởi tạo cấu trúc 4 phần, công thức Toán–Lí–Hóa (LaTeX / mhchem) và hình vẽ vector SVG.'
+    },
+    {
+      title: 'Đang cân bằng 3 mức độ Biết 40% – Hiểu 30% – Vận dụng 30%...',
+      sub: 'Kiểm định cú pháp LaTeX, cân bằng phương trình hóa học và xác minh tổng điểm 10,00đ.'
+    },
+    {
+      title: 'Đang hoàn thiện đề thi, đáp án chi tiết, ma trận & bản đặc tả...',
+      sub: 'Chuẩn hóa bản in A4 và sẵn sàng xuất file Word Equation (OMML) chỉnh sửa được.'
+    }
+  ],
+  secondary_reroll: [
+    {
+      title: 'Hệ thống AI đang biên soạn câu hỏi THCS thay thế mới...',
+      sub: 'Giữ nguyên mạch kiến thức, thang điểm và kiểm tra lại cú pháp công thức.'
+    },
+    {
+      title: 'Đang cập nhật đáp án & đồng bộ cấu trúc đề 7991...',
+      sub: 'Kiểm định tính duy nhất của đáp án và chuẩn hóa hiển thị.'
+    }
   ]
 };
 
@@ -50,11 +74,15 @@ export default function AiBrainLoader({
   compact = false
 }) {
   const stages =
-    mode === 'reroll'
-      ? STAGE_SETS.reroll
-      : subject === 'math'
-        ? STAGE_SETS.math_generate
-        : STAGE_SETS.vietnamese_generate;
+    mode === 'secondary_reroll'
+      ? STAGE_SETS.secondary_reroll
+      : mode === 'secondary_generate'
+        ? STAGE_SETS.secondary_generate
+        : mode === 'reroll'
+          ? STAGE_SETS.reroll
+          : subject === 'math'
+            ? STAGE_SETS.math_generate
+            : STAGE_SETS.vietnamese_generate;
 
   const [stageIdx, setStageIdx] = useState(0);
 

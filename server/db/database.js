@@ -263,6 +263,38 @@ try {
   console.error('Migration primary_exam_sets warning:', err.message);
 }
 
+// Safe migration: Secondary Exam Sets (THCS Lớp 6–9, chuẩn TT 22/2021 & CV 7991/BGDĐT-GDTrH)
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS secondary_exam_sets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      grade INTEGER NOT NULL,
+      term TEXT NOT NULL DEFAULT 'ck1',
+      exam_mode TEXT NOT NULL DEFAULT 'periodic_7991',
+      duration_minutes INTEGER NOT NULL DEFAULT 60,
+      school_name TEXT NOT NULL DEFAULT '',
+      academic_year TEXT NOT NULL DEFAULT '2026 – 2027',
+      title TEXT NOT NULL,
+      prompt_used TEXT NOT NULL DEFAULT '',
+      matrix_json TEXT NOT NULL DEFAULT '{}',
+      spec_json TEXT NOT NULL DEFAULT '{}',
+      exams_json TEXT NOT NULL DEFAULT '[]',
+      exam_count INTEGER NOT NULL DEFAULT 1,
+      tokens_used INTEGER NOT NULL DEFAULT 0,
+      schema_version INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_secondary_exam_sets_user
+      ON secondary_exam_sets(user_id, updated_at DESC);
+  `);
+} catch (err) {
+  console.error('Migration secondary_exam_sets warning:', err.message);
+}
+
 // Safe migration: Financial Wallet, SePay Payment Orders, Unmatched Webhooks & Admin Audit Logs
 try {
   const userCols = db.prepare('PRAGMA table_info(users)').all();

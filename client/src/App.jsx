@@ -1,13 +1,15 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import LoadingState from './components/ui/LoadingState';
+import AuthModal from './components/AuthModal';
 
-const LoginPage = lazy(() => import('./pages/LoginPage'));
+const HomeLandingPage = lazy(() => import('./pages/HomeLandingPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const StudioPage = lazy(() => import('./pages/StudioPage'));
 const ImportQuizPage = lazy(() => import('./pages/ImportQuizPage'));
 const PrimaryExamStudioPage = lazy(() => import('./pages/PrimaryExamStudioPage'));
+const SecondaryExamStudioPage = lazy(() => import('./pages/SecondaryExamStudioPage'));
 const QuizEditorPage = lazy(() => import('./pages/QuizEditorPage'));
 const HostRoomPage = lazy(() => import('./pages/HostRoomPage'));
 const PlayRoomPage = lazy(() => import('./pages/PlayRoomPage'));
@@ -15,6 +17,7 @@ const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm font-bold text-slate-500">
@@ -22,7 +25,10 @@ function ProtectedRoute({ children }) {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/?auth=login&next=${next}`} replace />;
+  }
   return children;
 }
 
@@ -31,15 +37,8 @@ function AdminRoute({ children }) {
   if (loading) {
     return <LoadingState label="Đang xác thực quyền Quản trị..." className="min-h-screen" />;
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/?auth=login&next=%2Fadmin" replace />;
   if (user.role !== 'admin') return <Navigate to="/dashboard" replace />;
-  return children;
-}
-
-function PublicOnlyRoute({ children }) {
-  const { user, loading } = useAuth();
-  if (loading) return <LoadingState label="Đang kiểm tra phiên đăng nhập..." className="min-h-screen" />;
-  if (user) return <Navigate to="/dashboard" replace />;
   return children;
 }
 
@@ -49,14 +48,9 @@ export default function App() {
       <BrowserRouter>
         <Suspense fallback={<LoadingState label="Đang mở AI Quiz Studio Pro..." className="min-h-screen" />}>
           <Routes>
-            <Route
-              path="/login"
-              element={
-                <PublicOnlyRoute>
-                  <LoginPage />
-                </PublicOnlyRoute>
-              }
-            />
+            <Route path="/" element={<HomeLandingPage />} />
+            <Route path="/home" element={<Navigate to="/" replace />} />
+            <Route path="/login" element={<Navigate to="/?auth=login" replace />} />
             <Route
               path="/dashboard"
               element={
@@ -98,6 +92,22 @@ export default function App() {
               }
             />
             <Route
+              path="/secondary-studio"
+              element={
+                <ProtectedRoute>
+                  <SecondaryExamStudioPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/secondary-studio/:id"
+              element={
+                <ProtectedRoute>
+                  <SecondaryExamStudioPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/quizzes/:id/edit"
               element={
                 <ProtectedRoute>
@@ -122,10 +132,10 @@ export default function App() {
                 </AdminRoute>
               }
             />
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
+        <AuthModal />
       </BrowserRouter>
     </AuthProvider>
   );

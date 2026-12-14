@@ -106,7 +106,7 @@ const TERMS = [
 
 const PROMPT_CHIPS = {
   math: [
-    'Tạo 5 đề Toán chuẩn Thông tư 27 & 89/2026, đa dạng hình trực quan',
+    'Tạo đề Toán chuẩn Thông tư 27 & 89/2026, đa dạng hình trực quan',
     'Chủ đề ngày Tết cổ truyền cho các bài toán có lời văn',
     'Chủ đề nông trại và thiên nhiên, tăng bài toán tìm quy luật',
     'Tập trung ôn tập hình học và đổi đơn vị đo lường'
