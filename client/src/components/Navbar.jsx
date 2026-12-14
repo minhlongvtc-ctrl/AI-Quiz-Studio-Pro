@@ -28,21 +28,21 @@ const SCHOOL_STUDIOS = [
     label: 'Tiểu học (L1–5)',
     desc: 'Toán & Tiếng Việt · TT 27',
     icon: GraduationCap,
-    color: 'text-emerald-600 bg-emerald-50'
+    color: 'text-[#008080] bg-[#E6F4F3]'
   },
   {
     path: '/secondary-studio',
     label: 'THCS (L6–9)',
     desc: '8+ môn · CV 7991 & Ôn vào 10',
     icon: Atom,
-    color: 'text-indigo-600 bg-indigo-50'
+    color: 'text-[#0F766E] bg-[#F0F9F8]'
   },
   {
     path: '/highschool-studio',
     label: 'THPT (L10–12)',
     desc: '12 nhóm môn · CV 7991 & QĐ 764',
     icon: Award,
-    color: 'text-sky-600 bg-sky-50'
+    color: 'text-[#115E59] bg-[#E6F4F3]'
   }
 ];
 
@@ -128,17 +128,17 @@ export default function Navbar() {
   const linkClass = (path, mobile = false) => {
     const active = isActive(location, path);
     return [
-      'ui-motion inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl font-bold',
+      'ui-motion inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] font-semibold',
       mobile ? 'w-full px-3.5 py-3 text-sm' : 'px-3 py-2 text-[13px]',
       active
-        ? 'bg-[#1C79C0] text-white shadow-sm'
-        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+        ? 'bg-[#008080] text-white shadow-xs'
+        : 'text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]'
     ].join(' ');
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-[var(--content-max)] items-center justify-between gap-3 px-[var(--space-page-x)]">
+    <header className="sticky top-0 z-30 border-b border-[#DCE7E7] bg-white/90 backdrop-blur-md">
+      <div className="mx-auto flex h-[68px] max-w-[var(--content-max)] items-center justify-between gap-3 px-[var(--space-page-x)]">
         {/* Brand */}
         <Link
           to="/"
@@ -148,13 +148,13 @@ export default function Navbar() {
           <img
             src="/logo.png"
             alt="AI Quiz Studio Pro"
-            className="h-9 w-9 shrink-0 rounded-xl object-contain shadow-sm transition-transform group-hover:scale-105"
+            className="h-9 w-9 shrink-0 rounded-[10px] object-contain ring-1 ring-[#DCE7E7] transition-transform group-hover:scale-105"
           />
           <span className="leading-tight">
-            <span className="block text-[15px] font-black tracking-tight text-slate-900">
-              AI Quiz <span className="text-[#1C79C0]">Studio Pro</span>
+            <span className="block text-[15px] font-extrabold tracking-tight text-[#0F2429]">
+              AI Quiz <span className="text-[#008080]">Studio Pro</span>
             </span>
-            <span className="hidden text-[11px] font-medium text-slate-500 2xl:block">
+            <span className="hidden text-[11px] font-medium text-[#647A80] 2xl:block">
               AI Exam Proposal &amp; Live Arena
             </span>
           </span>
@@ -182,10 +182,10 @@ export default function Navbar() {
                 aria-haspopup="menu"
                 aria-expanded={schoolMenuOpen}
                 onClick={() => setSchoolMenuOpen((v) => !v)}
-                className={`ui-motion inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-[13px] font-bold ${
+                className={`ui-motion inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 py-2 text-[13px] font-semibold ${
                   isSchoolStudioActive || schoolMenuOpen
-                    ? 'bg-[#1C79C0] text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-[#008080] text-white shadow-xs'
+                    : 'text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]'
                 }`}
               >
                 <BookOpen className="h-4 w-4 shrink-0" />
@@ -196,7 +196,7 @@ export default function Navbar() {
               {schoolMenuOpen && (
                 <div
                   role="menu"
-                  className="panel-spring-enter absolute left-0 top-full mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl"
+                  className="panel-spring-enter absolute left-0 top-full mt-2 w-72 rounded-2xl border border-[#DCE7E7] bg-white p-2 shadow-[var(--shadow-panel)]"
                 >
                   {SCHOOL_STUDIOS.map(({ path, label, desc, icon: Icon, color }) => {
                     const active = isActive(location, path);
@@ -207,15 +207,15 @@ export default function Navbar() {
                         role="menuitem"
                         onClick={() => setSchoolMenuOpen(false)}
                         className={`flex items-center gap-3 rounded-xl p-2.5 transition ${
-                          active ? 'bg-sky-50 ring-1 ring-sky-200' : 'hover:bg-slate-50'
+                          active ? 'bg-[#F0F9F8] ring-1 ring-[#008080]/25' : 'hover:bg-[#F4F8F8]'
                         }`}
                       >
-                        <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${color}`}>
+                        <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${color}`}>
                           <Icon className="h-4 w-4" />
                         </span>
                         <span className="min-w-0">
-                          <span className="block text-xs font-extrabold text-slate-900">{label}</span>
-                          <span className="block truncate text-[11px] text-slate-500">{desc}</span>
+                          <span className="block text-xs font-bold text-[#0F2429]">{label}</span>
+                          <span className="block truncate text-[11px] text-[#647A80]">{desc}</span>
                         </span>
                       </Link>
                     );
@@ -248,19 +248,19 @@ export default function Navbar() {
           <nav className="hidden items-center gap-1 md:flex" aria-label="Điều hướng khách">
             <a
               href="#features"
-              className="ui-motion whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              className="ui-motion whitespace-nowrap rounded-[10px] px-3.5 py-2 text-sm font-semibold text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]"
             >
               Tính năng
             </a>
             <a
               href="#use-cases"
-              className="ui-motion whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              className="ui-motion whitespace-nowrap rounded-[10px] px-3.5 py-2 text-sm font-semibold text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]"
             >
               Ứng dụng
             </a>
             <a
               href="#workflow"
-              className="ui-motion whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              className="ui-motion whitespace-nowrap rounded-[10px] px-3.5 py-2 text-sm font-semibold text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]"
             >
               Cách hoạt động
             </a>
@@ -275,17 +275,17 @@ export default function Navbar() {
                 type="button"
                 onClick={() => setShowWalletModal(true)}
                 title="Mở Ví & Nạp tiền qua VietQR / SePay"
-                className="ui-motion inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50/90 px-3 text-xs font-black text-amber-900 hover:border-amber-300 hover:bg-amber-100"
+                className="ui-motion inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#C6E2E0] bg-[#F0F9F8] px-3 text-xs font-bold text-[#064E4E] hover:border-[#008080]/45 hover:bg-[#E6F4F3]"
               >
-                <Wallet className="h-4 w-4 shrink-0 text-amber-600" />
+                <Wallet className="h-4 w-4 shrink-0 text-[#008080]" />
                 <span>{Number(walletBalance || 0).toLocaleString('vi-VN')}đ</span>
               </button>
 
               <div className="hidden text-right 2xl:block">
-                <div className="max-w-[140px] truncate text-xs font-bold leading-tight text-slate-800">
+                <div className="max-w-[140px] truncate text-xs font-bold leading-tight text-[#0F2429]">
                   {user.fullName}
                 </div>
-                <div className="max-w-[140px] truncate text-[11px] text-slate-500">
+                <div className="max-w-[140px] truncate text-[11px] text-[#647A80]">
                   {user.email}
                 </div>
               </div>
@@ -293,7 +293,7 @@ export default function Navbar() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="ui-motion hidden min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 lg:inline-flex"
+                className="ui-motion hidden min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE7E7] px-3 text-xs font-semibold text-[#475E64] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 lg:inline-flex"
                 aria-label="Đăng xuất"
                 title="Đăng xuất"
               >
@@ -302,19 +302,19 @@ export default function Navbar() {
               </button>
             </>
           ) : (
-            <div className="hidden items-center gap-2 sm:flex">
+            <div className="hidden items-center gap-2.5 sm:flex">
               <button
                 type="button"
                 onClick={() => openAuthModal('login', '/dashboard')}
-                className="ui-motion inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                className="ui-motion inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#DCE7E7] bg-white px-4 text-sm font-semibold text-[#0F2429] hover:border-[#008080]/40 hover:bg-[#F0F9F8]"
               >
-                <LogIn className="h-4 w-4 shrink-0" />
+                <LogIn className="h-4 w-4 shrink-0 text-[#475E64]" />
                 Đăng nhập
               </button>
               <button
                 type="button"
                 onClick={() => openAuthModal('register', '/dashboard')}
-                className="ui-motion inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1C79C0] px-4 text-sm font-extrabold text-white shadow-sm hover:bg-[#155f99]"
+                className="ui-motion inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-gradient-to-r from-[#008080] to-[#0D9488] px-4 text-sm font-bold text-white shadow-xs hover:from-[#006666] hover:to-[#0F766E]"
               >
                 <UserPlus className="h-4 w-4 shrink-0" />
                 Đăng ký miễn phí
@@ -453,7 +453,7 @@ export default function Navbar() {
                     setMobileOpen(false);
                     openAuthModal('register', '/dashboard');
                   }}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#1C79C0] px-3 text-sm font-extrabold text-white"
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] bg-gradient-to-r from-[#008080] to-[#0D9488] px-3 text-sm font-bold text-white"
                 >
                   <UserPlus className="h-4 w-4" />
                   Đăng ký

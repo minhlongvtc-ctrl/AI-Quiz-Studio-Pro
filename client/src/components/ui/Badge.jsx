@@ -2,7 +2,7 @@ import React from 'react';
 
 const tones = {
   neutral: 'bg-slate-100 text-slate-700',
-  brand: 'bg-blue-50 text-[#155F99]',
+  brand: 'bg-blue-50 text-[#006666]',
   accent: 'bg-orange-50 text-orange-800',
   success: 'bg-emerald-50 text-emerald-800',
   warning: 'bg-amber-50 text-amber-900',

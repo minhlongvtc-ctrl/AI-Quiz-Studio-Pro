@@ -154,7 +154,7 @@ export default function WalletTopupModal({
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0E2841] to-[#1C79C0] text-white flex items-center justify-center shadow-xs">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0F2429] to-[#008080] text-white flex items-center justify-center shadow-xs">
               <Wallet className="w-5 h-5 text-[#FDE047]" />
             </div>
             <div>
@@ -181,7 +181,7 @@ export default function WalletTopupModal({
             type="button"
             onClick={() => setTab('topup')}
             className={`flex-1 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-              tab === 'topup' ? 'bg-[#0E2841] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              tab === 'topup' ? 'bg-[#0F2429] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
             <QrCode className="w-3.5 h-3.5" />
@@ -194,7 +194,7 @@ export default function WalletTopupModal({
               loadBillingMe();
             }}
             className={`flex-1 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-              tab === 'history' ? 'bg-[#0E2841] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              tab === 'history' ? 'bg-[#0F2429] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -237,7 +237,7 @@ export default function WalletTopupModal({
                       onClick={() => setSelectedAmount(item.value)}
                       className={`p-3 rounded-2xl border-2 text-center transition cursor-pointer ${
                         selectedAmount === item.value
-                          ? 'border-[#1C79C0] bg-sky-50 text-[#0E2841]'
+                          ? 'border-[#008080] bg-sky-50 text-[#0F2429]'
                           : 'border-slate-200 hover:border-slate-300 text-slate-700'
                       }`}
                     >
@@ -258,7 +258,7 @@ export default function WalletTopupModal({
                   step={5000}
                   value={selectedAmount}
                   onChange={(e) => setSelectedAmount(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-black text-slate-900 focus:outline-none focus:border-[#1C79C0]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-black text-slate-900 focus:outline-none focus:border-[#008080]"
                 />
               </div>
 
@@ -266,7 +266,7 @@ export default function WalletTopupModal({
                 type="button"
                 disabled={creating || selectedAmount < 5000}
                 onClick={() => handleCreateOrder(selectedAmount)}
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <QrCode className="w-4 h-4 text-[#FDE047]" />
                 {creating
@@ -327,7 +327,7 @@ export default function WalletTopupModal({
                       <button
                         type="button"
                         onClick={() => handleCopy('acc', order.bankInfo?.accountNo)}
-                        className="inline-flex items-center gap-1 font-black text-slate-900 hover:text-[#1C79C0] cursor-pointer"
+                        className="inline-flex items-center gap-1 font-black text-slate-900 hover:text-[#008080] cursor-pointer"
                       >
                         {order.bankInfo?.accountNo}
                         {copiedField === 'acc' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}

@@ -16,7 +16,7 @@ const Input = React.forwardRef(function Input(
         id={id}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
-        className={`ui-motion min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1C79C0] focus:ring-2 focus:ring-[#1C79C0]/20 ${error ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200' : ''} ${className}`}
+        className={`ui-motion min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#008080] focus:ring-2 focus:ring-[#008080]/20 ${error ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200' : ''} ${className}`}
         {...props}
       />
       {error ? (

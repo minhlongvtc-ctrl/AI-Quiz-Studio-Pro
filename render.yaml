@@ -18,3 +18,5 @@ services:
         value: gemini-3.5-flash
       - key: GEMINI_THINKING_LEVEL
         value: MEDIUM
+      - key: MAX_UPLOAD_MB
+        value: "100"

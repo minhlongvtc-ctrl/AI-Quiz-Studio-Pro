@@ -96,7 +96,7 @@ export default function AuthModal() {
             }}
             className={`ui-motion inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-extrabold ${
               mode === 'login'
-                ? 'bg-white text-[#0E2841] shadow-sm'
+                ? 'bg-white text-[#0F2429] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -113,7 +113,7 @@ export default function AuthModal() {
             }}
             className={`ui-motion inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-extrabold ${
               mode === 'register'
-                ? 'bg-white text-[#0E2841] shadow-sm'
+                ? 'bg-white text-[#0F2429] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -138,7 +138,7 @@ export default function AuthModal() {
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="VD: Nguyễn Minh Tuấn"
                 aria-invalid={Boolean(error) || undefined}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1C79C0] focus:outline-none focus:ring-2 focus:ring-[#1C79C0]/25"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]/25"
               />
             </div>
           )}
@@ -156,7 +156,7 @@ export default function AuthModal() {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="ban@example.com"
               aria-invalid={Boolean(error) || undefined}
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1C79C0] focus:outline-none focus:ring-2 focus:ring-[#1C79C0]/25"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]/25"
             />
           </div>
 
@@ -175,7 +175,7 @@ export default function AuthModal() {
               placeholder="Ít nhất 6 ký tự"
               aria-describedby="auth-password-hint"
               aria-invalid={Boolean(error) || undefined}
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1C79C0] focus:outline-none focus:ring-2 focus:ring-[#1C79C0]/25"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]/25"
             />
             <p id="auth-password-hint" className="text-[11px] text-slate-500">
               Mật khẩu cần tối thiểu 6 ký tự.
@@ -194,7 +194,7 @@ export default function AuthModal() {
           <button
             type="submit"
             disabled={submitting}
-            className="ui-motion inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#1C79C0] px-4 text-sm font-extrabold text-white shadow-md hover:bg-[#155f99] disabled:opacity-60"
+            className="ui-motion inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#008080] px-4 text-sm font-extrabold text-white shadow-md hover:bg-[#006666] disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" />
             {submitting

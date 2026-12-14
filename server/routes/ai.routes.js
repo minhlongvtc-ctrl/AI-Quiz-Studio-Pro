@@ -9,6 +9,7 @@ const {
   setActiveProvider
 } = require('../services/aiProviderRuntime');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 
 const router = express.Router();
 
@@ -91,13 +92,17 @@ router.post('/summarize-document', requireAuth, async (req, res) => {
       });
     }
 
-    const result = await aiService.summarizeDocumentMarkdown({
-      originalName: doc.original_name,
-      extractedMarkdown: doc.extracted_markdown,
-      apiKey,
-      model,
-      thinkingLevel
-    });
+    const result = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'studio_summarize', metadata: { documentId: doc.id } },
+      () =>
+        aiService.summarizeDocumentMarkdown({
+          originalName: doc.original_name,
+          extractedMarkdown: doc.extracted_markdown,
+          apiKey,
+          model,
+          thinkingLevel
+        })
+    );
 
     db.prepare('UPDATE documents SET summary_markdown = ?, ai_summarized = 1 WHERE id = ?').run(
       result.summaryMarkdown,
@@ -149,13 +154,17 @@ router.post('/propose-sets', requireAuth, async (req, res) => {
       return res.status(404).json({ error: 'Không tìm thấy tài liệu đã chọn.' });
     }
 
-    const result = await aiService.proposeQuizSets({
-      documents: docs,
-      userPrompt: prompt,
-      apiKey,
-      model,
-      thinkingLevel
-    });
+    const result = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'studio_propose', metadata: { docCount: docs.length } },
+      () =>
+        aiService.proposeQuizSets({
+          documents: docs,
+          userPrompt: prompt,
+          apiKey,
+          model,
+          thinkingLevel
+        })
+    );
 
     const proposalId = newId('prop');
     const now = new Date().toISOString();
@@ -232,15 +241,19 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
       return res.status(404).json({ error: 'Tài liệu nguồn của đề xuất này đã bị xóa.' });
     }
 
-    const generated = await aiService.generateQuizFromProposal({
-      documents: docs,
-      userPrompt: propRow.user_prompt,
-      selectedProposal,
-      customOverrides: { questionCount, extraPrompt },
-      apiKey,
-      model,
-      thinkingLevel
-    });
+    const generated = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'studio_generate', metadata: { proposalId, selectedKey } },
+      () =>
+        aiService.generateQuizFromProposal({
+          documents: docs,
+          userPrompt: propRow.user_prompt,
+          selectedProposal,
+          customOverrides: { questionCount, extraPrompt },
+          apiKey,
+          model,
+          thinkingLevel
+        })
+    );
 
     const quizId = newId('quiz');
     const now = new Date().toISOString();
@@ -336,14 +349,18 @@ router.post('/regenerate-question', requireAuth, async (req, res) => {
       }
     }
 
-    const result = await aiService.regenerateSingleQuestion({
-      currentQuestion,
-      instruction,
-      contextMarkdown,
-      apiKey,
-      model,
-      thinkingLevel
-    });
+    const result = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'studio_regenerate_question', metadata: { quizId: quizId || '' } },
+      () =>
+        aiService.regenerateSingleQuestion({
+          currentQuestion,
+          instruction,
+          contextMarkdown,
+          apiKey,
+          model,
+          thinkingLevel
+        })
+    );
 
     return res.json({ ok: true, question: result.question, modelUsed: result.modelUsed });
   } catch (err) {

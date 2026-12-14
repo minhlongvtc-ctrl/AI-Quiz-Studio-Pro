@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const env = require('../config/env');
 const { pickRandomConfiguredProvider, callOpenAIChat } = require('../services/aiProviderRuntime');
+const { extractGeminiUsage, recordAiUsage } = require('../services/tokenTelemetryService');
 const { getCurriculumProfile } = require('./curriculumMatrix');
 const { VIET_ILLUS_IDS } = require('./vectorRenderer');
 const { validateSkinnedTextNumbers } = require('./mathValidator');
@@ -238,10 +239,20 @@ async function callAiWithResilience({
             config.thinkingConfig = { thinkingLevel };
           }
 
+          const startedAt = Date.now();
           const response = await ai.models.generateContent({
             model: modelName,
             contents,
             config
+          });
+
+          const usage = extractGeminiUsage(response);
+          recordAiUsage({
+            provider: 'gemini',
+            model: modelName,
+            ...usage,
+            latencyMs: Date.now() - startedAt,
+            status: 'success'
           });
 
           const rawText = response.text || '';
@@ -254,11 +265,17 @@ async function callAiWithResilience({
             throw parseErr;
           }
 
-          const tokensUsed =
-            (response.usageMetadata?.promptTokenCount || 0) +
-            (response.usageMetadata?.candidatesTokenCount || 0);
+          const tokensUsed = usage.totalTokens;
           return { data: parsed, tokensUsed, modelUsed: modelName };
         } catch (err) {
+          if (!err?.isJsonParse) {
+            recordAiUsage({
+              provider: 'gemini',
+              model: modelName,
+              status: 'error',
+              errorMessage: err?.message || 'Gemini primary error'
+            });
+          }
           lastErr = err;
           lastClass = classifyAiError(err);
 

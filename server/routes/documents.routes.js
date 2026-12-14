@@ -3,7 +3,17 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { db, newId } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
-const { upload, hasValidFileSignature } = require('../middleware/upload');
+const { upload, hasValidFileSignature, formatUploadError } = require('../middleware/upload');
+
+function hashFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
 const { parseDocumentFile } = require('../services/documentParser');
 
@@ -35,7 +45,8 @@ function formatDocRow(row, includeContent = false, cacheHit = false) {
 router.post('/upload', requireAuth, (req, res) => {
   upload.array('files', 5)(req, res, async (uploadErr) => {
     if (uploadErr) {
-      return res.status(400).json({ error: uploadErr.message || 'Lỗi tải lên tệp tin.' });
+      const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên tệp tin.');
+      return res.status(status).json({ error: message });
     }
     const files = req.files || [];
     if (files.length === 0) {
@@ -58,11 +69,10 @@ router.post('/upload', requireAuth, (req, res) => {
           // keep originalName
         }
 
-        // Tính SHA-256 để tái sử dụng cache (không parse lại & không tốn token Gemini nếu file trùng)
-        const fileBuffer = fs.readFileSync(file.path);
+        // Kiểm tra chữ ký file (8 byte đầu) & tính SHA-256 theo luồng (stream) để không ngốn RAM với file tới 100MB
         const ext = String(file.originalname || '').slice(String(file.originalname || '').lastIndexOf('.')).toLowerCase();
         if (!hasValidFileSignature(file.path, ext)) throw new Error('Nội dung file không khớp định dạng đã chọn.');
-        const contentHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+        const contentHash = await hashFileSha256(file.path);
 
         const cachedRow = db
           .prepare('SELECT * FROM documents WHERE user_id = ? AND content_hash = ? LIMIT 1')

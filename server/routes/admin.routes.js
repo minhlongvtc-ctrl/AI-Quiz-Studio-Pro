@@ -3,6 +3,7 @@ const env = require('../config/env');
 const { db } = require('../db/database');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const billing = require('../services/billingService');
+const tokenTelemetry = require('../services/tokenTelemetryService');
 
 const router = express.Router();
 
@@ -56,7 +57,10 @@ router.get('/overview', (req, res) => {
   const underpaidOrders = db.prepare("SELECT COUNT(*) AS c FROM payment_orders WHERE status = 'underpaid'").get()?.c || 0;
   const unmatchedCount = db.prepare("SELECT COUNT(*) AS c FROM unmatched_webhooks WHERE status = 'unassigned'").get()?.c || 0;
   const totalPrimarySets = db.prepare('SELECT COUNT(*) AS c FROM primary_exam_sets').get()?.c || 0;
+  const totalSecondarySets = db.prepare('SELECT COUNT(*) AS c FROM secondary_exam_sets').get()?.c || 0;
+  const totalHighSchoolSets = db.prepare('SELECT COUNT(*) AS c FROM highschool_exam_sets').get()?.c || 0;
   const totalQuizSets = db.prepare('SELECT COUNT(*) AS c FROM quiz_sets').get()?.c || 0;
+  const tokenKpi = tokenTelemetry.getOverviewTokenKpis();
 
   return res.json({
     ok: true,
@@ -75,7 +79,10 @@ router.get('/overview', (req, res) => {
       underpaidOrders,
       unmatchedCount,
       totalPrimarySets,
-      totalQuizSets
+      totalSecondarySets,
+      totalHighSchoolSets,
+      totalQuizSets,
+      ...tokenKpi
     }
   });
 });
@@ -88,16 +95,22 @@ router.get('/users', (req, res) => {
   const limit = Math.min(200, Math.max(10, Number(req.query?.limit) || 100));
 
   let rows;
+  const userSelectSql = `SELECT u.id, u.email, u.full_name, u.role, u.wallet_balance, u.is_locked, u.created_at,
+          (SELECT COALESCE(SUM(amount_vnd), 0) FROM wallet_ledger l WHERE l.user_id = u.id AND l.type = 'sepay_topup') AS total_topup,
+          (SELECT COALESCE(SUM(ABS(amount_vnd)), 0) FROM wallet_ledger l WHERE l.user_id = u.id AND l.type = 'exam_charge') AS total_spent,
+          (SELECT COUNT(*) FROM primary_exam_sets p WHERE p.user_id = u.id) AS primary_count,
+          (SELECT COUNT(*) FROM secondary_exam_sets sc WHERE sc.user_id = u.id) AS secondary_count,
+          (SELECT COUNT(*) FROM highschool_exam_sets hs WHERE hs.user_id = u.id) AS highschool_count,
+          (SELECT COUNT(*) FROM quiz_sets qz WHERE qz.user_id = u.id) AS quiz_count,
+          (SELECT COALESCE(SUM(total_tokens), 0) FROM ai_token_usage t WHERE t.user_id = u.id) AS total_tokens,
+          (SELECT COUNT(*) FROM ai_token_usage t WHERE t.user_id = u.id) AS ai_calls_count,
+          (SELECT MAX(created_at) FROM ai_token_usage t WHERE t.user_id = u.id) AS last_ai_at
+         FROM users u`;
   if (q) {
     const like = `%${q}%`;
     rows = db
       .prepare(
-        `SELECT u.id, u.email, u.full_name, u.role, u.wallet_balance, u.is_locked, u.created_at,
-          (SELECT COALESCE(SUM(amount_vnd), 0) FROM wallet_ledger l WHERE l.user_id = u.id AND l.type = 'sepay_topup') AS total_topup,
-          (SELECT COALESCE(SUM(ABS(amount_vnd)), 0) FROM wallet_ledger l WHERE l.user_id = u.id AND l.type = 'exam_charge') AS total_spent,
-          (SELECT COUNT(*) FROM primary_exam_sets p WHERE p.user_id = u.id) AS primary_count,
-          (SELECT COUNT(*) FROM quiz_sets qz WHERE qz.user_id = u.id) AS quiz_count
-         FROM users u
+        `${userSelectSql}
          WHERE lower(u.email) LIKE ? OR lower(u.full_name) LIKE ? OR lower(u.id) LIKE ?
          ORDER BY u.created_at DESC
          LIMIT ?`
@@ -106,12 +119,7 @@ router.get('/users', (req, res) => {
   } else {
     rows = db
       .prepare(
-        `SELECT u.id, u.email, u.full_name, u.role, u.wallet_balance, u.is_locked, u.created_at,
-          (SELECT COALESCE(SUM(amount_vnd), 0) FROM wallet_ledger l WHERE l.user_id = u.id AND l.type = 'sepay_topup') AS total_topup,
-          (SELECT COALESCE(SUM(ABS(amount_vnd)), 0) FROM wallet_ledger l WHERE l.user_id = u.id AND l.type = 'exam_charge') AS total_spent,
-          (SELECT COUNT(*) FROM primary_exam_sets p WHERE p.user_id = u.id) AS primary_count,
-          (SELECT COUNT(*) FROM quiz_sets qz WHERE qz.user_id = u.id) AS quiz_count
-         FROM users u
+        `${userSelectSql}
          ORDER BY u.created_at DESC
          LIMIT ?`
       )
@@ -130,7 +138,12 @@ router.get('/users', (req, res) => {
       totalTopup: Number(r.total_topup) || 0,
       totalSpent: Number(r.total_spent) || 0,
       primaryCount: Number(r.primary_count) || 0,
+      secondaryCount: Number(r.secondary_count) || 0,
+      highschoolCount: Number(r.highschool_count) || 0,
       quizCount: Number(r.quiz_count) || 0,
+      totalTokens: Number(r.total_tokens) || 0,
+      aiCallsCount: Number(r.ai_calls_count) || 0,
+      lastAiAt: r.last_ai_at || null,
       createdAt: r.created_at
     }))
   });
@@ -445,6 +458,115 @@ router.post('/dev-simulate-sepay', (req, res) => {
     return res.json({ ok: true, result });
   } catch (err) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/admin/token-analytics — Thống kê AI Token & Chi phí theo giờ/ngày/tuần/tháng/năm
+ */
+router.get('/token-analytics', (req, res) => {
+  try {
+    const granularity = String(req.query?.granularity || 'day').trim().toLowerCase();
+    const costMode = String(req.query?.costMode || 'projected').trim().toLowerCase();
+    const agent = String(req.query?.agent || '').trim();
+    const model = String(req.query?.model || '').trim();
+    const analytics = tokenTelemetry.getTokenAnalytics({ granularity, costMode, agent, model });
+    return res.json({ ok: true, ...analytics });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Không thể tải thống kê AI Token.' });
+  }
+});
+
+/**
+ * GET /api/admin/token-analytics/export.csv — Xuất báo cáo CSV lịch sử sử dụng AI Token
+ */
+router.get('/token-analytics/export.csv', (req, res) => {
+  try {
+    const granularity = String(req.query?.granularity || 'day').trim().toLowerCase();
+    const agent = String(req.query?.agent || '').trim();
+    const model = String(req.query?.model || '').trim();
+    const userId = String(req.query?.userId || '').trim();
+    const csv = tokenTelemetry.exportTokenUsageCsv({ granularity, agent, model, userId });
+    const filename = `ai-token-usage-${granularity}-${new Date().toISOString().slice(0, 10)}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(csv);
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Không thể xuất file CSV.' });
+  }
+});
+
+/**
+ * GET /api/admin/users/:id/token-history — Chi tiết tổng token & lịch sử gọi AI của 1 user
+ */
+router.get('/users/:id/token-history', (req, res) => {
+  try {
+    const u = db.prepare('SELECT id, email, full_name FROM users WHERE id = ?').get(req.params.id);
+    if (!u) return res.status(404).json({ error: 'Không tìm thấy người dùng.' });
+    const page = Number(req.query?.page) || 1;
+    const limit = Number(req.query?.limit) || 30;
+    const agent = String(req.query?.agent || '').trim();
+    const data = tokenTelemetry.getUserTokenHistory(u.id, { page, limit, agent });
+    return res.json({ ok: true, user: { id: u.id, email: u.email, fullName: u.full_name }, ...data });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Không thể tải lịch sử token người dùng.' });
+  }
+});
+
+/**
+ * GET /api/admin/token-pricing — Lấy bảng đơn giá Model AI & tỷ giá USD/VNĐ
+ */
+router.get('/token-pricing', (req, res) => {
+  try {
+    return res.json({
+      ok: true,
+      exchangeRateVnd: tokenTelemetry.getExchangeRateVnd(),
+      models: tokenTelemetry.getAllPricing()
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Không thể tải bảng giá Model.' });
+  }
+});
+
+/**
+ * PUT /api/admin/token-pricing — Cập nhật đơn giá Model AI hoặc tỷ giá USD/VNĐ (ghi audit log)
+ */
+router.put('/token-pricing', (req, res) => {
+  try {
+    const { exchangeRateVnd, model } = req.body || {};
+    const beforePricing = tokenTelemetry.getAllPricing();
+    const beforeRate = tokenTelemetry.getExchangeRateVnd();
+
+    let nextRate = beforeRate;
+    let nextPricing = beforePricing;
+
+    if (exchangeRateVnd !== undefined && exchangeRateVnd !== null) {
+      nextRate = tokenTelemetry.updateExchangeRateVnd(exchangeRateVnd);
+    }
+    if (model && model.modelKey) {
+      nextPricing = tokenTelemetry.upsertModelPricing(model);
+    }
+
+    billing.recordAdminAudit({
+      adminId: req.user.id,
+      action: 'update_ai_token_pricing',
+      targetType: 'ai_model_pricing',
+      targetId: model?.modelKey || 'exchange_rate',
+      reason: model?.modelKey
+        ? `Cập nhật đơn giá model ${model.modelKey} (${model.isFreeTier ? 'Miễn phí' : 'Trả phí'})`
+        : `Cập nhật tỷ giá USD/VNĐ: ${nextRate}`,
+      before: { exchangeRateVnd: beforeRate, model: beforePricing.find((p) => p.modelKey === model?.modelKey) || null },
+      after: { exchangeRateVnd: nextRate, model: model || null },
+      ipAddress: getClientIp(req)
+    });
+
+    return res.json({
+      ok: true,
+      exchangeRateVnd: nextRate,
+      models: nextPricing
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Không thể cập nhật bảng giá Model.' });
   }
 });
 

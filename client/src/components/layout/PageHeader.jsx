@@ -4,7 +4,7 @@ export default function PageHeader({ eyebrow, title, description, actions, child
   return (
     <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        {eyebrow && <div className="mb-1.5 text-xs font-black uppercase tracking-[0.14em] text-[#1C79C0]">{eyebrow}</div>}
+        {eyebrow && <div className="mb-1.5 text-xs font-black uppercase tracking-[0.14em] text-[#008080]">{eyebrow}</div>}
         <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">{title}</h1>
         {description && <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-slate-500">{description}</p>}
         {children}

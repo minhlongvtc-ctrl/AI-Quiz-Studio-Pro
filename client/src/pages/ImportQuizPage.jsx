@@ -42,6 +42,14 @@ export default function ImportQuizPage() {
 
   const [error, setError] = useState('');
 
+  const MAX_UPLOAD_MB = 100;
+  const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+
+  const formatFileSize = (bytes) => {
+    if (!bytes || bytes < 1024 * 1024) return `${(Number(bytes || 0) / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
   const handleImportSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -50,8 +58,16 @@ export default function ImportQuizPage() {
       setError('Vui lòng chọn file bộ đề cần tải lên.');
       return;
     }
+    if (quizFile.size > MAX_UPLOAD_BYTES) {
+      setError(`Tệp "${quizFile.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB. Vui lòng chọn tệp nhỏ hơn.`);
+      return;
+    }
     if (answerMode === 'file' && !answerFile) {
       setError('Vui lòng chọn file đáp án đi kèm.');
+      return;
+    }
+    if (answerMode === 'file' && answerFile && answerFile.size > MAX_UPLOAD_BYTES) {
+      setError(`Tệp đáp án "${answerFile.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB.`);
       return;
     }
     if (answerMode === 'text' && !answerKeyText.trim()) {
@@ -91,6 +107,10 @@ export default function ImportQuizPage() {
 
     if (!shuffleFile) {
       setError('Vui lòng chọn file bộ đề có sẵn cần xáo trộn.');
+      return;
+    }
+    if (shuffleFile.size > MAX_UPLOAD_BYTES) {
+      setError(`Tệp "${shuffleFile.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB. Vui lòng chọn tệp nhỏ hơn.`);
       return;
     }
 
@@ -154,7 +174,7 @@ export default function ImportQuizPage() {
         {/* Header */}
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 flex items-center gap-2.5">
-            <FileUp className="w-7 h-7 text-[#1C79C0]" />
+            <FileUp className="w-7 h-7 text-[#008080]" />
             Nhập &amp; Xáo Bộ Đề Có Sẵn
           </h1>
           <p className="text-sm text-slate-500">
@@ -172,7 +192,7 @@ export default function ImportQuizPage() {
             }}
             className={`py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
               activeTab === 'import'
-                ? 'bg-[#0E2841] text-white shadow-sm'
+                ? 'bg-[#0F2429] text-white shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -187,7 +207,7 @@ export default function ImportQuizPage() {
             }}
             className={`py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
               activeTab === 'shuffle'
-                ? 'bg-[#1C79C0] text-white shadow-sm'
+                ? 'bg-[#008080] text-white shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -245,7 +265,7 @@ export default function ImportQuizPage() {
                     </p>
                   </div>
                   <div className="w-60 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                    <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#1C79C0] to-indigo-500 opacity-85" />
+                    <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-85" />
                   </div>
                 </div>
               )}
@@ -253,7 +273,7 @@ export default function ImportQuizPage() {
               {/* STEP 1: Quiz File */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-7 h-7 rounded-full bg-[#1C79C0] text-white text-xs font-black flex items-center justify-center">
+                  <span className="w-7 h-7 rounded-full bg-[#008080] text-white text-xs font-black flex items-center justify-center">
                     1
                   </span>
                   <h2 className="font-extrabold text-slate-900">Chọn file Bộ đề của bạn</h2>
@@ -270,7 +290,7 @@ export default function ImportQuizPage() {
                   className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition ${
                     quizFile
                       ? 'border-emerald-400 bg-emerald-50/50'
-                      : 'border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40'
+                      : 'border-slate-300 hover:border-[#008080] hover:bg-blue-50/40'
                   }`}
                 >
                   <input
@@ -286,7 +306,7 @@ export default function ImportQuizPage() {
                       <div className="text-left">
                         <div className="text-sm font-extrabold text-slate-900">{quizFile.name}</div>
                         <div className="text-xs text-slate-500">
-                          {(quizFile.size / 1024).toFixed(1)} KB • Bấm để đổi file khác
+                          {formatFileSize(quizFile.size)} • Bấm để đổi file khác
                         </div>
                       </div>
                       <button
@@ -303,12 +323,12 @@ export default function ImportQuizPage() {
                     </div>
                   ) : (
                     <div className="space-y-1.5">
-                      <FileUp className="w-8 h-8 text-[#1C79C0] mx-auto" />
+                      <FileUp className="w-8 h-8 text-[#008080] mx-auto" />
                       <div className="text-sm font-extrabold text-slate-800">
                         Kéo thả hoặc bấm để chọn file Bộ đề
                       </div>
                       <div className="text-xs text-slate-500">
-                        Hỗ trợ Word (.docx), PDF (.pdf), Excel (.xlsx), PowerPoint (.pptx), Text (.txt/.md)
+                        Hỗ trợ Word (.docx), PDF (.pdf), Excel (.xlsx), PowerPoint (.pptx), Text (.txt/.md) — tối đa 100MB/tệp
                       </div>
                     </div>
                   )}
@@ -332,13 +352,13 @@ export default function ImportQuizPage() {
                     onClick={() => setAnswerMode('inline')}
                     className={`text-left p-3.5 rounded-2xl border-2 transition cursor-pointer space-y-1 ${
                       answerMode === 'inline'
-                        ? 'border-[#1C79C0] bg-blue-50/50 ring-2 ring-[#1C79C0]/20'
+                        ? 'border-[#008080] bg-blue-50/50 ring-2 ring-[#008080]/20'
                         : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
                     <div className="text-xs font-black text-slate-900 flex items-center justify-between">
                       <span>Có sẵn trong file đề</span>
-                      {answerMode === 'inline' && <CheckCircle2 className="w-4 h-4 text-[#1C79C0]" />}
+                      {answerMode === 'inline' && <CheckCircle2 className="w-4 h-4 text-[#008080]" />}
                     </div>
                     <p className="text-[11px] text-slate-500">
                       File đã có dòng "Đáp án: B", cột đáp án Excel, hoặc bảng đáp án cuối file
@@ -350,13 +370,13 @@ export default function ImportQuizPage() {
                     onClick={() => setAnswerMode('file')}
                     className={`text-left p-3.5 rounded-2xl border-2 transition cursor-pointer space-y-1 ${
                       answerMode === 'file'
-                        ? 'border-[#1C79C0] bg-blue-50/50 ring-2 ring-[#1C79C0]/20'
+                        ? 'border-[#008080] bg-blue-50/50 ring-2 ring-[#008080]/20'
                         : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
                     <div className="text-xs font-black text-slate-900 flex items-center justify-between">
                       <span>Tải file Đáp án riêng</span>
-                      {answerMode === 'file' && <CheckCircle2 className="w-4 h-4 text-[#1C79C0]" />}
+                      {answerMode === 'file' && <CheckCircle2 className="w-4 h-4 text-[#008080]" />}
                     </div>
                     <p className="text-[11px] text-slate-500">
                       Đính kèm thêm 1 file Word / PDF / Excel / TXT chứa đáp án
@@ -368,13 +388,13 @@ export default function ImportQuizPage() {
                     onClick={() => setAnswerMode('text')}
                     className={`text-left p-3.5 rounded-2xl border-2 transition cursor-pointer space-y-1 ${
                       answerMode === 'text'
-                        ? 'border-[#1C79C0] bg-blue-50/50 ring-2 ring-[#1C79C0]/20'
+                        ? 'border-[#008080] bg-blue-50/50 ring-2 ring-[#008080]/20'
                         : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
                     <div className="text-xs font-black text-slate-900 flex items-center justify-between">
                       <span>Dán bảng đáp án nhanh</span>
-                      {answerMode === 'text' && <CheckCircle2 className="w-4 h-4 text-[#1C79C0]" />}
+                      {answerMode === 'text' && <CheckCircle2 className="w-4 h-4 text-[#008080]" />}
                     </div>
                     <p className="text-[11px] text-slate-500">
                       Nhập trực tiếp dạng: 1A, 2C, 3B, 4D... hoặc từng dòng
@@ -418,7 +438,7 @@ export default function ImportQuizPage() {
                     value={answerKeyText}
                     onChange={(e) => setAnswerKeyText(e.target.value)}
                     placeholder="VD: 1A, 2C, 3B, 4D, 5A, 6B, 7D, 8C, 9B, 10A"
-                    className="w-full px-4 py-3 rounded-2xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                    className="w-full px-4 py-3 rounded-2xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#008080]"
                   />
                 )}
               </div>
@@ -434,7 +454,7 @@ export default function ImportQuizPage() {
                     value={customTitle}
                     onChange={(e) => setCustomTitle(e.target.value)}
                     placeholder="VD: Kiểm tra giữa kỳ Mạng máy tính"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
                   />
                 </div>
                 <div className="sm:col-span-5">
@@ -444,7 +464,7 @@ export default function ImportQuizPage() {
                   <select
                     value={roomTheme}
                     onChange={(e) => setRoomTheme(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#008080]"
                   >
                     <option value="default">Mặc định (Hội trường — Dark Navy)</option>
                     <option value="cute-alism">🌸 Cute-alism (Kawaii Pastel)</option>
@@ -491,13 +511,13 @@ export default function ImportQuizPage() {
                   </p>
                 </div>
                 <div className="w-60 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                  <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#1C79C0] to-indigo-500 opacity-85" />
+                  <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-85" />
                 </div>
               </div>
             )}
 
-            <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 text-xs sm:text-sm text-[#0E2841] space-y-1">
-              <div className="font-extrabold flex items-center gap-1.5 text-[#1C79C0]">
+            <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 text-xs sm:text-sm text-[#0F2429] space-y-1">
+              <div className="font-extrabold flex items-center gap-1.5 text-[#008080]">
                 <Sparkles className="w-4 h-4" />
                 Giữ đúng mẫu đề thi của trường bạn!
               </div>
@@ -522,7 +542,7 @@ export default function ImportQuizPage() {
                 className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition ${
                   shuffleFile
                     ? 'border-emerald-400 bg-emerald-50/50'
-                    : 'border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40'
+                    : 'border-slate-300 hover:border-[#008080] hover:bg-blue-50/40'
                 }`}
               >
                 <input
@@ -538,7 +558,7 @@ export default function ImportQuizPage() {
                     <div className="text-left">
                       <div className="text-sm font-extrabold text-slate-900">{shuffleFile.name}</div>
                       <div className="text-xs text-slate-500">
-                        {(shuffleFile.size / 1024).toFixed(1)} KB • Bấm để đổi file khác
+                        {formatFileSize(shuffleFile.size)} • Bấm để đổi file khác
                       </div>
                     </div>
                     <button
@@ -555,12 +575,12 @@ export default function ImportQuizPage() {
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    <Shuffle className="w-8 h-8 text-[#1C79C0] mx-auto" />
+                    <Shuffle className="w-8 h-8 text-[#008080] mx-auto" />
                     <div className="text-sm font-extrabold text-slate-800">
                       Kéo thả hoặc bấm để chọn file Bộ đề mẫu (.docx)
                     </div>
                     <div className="text-xs text-slate-500">
-                      Tự nhận diện Mã đề trên đầu trang, câu hỏi và 4 đáp án A, B, C, D
+                      Tự nhận diện Mã đề trên đầu trang, câu hỏi và 4 đáp án A, B, C, D — tối đa 100MB/tệp
                     </div>
                   </div>
                 )}
@@ -580,7 +600,7 @@ export default function ImportQuizPage() {
                   max={30}
                   value={variantCount}
                   onChange={(e) => setVariantCount(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-black text-[#1C79C0] focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-black text-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
               <div>
@@ -594,7 +614,7 @@ export default function ImportQuizPage() {
                   max={9900}
                   value={startCode}
                   onChange={(e) => setStartCode(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
             </div>
@@ -609,14 +629,14 @@ export default function ImportQuizPage() {
                 value={shuffleAnswerKey}
                 onChange={(e) => setShuffleAnswerKey(e.target.value)}
                 placeholder="VD: 1A, 2C, 3B, 4D, 5A... (bắt buộc nếu tải file PDF/TXT không có sẵn đáp án bên trong)"
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#008080]"
               />
             </div>
 
             <button
               type="submit"
               disabled={shuffling || !shuffleFile}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
             >
               <Download className="w-5 h-5" />
               Xáo {safeCount} mã đề ({safeStart} → {safeStart + safeCount - 1}) &amp; Tải file .zip

@@ -3,10 +3,11 @@ const fs = require('fs');
 const { z } = require('zod');
 const { db, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
-const { upload, hasValidFileSignature } = require('../middleware/upload');
+const { upload, hasValidFileSignature, formatUploadError } = require('../middleware/upload');
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
 const { parseDocumentFile } = require('../services/documentParser');
 const aiService = require('../services/aiService');
+const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
 const { generateExamZipBundle } = require('../services/examExportService');
 const { shuffleUploadedExamToZip } = require('../services/docxTemplateShuffle');
@@ -62,7 +63,8 @@ router.get('/', requireAuth, (req, res) => {
 router.post('/shuffle-file', requireAuth, (req, res) => {
   upload.single('examFile')(req, res, async (uploadErr) => {
     if (uploadErr) {
-      return res.status(400).json({ error: uploadErr.message || 'Lỗi tải lên file bộ đề.' });
+      const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên file bộ đề.');
+      return res.status(status).json({ error: message });
     }
     const examFile = req.file;
     const cleanup = () => {
@@ -136,7 +138,8 @@ router.post('/import', requireAuth, (req, res) => {
     { name: 'answerFile', maxCount: 1 }
   ])(req, res, async (uploadErr) => {
     if (uploadErr) {
-      return res.status(400).json({ error: uploadErr.message || 'Lỗi tải lên tệp bộ đề.' });
+      const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên tệp bộ đề.');
+      return res.status(status).json({ error: message });
     }
 
     const quizFile = req.files?.quizFile?.[0];
@@ -201,13 +204,17 @@ router.post('/import', requireAuth, (req, res) => {
         answerMarkdown = parsedAns.extractedMarkdown;
       }
 
-      const extracted = await aiService.extractQuizFromUploadedFile({
-        quizMarkdown: parsedQuiz.extractedMarkdown,
-        answerMarkdown,
-        answerKeyText,
-        originalName,
-        customTitle
-      });
+      const extracted = await runWithTelemetryContext(
+        { userId: req.user.id, featureAgent: 'studio_import', metadata: { originalName } },
+        () =>
+          aiService.extractQuizFromUploadedFile({
+            quizMarkdown: parsedQuiz.extractedMarkdown,
+            answerMarkdown,
+            answerKeyText,
+            originalName,
+            customTitle
+          })
+      );
 
       const quizId = newId('quiz');
       const now = new Date().toISOString();

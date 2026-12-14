@@ -611,7 +611,7 @@ export default function QuizEditorPage() {
         <Navbar />
         <div className="max-w-xl mx-auto py-16 px-4 text-center space-y-4">
           <div className="text-rose-600 font-bold">{error || 'Không tìm thấy bộ đề.'}</div>
-          <Link to="/dashboard" className="text-sm font-bold text-[#1C79C0] underline">
+          <Link to="/dashboard" className="text-sm font-bold text-[#008080] underline">
             Quay lại Thư viện
           </Link>
         </div>
@@ -647,7 +647,7 @@ export default function QuizEditorPage() {
             <button
               type="button"
               onClick={() => setShowExportModal(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:border-[#1C79C0] hover:text-[#1C79C0] text-slate-700 font-extrabold text-xs shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:border-[#008080] hover:text-[#008080] text-slate-700 font-extrabold text-xs shadow-xs cursor-pointer"
             >
               <Download className="w-4 h-4" />
               Tải đề thi (.zip)
@@ -655,7 +655,7 @@ export default function QuizEditorPage() {
             <button
               onClick={handleSave}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1C79C0] hover:bg-[#15629d] text-white font-extrabold text-xs shadow-sm cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#008080] hover:bg-[#006666] text-white font-extrabold text-xs shadow-sm cursor-pointer disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
               {saving ? 'Đang lưu...' : 'Lưu bộ đề'}
@@ -689,7 +689,7 @@ export default function QuizEditorPage() {
                 onClick={() => setEditorStep(Number(step))}
                 className={`rounded-xl px-2 py-2 text-[11px] font-extrabold transition ${
                   editorStep === Number(step)
-                    ? 'bg-[#0E2841] text-white shadow-sm'
+                    ? 'bg-[#0F2429] text-white shadow-sm'
                     : 'text-slate-500 hover:bg-slate-100'
                 }`}
               >
@@ -708,7 +708,7 @@ export default function QuizEditorPage() {
                 type="text"
                 value={quiz.title}
                 onChange={(e) => setQuiz((p) => ({ ...p, title: e.target.value }))}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
               />
             </div>
             <div className="md:col-span-4">
@@ -716,7 +716,7 @@ export default function QuizEditorPage() {
               <select
                 value={quiz.goalType}
                 onChange={(e) => setQuiz((p) => ({ ...p, goalType: e.target.value }))}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#008080]"
               >
                 {Object.entries(GOAL_META).map(([k, v]) => (
                   <option key={k} value={k}>
@@ -733,7 +733,7 @@ export default function QuizEditorPage() {
               rows={4}
               value={quiz.description}
               onChange={(e) => setQuiz((p) => ({ ...p, description: e.target.value }))}
-              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
             />
           </div>
 
@@ -749,18 +749,18 @@ export default function QuizEditorPage() {
                 onClick={() => setQuiz((p) => ({ ...p, roomTheme: 'default' }))}
                 className={`text-left p-3.5 rounded-2xl border-2 transition flex items-center gap-3.5 cursor-pointer ${
                   (quiz.roomTheme || 'default') === 'default'
-                    ? 'border-[#1C79C0] bg-blue-50/50 ring-2 ring-[#1C79C0]/20'
+                    ? 'border-[#008080] bg-blue-50/50 ring-2 ring-[#008080]/20'
                     : 'border-slate-200 hover:border-slate-300 bg-white'
                 }`}
               >
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#0E2841] to-[#1C79C0] border border-slate-700 flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#0F2429] to-[#008080] border border-slate-700 flex items-center justify-center shrink-0 shadow-xs">
                   <span className="w-3.5 h-3.5 rounded-full bg-[#EF8823]" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
                     Mặc định (Hội trường)
                     {(quiz.roomTheme || 'default') === 'default' && (
-                      <CheckCircle2 className="w-4 h-4 text-[#1C79C0]" />
+                      <CheckCircle2 className="w-4 h-4 text-[#008080]" />
                     )}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
@@ -799,7 +799,7 @@ export default function QuizEditorPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-600">
-              <span className="px-3 py-1 rounded-full bg-blue-50 text-[#1C79C0]">
+              <span className="px-3 py-1 rounded-full bg-blue-50 text-[#008080]">
                 Tổng số câu: {quiz.questions.length} câu
               </span>
               <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-800 inline-flex items-center gap-1">
@@ -812,8 +812,8 @@ export default function QuizEditorPage() {
               onClick={() => setShowClipartTray((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
                 showClipartTray
-                  ? 'bg-[#0E2841] text-white border-[#0E2841]'
-                  : 'bg-blue-50 text-[#1C79C0] border-blue-200 hover:bg-blue-100'
+                  ? 'bg-[#0F2429] text-white border-[#0F2429]'
+                  : 'bg-blue-50 text-[#008080] border-blue-200 hover:bg-blue-100'
               }`}
             >
               <Images className="w-4 h-4" />
@@ -824,7 +824,7 @@ export default function QuizEditorPage() {
           <button
             type="button"
             onClick={() => setEditorStep(2)}
-            className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0E2841] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d]"
+            className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0F2429] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d]"
           >
             Chuyển sang chỉnh sửa câu hỏi <ArrowLeft className="h-4 w-4 rotate-180" />
           </button>
@@ -832,10 +832,10 @@ export default function QuizEditorPage() {
 
         {/* Draggable / Tap-to-insert Primary School 1-Unit Clipart Tray */}
         {showClipartTray && (
-          <section className="sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#1C79C0]/30 p-4 shadow-md space-y-3">
+          <section className="sticky top-18 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-[#008080]/30 p-4 shadow-md space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-extrabold text-[#0E2841] flex items-center gap-1.5">
-                <Images className="w-4 h-4 text-[#1C79C0] shrink-0" />
+              <div className="text-xs font-extrabold text-[#0F2429] flex items-center gap-1.5">
+                <Images className="w-4 h-4 text-[#008080] shrink-0" />
                 <span>
                   {clipartTarget
                     ? `Đang chọn hình cho Câu ${clipartTarget.idx + 1} — Chạm vào hình để ghép ngay (hoặc kéo thả trên máy tính)`
@@ -869,7 +869,7 @@ export default function QuizEditorPage() {
                     onClick={() => setClipartCategory(cat)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
                       clipartCategory === cat
-                        ? 'bg-[#0E2841] text-white shadow-xs'
+                        ? 'bg-[#0F2429] text-white shadow-xs'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
@@ -898,7 +898,7 @@ export default function QuizEditorPage() {
                     e.dataTransfer.setData('application/x-primary-clipart', item.id);
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  className="shrink-0 p-1.5 rounded-2xl border border-slate-200 hover:border-[#1C79C0] hover:scale-[1.03] bg-slate-50 hover:bg-blue-50/50 cursor-pointer lg:cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 w-20 transition shadow-2xs"
+                  className="shrink-0 p-1.5 rounded-2xl border border-slate-200 hover:border-[#008080] hover:scale-[1.03] bg-slate-50 hover:bg-blue-50/50 cursor-pointer lg:cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 w-20 transition shadow-2xs"
                   title={
                     clipartTarget
                       ? `Bấm để thêm "${item.label}" vào Câu ${clipartTarget.idx + 1}`
@@ -933,8 +933,8 @@ export default function QuizEditorPage() {
                   onClick={() => setShowClipartTray((v) => !v)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
                     showClipartTray
-                      ? 'bg-[#0E2841] text-white border-[#0E2841]'
-                      : 'bg-blue-50 text-[#1C79C0] border-blue-200 hover:bg-blue-100'
+                      ? 'bg-[#0F2429] text-white border-[#0F2429]'
+                      : 'bg-blue-50 text-[#008080] border-blue-200 hover:bg-blue-100'
                   }`}
                 >
                   <Images className="w-3.5 h-3.5" />
@@ -971,8 +971,8 @@ export default function QuizEditorPage() {
                     onClick={() => jumpToQuestion(idx, qKey)}
                     className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
                       !isCollapsed
-                        ? 'bg-[#0E2841] text-white border-[#0E2841]'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-[#1C79C0]'
+                        ? 'bg-[#0F2429] text-white border-[#0F2429]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-[#008080]'
                     }`}
                   >
                     Câu {idx + 1}
@@ -1022,7 +1022,7 @@ export default function QuizEditorPage() {
                       </div>
 
                       <div className="w-56 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                        <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#1C79C0] to-indigo-500 opacity-80" />
+                        <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-80" />
                       </div>
                     </div>
                   )}
@@ -1034,7 +1034,7 @@ export default function QuizEditorPage() {
                       onClick={() => toggleQuestionCollapsed(qKey)}
                       className={`flex flex-wrap items-center gap-1.5 text-left cursor-pointer ${isCollapsed ? 'flex-1 min-w-0 flex-nowrap' : ''}`}
                     >
-                      <span className="px-3 py-1 rounded-xl bg-[#0E2841] text-white text-xs font-black shrink-0">
+                      <span className="px-3 py-1 rounded-xl bg-[#0F2429] text-white text-xs font-black shrink-0">
                         Câu {idx + 1}
                       </span>
                       <span className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0 ${diff.className}`}>
@@ -1059,7 +1059,7 @@ export default function QuizEditorPage() {
                           disabled={Boolean(rewritingKey)}
                           className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
                             isPromptOpen
-                              ? 'bg-[#1C79C0] text-white shadow-sm'
+                              ? 'bg-[#008080] text-white shadow-sm'
                               : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/70'
                           }`}
                         >
@@ -1098,8 +1098,8 @@ export default function QuizEditorPage() {
                       className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/80 via-white to-indigo-50/60 p-4 space-y-3 shadow-sm"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#0E2841]">
-                          <Sparkles className="w-4 h-4 text-[#1C79C0]" />
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F2429]">
+                          <Sparkles className="w-4 h-4 text-[#008080]" />
                           Nhập yêu cầu cho AI viết lại Câu {idx + 1}
                         </div>
                         <button
@@ -1117,7 +1117,7 @@ export default function QuizEditorPage() {
                         value={rewritePrompt}
                         onChange={(e) => setRewritePrompt(e.target.value)}
                         placeholder="VD: Giữ nguyên câu hỏi nhưng viết lại 3 đáp án nhiễu hợp lý hơn, khó phân biệt hơn..."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1C79C0] resize-none"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#008080] resize-none"
                       />
 
                       <div className="flex flex-wrap gap-1.5">
@@ -1126,7 +1126,7 @@ export default function QuizEditorPage() {
                             key={qIdx}
                             type="button"
                             onClick={() => setRewritePrompt(qp)}
-                            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#1C79C0] hover:text-[#1C79C0] text-[11px] font-semibold text-slate-600 transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#008080] hover:text-[#008080] text-[11px] font-semibold text-slate-600 transition cursor-pointer"
                           >
                             {qp}
                           </button>
@@ -1143,7 +1143,7 @@ export default function QuizEditorPage() {
                         </button>
                         <button
                           type="submit"
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
                           Gửi lệnh AI viết lại
@@ -1171,7 +1171,7 @@ export default function QuizEditorPage() {
                       rows={2}
                       value={q.question}
                       onChange={(e) => updateQuestion(idx, { question: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
                     />
 
                     {/* Question Image Multi-Unit Dropzone */}
@@ -1192,17 +1192,17 @@ export default function QuizEditorPage() {
                           onDrop={(e) => handleDropQuestionImage(e, idx, qKey)}
                           className={`rounded-2xl border-2 border-dashed p-3 transition ${
                             isOver
-                              ? 'border-[#1C79C0] bg-sky-50/80 ring-2 ring-[#1C79C0]/20'
+                              ? 'border-[#008080] bg-sky-50/80 ring-2 ring-[#008080]/20'
                               : units.length > 0 || q.questionImage
                                 ? 'border-blue-300 bg-blue-50/30'
-                                : 'border-slate-200 hover:border-[#1C79C0] bg-slate-50/50'
+                                : 'border-slate-200 hover:border-[#008080] bg-slate-50/50'
                           }`}
                         >
                           {units.length > 0 ? (
                             <div className="space-y-2.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
-                                  <span className="px-2.5 py-0.5 rounded-full bg-[#0E2841] text-white text-[11px] font-extrabold">
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#0F2429] text-white text-[11px] font-extrabold">
                                     Đã ghép {units.length} hình
                                   </span>
                                   <span className="text-[11px] text-slate-500">
@@ -1293,7 +1293,7 @@ export default function QuizEditorPage() {
                           ) : (
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <label className="flex-1 flex items-center gap-2 text-xs text-slate-500 cursor-pointer">
-                                <ImagePlus className="w-4 h-4 text-[#1C79C0] shrink-0" />
+                                <ImagePlus className="w-4 h-4 text-[#008080] shrink-0" />
                                 <span className="font-semibold leading-snug">
                                   {isUploading
                                     ? 'Đang tải ảnh lên...'
@@ -1325,7 +1325,7 @@ export default function QuizEditorPage() {
                                   setClipartTarget({ idx, qKey });
                                   setShowClipartTray(true);
                                 }}
-                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1C79C0] text-[11px] font-extrabold border border-blue-200 shrink-0 cursor-pointer"
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#008080] text-[11px] font-extrabold border border-blue-200 shrink-0 cursor-pointer"
                               >
                                 <Images className="w-3.5 h-3.5" />
                                 Chọn từ kho Tiểu học
@@ -1442,7 +1442,7 @@ export default function QuizEditorPage() {
                                   className="flex-1 min-w-0 bg-transparent text-xs font-semibold leading-snug text-slate-800 focus:outline-none resize-y py-0.5"
                                 />
                                 <label
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-[#1C79C0] hover:bg-blue-50 shrink-0 cursor-pointer transition"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-[#008080] hover:bg-blue-50 shrink-0 cursor-pointer transition"
                                   title="Tải ảnh cho phương án này (hoặc kéo thả ảnh vào ô)"
                                 >
                                   <ImagePlus className="w-3.5 h-3.5" />
@@ -1512,7 +1512,7 @@ export default function QuizEditorPage() {
                       rows={2}
                       value={q.explanation}
                       onChange={(e) => updateQuestion(idx, { explanation: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs leading-relaxed text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs leading-relaxed text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#008080]"
                     />
                   </div>
                     </>
@@ -1524,7 +1524,7 @@ export default function QuizEditorPage() {
                 <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/75 p-4 sm:p-5 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
                     <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-                      <History className="w-4 h-4 text-[#1C79C0]" />
+                      <History className="w-4 h-4 text-[#008080]" />
                       Lịch sử thay đổi
                     </div>
                     <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-[10px] font-extrabold text-slate-600">
@@ -1540,7 +1540,7 @@ export default function QuizEditorPage() {
                           key={cp.id}
                           className={`rounded-2xl p-3 border transition space-y-2 ${
                             isActive
-                              ? 'bg-white border-[#1C79C0] shadow-xs ring-1 ring-[#1C79C0]/20'
+                              ? 'bg-white border-[#008080] shadow-xs ring-1 ring-[#008080]/20'
                               : 'bg-white/70 border-slate-200 hover:border-slate-300'
                           }`}
                         >
@@ -1548,7 +1548,7 @@ export default function QuizEditorPage() {
                             <span
                               className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
                                 cp.type === 'ai'
-                                  ? 'bg-blue-100 text-[#1C79C0]'
+                                  ? 'bg-blue-100 text-[#008080]'
                                   : cp.type === 'manual'
                                     ? 'bg-amber-100 text-amber-800'
                                     : 'bg-slate-200 text-slate-700'
@@ -1576,7 +1576,7 @@ export default function QuizEditorPage() {
                                 type="button"
                                 onClick={() => handleRestoreCheckpoint(idx, qKey, cp)}
                                 disabled={isRewriting}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-[#1C79C0] text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-[#008080] text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
                               >
                                 <RotateCcw className="w-3 h-3" />
                                 Khôi phục bản này
@@ -1596,7 +1596,7 @@ export default function QuizEditorPage() {
           <button
             type="button"
             onClick={addQuestion}
-            className="w-full py-3.5 rounded-2xl border-2 border-dashed border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40 text-slate-600 hover:text-[#1C79C0] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+            className="w-full py-3.5 rounded-2xl border-2 border-dashed border-slate-300 hover:border-[#008080] hover:bg-blue-50/40 text-slate-600 hover:text-[#008080] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
           >
             <Plus className="w-5 h-5" />
             Thêm câu hỏi mới

@@ -125,7 +125,7 @@ export default function ExportExamModal({ quiz, onClose }) {
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0E2841] to-[#1C79C0] text-white">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0F2429] to-[#008080] text-white">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
               <FileArchive className="w-5 h-5 text-[#EF8823]" />
@@ -166,7 +166,7 @@ export default function ExportExamModal({ quiz, onClose }) {
               <select
                 value={educationLevel}
                 onChange={(e) => setEducationLevel(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#008080]"
               >
                 {LEVEL_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -187,7 +187,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                   value={schoolName}
                   onChange={(e) => setSchoolName(e.target.value)}
                   placeholder="VD: Trường THPT Lê Hồng Phong"
-                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
             </div>
@@ -204,7 +204,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                 value={governingBody}
                 onChange={(e) => setGoverningBody(e.target.value)}
                 placeholder={levelInfo.placeholderGov}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
               />
             </div>
             <div className="sm:col-span-4">
@@ -214,7 +214,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                 value={academicYear}
                 onChange={(e) => setAcademicYear(e.target.value)}
                 placeholder="2026 - 2027"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#008080]"
               />
             </div>
           </div>
@@ -230,7 +230,7 @@ export default function ExportExamModal({ quiz, onClose }) {
               value={examTerm}
               onChange={(e) => setExamTerm(e.target.value)}
               placeholder="VD: Kiểm tra Học kỳ I"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#008080]"
             />
             <div className="flex flex-wrap gap-1.5">
               {EXAM_TERM_PRESETS.map((preset) => (
@@ -240,7 +240,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                   onClick={() => setExamTerm(preset)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                     examTerm === preset
-                      ? 'bg-[#1C79C0] text-white'
+                      ? 'bg-[#008080] text-white'
                       : 'bg-slate-100 hover:bg-blue-50 text-slate-600'
                   }`}
                 >
@@ -259,7 +259,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="VD: Tin học / Vật lý / Tự động hóa"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
               />
             </div>
             <div className="sm:col-span-4">
@@ -273,7 +273,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                 max={300}
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
               />
             </div>
           </div>
@@ -282,7 +282,7 @@ export default function ExportExamModal({ quiz, onClose }) {
           <div className="rounded-2xl bg-blue-50/60 border border-blue-200 p-4 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-xs font-extrabold text-[#0E2841] mb-1">
+                <label className="block text-xs font-extrabold text-[#0F2429] mb-1">
                   Số lượng mã đề (tối đa 30 mã đề)
                 </label>
                 <input
@@ -292,11 +292,11 @@ export default function ExportExamModal({ quiz, onClose }) {
                   max={30}
                   value={variantCount}
                   onChange={(e) => setVariantCount(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm font-black text-[#1C79C0] focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm font-black text-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-extrabold text-[#0E2841] mb-1">
+                <label className="block text-xs font-extrabold text-[#0F2429] mb-1">
                   Mã đề bắt đầu (VD: 101, 201...)
                 </label>
                 <input
@@ -306,7 +306,7 @@ export default function ExportExamModal({ quiz, onClose }) {
                   max={9900}
                   value={startCode}
                   onChange={(e) => setStartCode(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
             </div>
@@ -316,12 +316,12 @@ export default function ExportExamModal({ quiz, onClose }) {
                 type="checkbox"
                 checked={includeAnswerKey}
                 onChange={(e) => setIncludeAnswerKey(e.target.checked)}
-                className="w-4 h-4 accent-[#1C79C0]"
+                className="w-4 h-4 accent-[#008080]"
               />
               Đính kèm Bảng đáp án tổng hợp (.docx &amp; .xlsx) cho tất cả mã đề trong file .zip
             </label>
 
-            <div className="text-[11px] font-semibold text-[#1C79C0] flex items-center gap-1.5">
+            <div className="text-[11px] font-semibold text-[#008080] flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>
                 Sẽ nén <strong>{safeCount} file đề thi Word (.docx)</strong> từ{' '}

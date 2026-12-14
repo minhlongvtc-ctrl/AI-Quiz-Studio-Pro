@@ -2,6 +2,7 @@ const { GoogleGenAI } = require('@google/genai');
 const { z } = require('zod');
 const env = require('../config/env');
 const { pickRandomConfiguredProvider, callOpenAIChat } = require('./aiProviderRuntime');
+const { extractGeminiUsage, recordAiUsage } = require('./tokenTelemetryService');
 
 const ALLOWED_MODELS = [
   'gemini-3.5-flash',
@@ -174,6 +175,7 @@ async function callGeminiJson({
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response;
+    const startedAt = Date.now();
     try {
       response = await ai.models.generateContent({
         model,
@@ -189,7 +191,22 @@ async function callGeminiJson({
           }
         }
       });
+      const usage = extractGeminiUsage(response);
+      recordAiUsage({
+        provider: 'gemini',
+        model,
+        ...usage,
+        latencyMs: Date.now() - startedAt,
+        status: 'success'
+      });
     } catch (apiErr) {
+      recordAiUsage({
+        provider: 'gemini',
+        model,
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: apiErr?.message || 'Gemini API error'
+      });
       // Nếu Gemini lỗi tạm thời (503/429) và có OPENAI_API_KEY -> tự động fallback sang OpenAI
       if (env.OPENAI_API_KEY) {
         console.warn('[aiService] Gemini gặp sự cố, tự động chuyển dự phòng sang OpenAI...');
@@ -234,6 +251,7 @@ async function summarizeDocumentMarkdown({
   const clipped = String(extractedMarkdown || '').slice(0, 60000);
 
   let response;
+  const startedAt = Date.now();
   try {
     response = await ai.models.generateContent({
       model: resolvedModel,
@@ -247,7 +265,24 @@ async function summarizeDocumentMarkdown({
         }
       }
     });
+    const usage = extractGeminiUsage(response);
+    recordAiUsage({
+      featureAgent: 'studio_summarize',
+      provider: 'gemini',
+      model: resolvedModel,
+      ...usage,
+      latencyMs: Date.now() - startedAt,
+      status: 'success'
+    });
   } catch (apiErr) {
+    recordAiUsage({
+      featureAgent: 'studio_summarize',
+      provider: 'gemini',
+      model: resolvedModel,
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorMessage: apiErr?.message || 'Gemini summarize error'
+    });
     throw formatGeminiError(apiErr, resolvedModel);
   }
 

@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const env = require('../config/env');
 const { pickRandomConfiguredProvider, callOpenAIChat } = require('../services/aiProviderRuntime');
+const { extractGeminiUsage, recordAiUsage } = require('../services/tokenTelemetryService');
 const { validateSecondaryExam } = require('../secondary/secondaryValidator');
 
 /**
@@ -40,6 +41,7 @@ async function callStructuredAi({ systemInstruction, userPrompt, temperature = 0
 
       for (const model of models) {
         for (let attempt = 0; attempt <= BACKOFF_MS.length; attempt++) {
+          const startedAt = Date.now();
           try {
             const resp = await ai.models.generateContent({
               model,
@@ -50,11 +52,26 @@ async function callStructuredAi({ systemInstruction, userPrompt, temperature = 0
                 responseMimeType: 'application/json'
               }
             });
+            const usage = extractGeminiUsage(resp);
+            recordAiUsage({
+              provider: 'gemini',
+              model,
+              ...usage,
+              latencyMs: Date.now() - startedAt,
+              status: 'success'
+            });
             const rawText = resp.text || '';
-            totalTokens += Number(resp.usageMetadata?.totalTokenCount || 0);
+            totalTokens += usage.totalTokens;
             const parsed = JSON.parse(extractJsonObject(rawText));
             return { data: parsed, tokensUsed: totalTokens, modelUsed: model };
           } catch (err) {
+            recordAiUsage({
+              provider: 'gemini',
+              model,
+              latencyMs: Date.now() - startedAt,
+              status: 'error',
+              errorMessage: err?.message || 'Gemini highschool error'
+            });
             lastError = err;
             const status = Number(err?.status || err?.statusCode || 0);
             if (status === 401 || status === 403 || status === 404) break;

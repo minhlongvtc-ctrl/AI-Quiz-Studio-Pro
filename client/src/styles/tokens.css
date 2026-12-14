@@ -1,35 +1,47 @@
 :root {
-  --font-sans: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 
-  --color-ink: #0e2841;
-  --color-ink-muted: #475569;
-  --color-ink-subtle: #64748b;
-  --color-brand: #1c79c0;
-  --color-brand-strong: #155f99;
-  --color-accent: #ef8823;
-  --color-success: #138a52;
+  /* Core Teal (Xanh cổ vịt #008080) & Refined Neutral System */
+  --color-ink: #0f2429;
+  --color-ink-muted: #475e64;
+  --color-ink-subtle: #647a80;
+
+  --color-brand: #008080;
+  --color-brand-strong: #006666;
+  --color-brand-soft: #0d9488;
+  --color-brand-tint: #f0f9f8;
+  --color-brand-tint-strong: #dff2f0;
+
+  --color-accent: #0f766e;
+  --color-success: #0f8a5f;
   --color-danger: #c93f55;
-  --color-canvas: #f6f8fb;
-  --color-surface: #ffffff;
-  --color-surface-muted: #f1f5f9;
-  --color-border: #dbe3ec;
-  --color-focus-ring: #5aa9df;
+  --color-warning: #b45309;
 
+  --color-canvas: #f4f8f8;
+  --color-surface: #ffffff;
+  --color-surface-muted: #edf4f4;
+  --color-border: #dce7e7;
+  --color-focus-ring: #26a69a;
+  --color-footer-bg: #071e22;
+
+  /* Live Quiz Room Theme (Preserved) */
   --color-live-ink: #2d2438;
   --color-live-canvas: #fff9f2;
   --color-live-pink: #ffe5ec;
   --color-live-mint: #72efdd;
   --color-live-yellow: #ffd166;
 
-  --radius-control: 0.75rem;
-  --radius-card: 1.25rem;
-  --radius-panel: 1.5rem;
+  /* EduQuiz-inspired Crisp Soft Geometry */
+  --radius-control: 0.625rem;
+  --radius-card: 1rem;
+  --radius-panel: 1.25rem;
 
-  --shadow-card: 0 1px 2px rgb(14 40 65 / 0.04), 0 8px 24px rgb(14 40 65 / 0.05);
-  --shadow-panel: 0 16px 36px rgb(14 40 65 / 0.08);
+  /* Minimal, Diffuse Ambient Shadows */
+  --shadow-card: 0 1px 2px rgb(15 36 41 / 0.04), 0 6px 20px rgb(15 36 41 / 0.04);
+  --shadow-panel: 0 12px 32px rgb(15 36 41 / 0.06);
 
   --space-page-x: clamp(1rem, 3vw, 2rem);
-  --content-max: 90rem;
+  --content-max: 84rem;
 }
 
 [data-theme='live'] {

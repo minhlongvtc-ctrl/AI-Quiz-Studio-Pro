@@ -11,6 +11,7 @@ const { validateSecondaryExam } = require('../secondary/secondaryValidator');
 const { exportSecondaryExamsBundle } = require('../secondary/secondaryDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
 const billing = require('../services/billingService');
+const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 
 const router = express.Router();
 
@@ -198,12 +199,16 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
   }
 
   try {
-    const genRes = await generateSecondaryBatch({
-      policy,
-      matrix,
-      count: input.count,
-      userNote: input.prompt
-    });
+    const genRes = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'secondary_generate', metadata: { subject: policy.subject, grade: policy.grade, count: input.count } },
+      () =>
+        generateSecondaryBatch({
+          policy,
+          matrix,
+          count: input.count,
+          userNote: input.prompt
+        })
+    );
 
     const id = newId('sec');
     const now = new Date().toISOString();
@@ -338,12 +343,16 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
       durationMinutes: row.duration_minutes
     });
 
-    const rerollRes = await rerollSingleQuestion({
-      policy,
-      section,
-      existingQuestion: existingQ,
-      userNote: note
-    });
+    const rerollRes = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'secondary_reroll', metadata: { setId: row.id, section } },
+      () =>
+        rerollSingleQuestion({
+          policy,
+          section,
+          existingQuestion: existingQ,
+          userNote: note
+        })
+    );
 
     targetExam[section][questionIndex] = rerollRes.question;
     const validation = validateSecondaryExam(targetExam, policy);

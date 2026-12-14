@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import NeuralBrainCanvas from './NeuralBrainCanvas';
+
+const GENERATE_STAGE_REGIONS = ['prefrontal', 'semantic', 'synthesis'];
+const REROLL_STAGE_REGIONS = ['vector', 'synthesis'];
 
 const STAGE_SETS = {
   math_generate: [
@@ -113,11 +117,18 @@ export default function AiBrainLoader({
                 : STAGE_SETS.vietnamese_generate;
 
   const [stageIdx, setStageIdx] = useState(0);
+  const [burstSignal, setBurstSignal] = useState(0);
+
+  const isReroll = mode.includes('reroll');
+  const stageRegions = isReroll ? REROLL_STAGE_REGIONS : GENERATE_STAGE_REGIONS;
+  const activeRegion = stageRegions[stageIdx % stageRegions.length];
 
   useEffect(() => {
     setStageIdx(0);
+    setBurstSignal((prev) => prev + 1);
     const timer = setInterval(() => {
       setStageIdx((prev) => (prev + 1) % stages.length);
+      setBurstSignal((prev) => prev + 1);
     }, 2800);
     return () => clearInterval(timer);
   }, [stages.length, subject, mode]);
@@ -126,115 +137,32 @@ export default function AiBrainLoader({
 
   return (
     <div
-      className={`bg-white rounded-3xl border border-sky-200/80 shadow-sm flex flex-col items-center justify-center text-center relative overflow-hidden ${
-        compact ? 'p-6 space-y-3' : 'p-10 sm:p-12 space-y-5'
+      className={`bg-white rounded-[var(--radius-panel)] border border-[#DCE7E7] shadow-[var(--shadow-card)] flex flex-col items-center justify-center text-center relative overflow-hidden ${
+        compact ? 'p-5 sm:p-6 space-y-2.5' : 'px-6 py-8 sm:px-10 sm:py-10 space-y-4'
       }`}
     >
       {/* Nền ánh sáng mềm */}
       <div
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full opacity-35 blur-3xl"
+        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-80 h-80 rounded-full opacity-35 blur-3xl"
         style={{
-          background: 'radial-gradient(circle, rgba(56,189,248,0.55) 0%, rgba(99,102,241,0.28) 55%, transparent 75%)'
+          background: 'radial-gradient(circle, rgba(0,128,128,0.34) 0%, rgba(13,148,136,0.16) 55%, transparent 75%)'
         }}
       />
 
-      {/* Bộ não 2 bán cầu SVG + mạch thần kinh & synapse phát sáng */}
-      <div className="relative flex items-center justify-center w-28 h-28">
-        <span className="ai-orb-halo absolute inset-0 rounded-full" />
-        <span
-          className="ai-orb-halo absolute inset-2 rounded-full"
-          style={{ animationDelay: '0.9s' }}
+      {/* Bộ não mạng nơ-ron 3D tương tác (tách từ Cortex Cognition) */}
+      <div
+        className={`relative z-10 w-full flex items-center justify-center ${
+          compact ? 'max-w-[210px] h-[130px]' : 'max-w-[300px] h-[220px]'
+        }`}
+      >
+        <NeuralBrainCanvas
+          activeRegion={activeRegion}
+          burstSignal={burstSignal}
+          speedMultiplier={isReroll ? 1.35 : 1.15}
+          pulseRate={isReroll ? 0.09 : 0.075}
+          compact={compact}
+          ariaLabel="Hệ thống AI đang xử lý"
         />
-
-        <div className="ai-brain-float relative z-10 w-24 h-24 rounded-full bg-gradient-to-br from-sky-50 via-white to-indigo-50 border border-sky-200/90 shadow-lg flex items-center justify-center">
-          <svg
-            viewBox="0 0 120 120"
-            className="w-20 h-20"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            aria-label="Hệ thống AI đang xử lý"
-          >
-            <defs>
-              <linearGradient id="brainGradL" x1="18" y1="22" x2="60" y2="96" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#38BDF8" />
-                <stop offset="55%" stopColor="#1C79C0" />
-                <stop offset="100%" stopColor="#4F46E5" />
-              </linearGradient>
-              <linearGradient id="brainGradR" x1="102" y1="22" x2="60" y2="96" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#818CF8" />
-                <stop offset="55%" stopColor="#4F46E5" />
-                <stop offset="100%" stopColor="#0EA5E9" />
-              </linearGradient>
-              <filter id="synapseGlow" x="-40%" y="-40%" width="180%" height="180%">
-                <feGaussianBlur stdDeviation="2.2" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
-
-            {/* Bán cầu trái */}
-            <path
-              d="M57 26C47 22 35 26 30 35C22 37 17 45 19 54C15 62 18 73 26 78C26 88 35 95 45 94C51 94 55 91 57 86V26Z"
-              fill="url(#brainGradL)"
-              fillOpacity="0.14"
-              stroke="url(#brainGradL)"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            {/* Bán cầu phải */}
-            <path
-              d="M63 26C73 22 85 26 90 35C98 37 103 45 101 54C105 62 102 73 94 78C94 88 85 95 75 94C69 94 65 91 63 86V26Z"
-              fill="url(#brainGradR)"
-              fillOpacity="0.14"
-              stroke="url(#brainGradR)"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            {/* Các rãnh nếp nhăn & đường dẫn thần kinh phát sáng */}
-            <path
-              d="M49 36C41 36 37 42 39 49M48 53C39 52 33 57 34 65M51 71C44 71 39 76 41 83"
-              stroke="#1C79C0"
-              strokeWidth="2"
-              strokeLinecap="round"
-              className="ai-neural-path"
-            />
-            <path
-              d="M71 36C79 36 83 42 81 49M72 53C81 52 87 57 86 65M69 71C76 71 81 76 79 83"
-              stroke="#4F46E5"
-              strokeWidth="2"
-              strokeLinecap="round"
-              className="ai-neural-path"
-              style={{ animationDelay: '0.6s' }}
-            />
-
-            {/* Cầu nối giao tiếp giữa 2 bán cầu */}
-            <path
-              d="M52 44H68M50 60H70M53 76H67"
-              stroke="#38BDF8"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              className="ai-neural-path"
-              style={{ animationDelay: '0.3s' }}
-            />
-
-            {/* Các điểm Synapse nhấp nháy theo nhịp */}
-            <g filter="url(#synapseGlow)">
-              <circle cx="40" cy="40" r="3.4" fill="#38BDF8" className="ai-synapse-node" style={{ animationDelay: '0s' }} />
-              <circle cx="31" cy="59" r="3.2" fill="#0EA5E9" className="ai-synapse-node" style={{ animationDelay: '0.45s' }} />
-              <circle cx="43" cy="79" r="3.4" fill="#6366F1" className="ai-synapse-node" style={{ animationDelay: '0.9s' }} />
-              <circle cx="80" cy="40" r="3.4" fill="#818CF8" className="ai-synapse-node" style={{ animationDelay: '0.25s' }} />
-              <circle cx="89" cy="59" r="3.2" fill="#38BDF8" className="ai-synapse-node" style={{ animationDelay: '0.7s' }} />
-              <circle cx="77" cy="79" r="3.4" fill="#4F46E5" className="ai-synapse-node" style={{ animationDelay: '1.15s' }} />
-              <circle cx="60" cy="60" r="3.8" fill="#EF8823" className="ai-synapse-node" style={{ animationDelay: '0.55s' }} />
-            </g>
-          </svg>
-        </div>
       </div>
 
       {/* Dòng tiêu đề & mô tả xoay vòng mượt */}
@@ -246,14 +174,14 @@ export default function AiBrainLoader({
           {currentStage.sub}
         </p>
         {retryAttempt > 0 && (
-          <p className="text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-100 rounded-full px-3 py-0.5 inline-block mt-1">
+          <p className="text-[11px] font-semibold text-[#006666] bg-[#F0F9F8] border border-[#C6E2E0] rounded-full px-3 py-0.5 inline-block mt-1">
             Đang tự động kết nối dự phòng ổn định hơn (lượt {retryAttempt})...
           </p>
         )}
       </div>
 
       {/* Thanh tiến trình shimmer mượt */}
-      <div className="relative z-10 w-64 sm:w-72 h-2 rounded-full bg-gradient-to-r from-sky-100 via-indigo-100 to-sky-100 ai-sweep-bar" />
+      <div className="relative z-10 w-64 sm:w-72 h-2 rounded-full bg-gradient-to-r from-[#DFF2F0] via-[#B2DFDB] to-[#DFF2F0] ai-sweep-bar" />
 
       {/* Nút Hủy nhỏ gọn */}
       {onCancel && (

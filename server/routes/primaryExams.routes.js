@@ -14,6 +14,7 @@ const {
 const { exportPrimaryExamsBundle } = require('../primary/primaryDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
 const billing = require('../services/billingService');
+const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 
 const router = express.Router();
 
@@ -139,13 +140,17 @@ router.post('/generate', requireAuth, async (req, res) => {
 
     try {
       if (subject === 'math') {
-        const parsed = await parseMathPromptSpec(prompt, {
-          grade: rawGrade,
-          term: rawTerm,
-          count: rawCount,
-          schoolName,
-          academicYear
-        });
+        const parsed = await runWithTelemetryContext(
+          { userId: req.user.id, featureAgent: 'primary_parse', metadata: { subject, grade: rawGrade } },
+          () =>
+            parseMathPromptSpec(prompt, {
+              grade: rawGrade,
+              term: rawTerm,
+              count: rawCount,
+              schoolName,
+              academicYear
+            })
+        );
         tokensUsed += parsed.tokensUsed;
         finalGrade = parsed.spec.grade;
         finalTerm = parsed.spec.term;
@@ -159,7 +164,10 @@ router.post('/generate', requireAuth, async (req, res) => {
         });
 
         if ((enableSkinning || parsed.spec.enableSkinning) && parsed.spec.theme) {
-          const skinned = await skinMathWordProblems(rawBatch, parsed.spec.theme);
+          const skinned = await runWithTelemetryContext(
+            { userId: req.user.id, featureAgent: 'primary_skinning', metadata: { subject, grade: finalGrade } },
+            () => skinMathWordProblems(rawBatch, parsed.spec.theme)
+          );
           tokensUsed += skinned.tokensUsed;
           if (skinned.skinnedCount > 0) {
             notes.push(`Đã cá nhân hóa ${skinned.skinnedCount} bài toán lời văn theo chủ đề "${parsed.spec.theme}".`);
@@ -168,14 +176,18 @@ router.post('/generate', requireAuth, async (req, res) => {
 
         exams = rawBatch.map((ex) => validateMathExam(ex).exam);
       } else {
-        const result = await generateVietnameseBatch({
-          grade: rawGrade,
-          term: rawTerm,
-          count: rawCount,
-          prompt,
-          schoolName,
-          academicYear
-        });
+        const result = await runWithTelemetryContext(
+          { userId: req.user.id, featureAgent: 'primary_vietnamese', metadata: { subject, grade: rawGrade, count: rawCount } },
+          () =>
+            generateVietnameseBatch({
+              grade: rawGrade,
+              term: rawTerm,
+              count: rawCount,
+              prompt,
+              schoolName,
+              academicYear
+            })
+        );
         exams = result.exams;
         tokensUsed = result.tokensUsed;
         notes = result.fixes.slice(0, 6);
@@ -369,7 +381,10 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
         exams[examIndex] = validated;
       } else {
         const instruction = String(req.body?.instruction || '').trim();
-        const result = await rerollVietnameseBlock(exams[examIndex], scope, instruction);
+        const result = await runWithTelemetryContext(
+          { userId: req.user.id, featureAgent: 'primary_reroll', metadata: { setId: row.id, scope } },
+          () => rerollVietnameseBlock(exams[examIndex], scope, instruction)
+        );
         exams[examIndex] = result.exam;
         tokensAdded = result.tokensUsed || 0;
       }

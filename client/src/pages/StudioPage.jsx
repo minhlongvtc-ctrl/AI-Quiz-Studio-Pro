@@ -81,11 +81,20 @@ export default function StudioPage() {
 
   const handleFilesSelected = async (fileList) => {
     if (!fileList || fileList.length === 0) return;
+    const MAX_UPLOAD_MB = 100;
+    const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+    const filesArr = Array.from(fileList);
+    const oversized = filesArr.find((f) => f.size > MAX_UPLOAD_BYTES);
+    if (oversized) {
+      setError(`Tệp "${oversized.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB. Vui lòng chọn tệp nhỏ hơn.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     setUploading(true);
     setError('');
     try {
       const formData = new FormData();
-      for (const f of fileList) {
+      for (const f of filesArr) {
         formData.append('files', f);
       }
       const res = await api.upload('/api/documents/upload', formData);
@@ -202,7 +211,7 @@ export default function StudioPage() {
               AI Quiz Studio Pro
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Tải tài liệu (Slide / PDF / Word / Excel) → Tóm tắt Markdown tiết kiệm token → AI đề xuất bộ đề theo mục tiêu → Sinh bộ đề hoàn chỉnh.
+              Tải tài liệu (Slide / PDF / Word / Excel) → AI tự phân tích nội dung → Đề xuất bộ đề theo mục tiêu → Sinh bộ đề hoàn chỉnh.
             </p>
           </div>
         </div>
@@ -227,7 +236,7 @@ export default function StudioPage() {
                 onClick={() => setStudioStep(step)}
                 className={`rounded-xl px-2 py-2 text-[11px] font-extrabold transition ${
                   studioStep === step
-                    ? 'bg-[#0E2841] text-white shadow-sm'
+                    ? 'bg-[#0F2429] text-white shadow-sm'
                     : disabled
                       ? 'text-slate-300 cursor-not-allowed'
                       : 'text-slate-600 hover:bg-slate-100 cursor-pointer'
@@ -245,7 +254,7 @@ export default function StudioPage() {
           <section className={`${studioStep === 1 ? '' : 'hidden'} lg:block lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
               <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-full bg-[#1C79C0] text-white text-xs font-black flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#008080] text-white text-xs font-black flex items-center justify-center shrink-0">
                   1
                 </span>
                 <h2 className="font-extrabold text-slate-900">Tải tài liệu nguồn</h2>
@@ -263,7 +272,7 @@ export default function StudioPage() {
                 e.preventDefault();
                 handleFilesSelected(e.dataTransfer.files);
               }}
-              className="border-2 border-dashed border-slate-300 hover:border-[#1C79C0] hover:bg-blue-50/40 rounded-2xl p-6 text-center cursor-pointer transition space-y-2"
+              className="border-2 border-dashed border-slate-300 hover:border-[#008080] hover:bg-blue-50/40 rounded-2xl p-6 text-center cursor-pointer transition space-y-2"
             >
               <input
                 ref={fileInputRef}
@@ -285,17 +294,17 @@ export default function StudioPage() {
                     Đang tải lên &amp; trích xuất cấu trúc tài liệu...
                   </div>
                   <div className="w-44 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                    <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#1C79C0] to-indigo-500 opacity-80" />
+                    <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-80" />
                   </div>
                 </div>
               ) : (
                 <>
-                  <Upload className="w-8 h-8 text-[#1C79C0] mx-auto" />
+                  <Upload className="w-8 h-8 text-[#008080] mx-auto" />
                   <div className="text-sm font-extrabold text-slate-800">
                     Kéo thả hoặc bấm để chọn tệp
                   </div>
                   <div className="text-xs text-slate-500">
-                    Hỗ trợ PowerPoint (.pptx), PDF (.pdf), Word (.docx), Excel (.xlsx) — tối đa 25MB/tệp
+                    Hỗ trợ PowerPoint (.pptx), PDF (.pdf), Word (.docx), Excel (.xlsx) — tối đa 100MB/tệp
                   </div>
                 </>
               )}
@@ -324,7 +333,7 @@ export default function StudioPage() {
                         isSummarizing
                           ? 'border-sky-300 bg-gradient-to-r from-sky-50/70 via-white to-indigo-50/60 shadow-xs'
                           : checked
-                            ? 'border-[#1C79C0] bg-blue-50/60'
+                            ? 'border-[#008080] bg-blue-50/60'
                             : 'border-slate-200 hover:bg-slate-50'
                       }`}
                     >
@@ -334,11 +343,11 @@ export default function StudioPage() {
                             type="checkbox"
                             checked={checked}
                             onChange={() => {}}
-                            className="mt-1 w-4 h-4 accent-[#1C79C0] cursor-pointer"
+                            className="mt-1 w-4 h-4 accent-[#008080] cursor-pointer"
                           />
                           <div className="min-w-0">
                             <div className="font-bold text-sm text-slate-900 truncate flex items-center gap-1.5">
-                              <FileText className="w-4 h-4 text-[#1C79C0] shrink-0" />
+                              <FileText className="w-4 h-4 text-[#008080] shrink-0" />
                               <span className="truncate">{doc.originalName}</span>
                             </div>
                             <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
@@ -351,8 +360,7 @@ export default function StudioPage() {
                               {!isSummarizing && (
                                 <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                                   {isAiDone && <CheckCircle2 className="w-3.5 h-3.5" />}
-                                  Markdown {isAiDone ? 'AI' : 'nén'}{' '}
-                                  {savedPct > 0 ? `(-${savedPct}% ký tự)` : 'sẵn sàng'}
+                                  {isAiDone ? 'Đã phân tích AI' : 'Sẵn sàng'}
                                 </span>
                               )}
                             </div>
@@ -363,7 +371,7 @@ export default function StudioPage() {
                           <button
                             type="button"
                             onClick={(e) => handlePreviewDoc(doc.id, e)}
-                            title="Xem bản Markdown đã tạo"
+                            title="Xem bản tóm tắt nội dung"
                             className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 transition cursor-pointer"
                           >
                             <Eye className="w-4 h-4" />
@@ -390,11 +398,11 @@ export default function StudioPage() {
                               </div>
                             </div>
                             <span className="text-xs font-black ai-shimmer-text">
-                              Hệ thống AI đang tự động tạo Markdown tối ưu ở nền...
+                              Hệ thống AI đang tự động phân tích nội dung ở nền...
                             </span>
                           </div>
                           <div className="w-full h-1 rounded-full bg-slate-200/80 ai-sweep-bar">
-                            <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#1C79C0] to-indigo-500 opacity-85" />
+                            <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-85" />
                           </div>
                         </div>
                       )}
@@ -408,7 +416,7 @@ export default function StudioPage() {
               type="button"
               disabled={selectedDocIds.length === 0}
               onClick={() => setStudioStep(2)}
-              className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0E2841] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d] cursor-pointer disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
+              className="lg:hidden inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0F2429] px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#163d5d] cursor-pointer disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
             >
               {selectedDocIds.length === 0
                 ? 'Hãy tải lên ít nhất 1 tài liệu để tiếp tục'
@@ -426,7 +434,7 @@ export default function StudioPage() {
                   </span>
                   <h2 className="font-extrabold text-slate-900">Nhập Prompt yêu cầu</h2>
                 </div>
-                <span className="text-xs font-bold text-[#1C79C0]">
+                <span className="text-xs font-bold text-[#008080]">
                   Đã chọn {selectedDocIds.length} tài liệu
                 </span>
               </div>
@@ -436,7 +444,7 @@ export default function StudioPage() {
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="VD: Tôi sắp tổ chức buổi ôn tập cho 60 học viên. Hãy đề xuất bộ đề tập trung vào các khái niệm cốt lõi, tình huống thực tế và câu hỏi vận dụng nhanh..."
-                className="w-full flex-1 px-4 py-3 rounded-2xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0] resize-none"
+                className="w-full flex-1 px-4 py-3 rounded-2xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080] resize-none"
               />
 
               <div className="space-y-2">
@@ -449,7 +457,7 @@ export default function StudioPage() {
                       key={idx}
                       type="button"
                       onClick={() => setPrompt(qp)}
-                      className="text-left text-xs leading-snug px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-[#1C79C0] text-slate-700 font-medium transition cursor-pointer"
+                      className="text-left text-xs leading-snug px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-[#008080] text-slate-700 font-medium transition cursor-pointer"
                     >
                       {qp}
                     </button>
@@ -464,17 +472,17 @@ export default function StudioPage() {
                   selectedDocIds.length === 0 ||
                   selectedDocIds.some((id) => summarizingIds.includes(id))
                 }
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0E2841] to-[#1C79C0] hover:opacity-95 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 {proposing ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    Hệ thống AI đang phân tích Markdown &amp; đề xuất bộ đề...
+                    Hệ thống AI đang phân tích nội dung &amp; đề xuất bộ đề...
                   </>
                 ) : selectedDocIds.some((id) => summarizingIds.includes(id)) ? (
                   <>
                     <Sparkles className="w-5 h-5 text-sky-300 animate-pulse" />
-                    Đang hoàn tất tạo Markdown ở nền...
+                    Đang hoàn tất phân tích tài liệu ở nền...
                   </>
                 ) : (
                   <>
@@ -535,7 +543,7 @@ export default function StudioPage() {
                     }}
                     className={`rounded-2xl p-5 border-2 transition cursor-pointer flex flex-col justify-between gap-4 relative ${
                       isSelected
-                        ? 'border-[#1C79C0] bg-blue-50/40 shadow-md ring-2 ring-[#1C79C0]/20'
+                        ? 'border-[#008080] bg-blue-50/40 shadow-md ring-2 ring-[#008080]/20'
                         : 'border-slate-200 hover:border-slate-300 bg-white'
                     }`}
                   >
@@ -565,7 +573,7 @@ export default function StudioPage() {
                         <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
                           <div className="text-[10px] font-bold uppercase text-slate-400">Số lượng câu</div>
                           <div className="text-base font-black text-slate-900 flex items-center gap-1 mt-0.5">
-                            <HelpCircle className="w-4 h-4 text-[#1C79C0]" />
+                            <HelpCircle className="w-4 h-4 text-[#008080]" />
                             {p.questionCount} câu
                           </div>
                         </div>
@@ -619,10 +627,10 @@ export default function StudioPage() {
                     </div>
 
                     <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold">
-                      <span className={isSelected ? 'text-[#1C79C0]' : 'text-slate-400'}>
+                      <span className={isSelected ? 'text-[#008080]' : 'text-slate-400'}>
                         {isSelected ? 'Đang chọn phương án này' : 'Bấm để chọn'}
                       </span>
-                      {isSelected && <CheckCircle2 className="w-5 h-5 text-[#1C79C0]" />}
+                      {isSelected && <CheckCircle2 className="w-5 h-5 text-[#008080]" />}
                     </div>
                   </div>
                 );
@@ -643,7 +651,7 @@ export default function StudioPage() {
                       max={40}
                       value={overrideCount}
                       onChange={(e) => setOverrideCount(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#008080]"
                     />
                   </div>
                   <div className="sm:col-span-9">
@@ -655,7 +663,7 @@ export default function StudioPage() {
                       value={extraPrompt}
                       onChange={(e) => setExtraPrompt(e.target.value)}
                       placeholder="VD: Thêm 2 câu hỏi tình huống thực tế, không hỏi năm thành lập..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1C79C0]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
                     />
                   </div>
                 </div>
@@ -692,9 +700,7 @@ export default function StudioPage() {
               <div>
                 <h3 className="font-extrabold text-slate-900">{previewDoc.originalName}</h3>
                 <p className="text-xs text-slate-500">
-                  Bản tóm tắt Markdown dùng để gửi hệ thống AI (tiết kiệm token):{' '}
-                  <strong>{previewDoc.summaryMarkdown?.length || 0}</strong> ký tự (gốc:{' '}
-                  {previewDoc.charCount} ký tự)
+                  Bản tóm tắt nội dung tài liệu ({previewDoc.summaryMarkdown?.length || 0} ký tự)
                 </p>
               </div>
               <button

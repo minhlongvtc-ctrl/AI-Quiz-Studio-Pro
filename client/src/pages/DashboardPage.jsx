@@ -73,7 +73,7 @@ export default function DashboardPage() {
     <AppShell className="flex flex-col">
       <main className="mx-auto flex w-full max-w-[var(--content-max)] flex-1 flex-col gap-8 px-[var(--space-page-x)] py-8">
         {/* Hero Banner */}
-        <section className="rounded-[var(--radius-panel)] bg-gradient-to-br from-[#0E2841] via-[#12385c] to-[#1C79C0] p-6 text-white shadow-[var(--shadow-panel)] sm:p-8">
+        <section className="rounded-[var(--radius-panel)] bg-gradient-to-br from-[#0F2429] via-[#12385c] to-[#008080] p-6 text-white shadow-[var(--shadow-panel)] sm:p-8">
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold text-amber-300">
               <Sparkles className="w-3.5 h-3.5" />
@@ -83,7 +83,7 @@ export default function DashboardPage() {
               Tải Slide, PDF, Word hoặc Excel → Tạo bộ đề theo mục tiêu
             </h1>
             <p className="text-sm text-blue-100/90">
-              AI tự tóm tắt tài liệu sang Markdown tiết kiệm token, gợi ý nhiều gói bộ đề kèm số câu &amp; thời lượng riêng từng câu hỏi để bạn chọn và mở phòng thi QR ngay lập tức.
+              AI tự phân tích tài liệu bài giảng, gợi ý nhiều gói bộ đề kèm số câu &amp; thời lượng riêng từng câu hỏi để bạn chọn và mở phòng thi QR ngay lập tức.
             </p>
           </div>
 
@@ -154,14 +154,14 @@ export default function DashboardPage() {
             <LoadingState label="Đang tải thư viện bộ đề..." />
           ) : quizzes.length === 0 ? (
             <div className="rounded-[var(--radius-panel)] border border-dashed border-slate-300 bg-white p-12 text-center shadow-[var(--shadow-card)]">
-              <Sparkles className="w-10 h-10 text-[#1C79C0] mx-auto" />
+              <Sparkles className="w-10 h-10 text-[#008080] mx-auto" />
               <h2 className="text-lg font-extrabold text-slate-800">Chưa có bộ đề nào</h2>
               <p className="text-sm text-slate-500 max-w-md mx-auto">
                 Hãy tải lên slide hoặc tài liệu của bạn để AI đề xuất và tạo bộ đề hoàn chỉnh đầu tiên.
               </p>
               <Link
                 to="/studio"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1C79C0] text-white font-bold text-sm"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#008080] text-white font-bold text-sm"
               >
                 Vào AI Quiz Studio Pro
               </Link>
@@ -200,7 +200,7 @@ export default function DashboardPage() {
 
                       <div className="flex items-center gap-4 text-xs font-bold text-slate-600 pt-1">
                         <span className="inline-flex items-center gap-1">
-                          <HelpCircle className="w-3.5 h-3.5 text-[#1C79C0]" />
+                          <HelpCircle className="w-3.5 h-3.5 text-[#008080]" />
                           {quiz.totalQuestions} câu hỏi
                         </span>
                         <span className="inline-flex items-center gap-1">
@@ -229,7 +229,7 @@ export default function DashboardPage() {
                       <button
                         type="button"
                         onClick={() => setExportingQuiz(quiz)}
-                        className="inline-flex items-center justify-center p-2.5 rounded-xl border border-slate-200 text-[#1C79C0] hover:bg-blue-50 hover:border-blue-200 transition cursor-pointer"
+                        className="inline-flex items-center justify-center p-2.5 rounded-xl border border-slate-200 text-[#008080] hover:bg-blue-50 hover:border-blue-200 transition cursor-pointer"
                         title="Tải đề thi chuẩn trường học (.docx / .zip)"
                       >
                         <Download className="w-4 h-4" />
@@ -265,7 +265,7 @@ export default function DashboardPage() {
                     className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-black text-base text-[#1C79C0]">{r.roomCode}</span>
+                      <span className="font-mono font-black text-base text-[#008080]">{r.roomCode}</span>
                       <span
                         className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 ${
                           r.status === 'LIVE'
@@ -293,7 +293,7 @@ export default function DashboardPage() {
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                       <Link
                         to={`/host/${r.roomCode}`}
-                        className="flex-1 inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0E2841] text-white text-xs font-bold hover:bg-[#1C79C0]"
+                        className="flex-1 inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F2429] text-white text-xs font-bold hover:bg-[#008080]"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         Màn hình Host
@@ -327,7 +327,7 @@ export default function DashboardPage() {
                     <tbody className="divide-y divide-slate-100">
                       {rooms.map((r) => (
                         <tr key={r.sessionId} className="hover:bg-slate-50/70">
-                          <td className="py-3 px-4 font-mono font-black text-[#1C79C0]">
+                          <td className="py-3 px-4 font-mono font-black text-[#008080]">
                             {r.roomCode}
                           </td>
                           <td className="py-3 px-4 font-bold text-slate-800">{r.title}</td>
@@ -361,7 +361,7 @@ export default function DashboardPage() {
                             <div className="inline-flex items-center gap-2">
                               <Link
                                 to={`/host/${r.roomCode}`}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0E2841] text-white text-xs font-bold hover:bg-[#1C79C0]"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F2429] text-white text-xs font-bold hover:bg-[#008080]"
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
                                 Màn hình Host

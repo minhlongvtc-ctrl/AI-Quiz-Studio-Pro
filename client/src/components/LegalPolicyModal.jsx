@@ -54,7 +54,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
                 onClick={() => setActiveTab(id)}
                 className={`ui-motion inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold ${
                   active
-                    ? 'bg-[#0E2841] text-white shadow-xs'
+                    ? 'bg-[#0F2429] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -75,7 +75,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">1. Phạm vi dữ liệu cá nhân thu thập</h3>
+                <h3 className="font-black text-[#0F2429]">1. Phạm vi dữ liệu cá nhân thu thập</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li><strong>Tài khoản giáo viên / đơn vị tổ chức:</strong> Họ tên, địa chỉ email, mật khẩu (được băm một chiều an toàn, không lưu dạng văn bản thuần) và lịch sử giao dịch ví.</li>
                   <li><strong>Thí sinh tham gia phòng thi QR:</strong> Họ tên hiển thị và mã số học sinh/sinh viên do thí sinh tự nhập khi vào phòng; mã số được ẩn bớt trên bảng xếp hạng công khai để hạn chế lộ thông tin định danh.</li>
@@ -83,7 +83,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">2. Mục đích xử lý &amp; Cam kết không chia sẻ</h3>
+                <h3 className="font-black text-[#0F2429]">2. Mục đích xử lý &amp; Cam kết không chia sẻ</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Dữ liệu chỉ được dùng để xác thực tài khoản, lưu trữ bộ đề riêng của chủ tài khoản, chấm điểm phòng thi và đối soát giao dịch nạp ví.</li>
                   <li>Chúng tôi <strong>không mua bán, trao đổi hoặc tiết lộ dữ liệu cá nhân</strong> cho bên thứ ba vì mục đích quảng cáo hay thương mại ngoài phạm vi vận hành kỹ thuật bắt buộc.</li>
@@ -91,10 +91,10 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">3. Quyền của chủ thể dữ liệu (theo Luật 91/2025/QH15)</h3>
+                <h3 className="font-black text-[#0F2429]">3. Quyền của chủ thể dữ liệu (theo Luật 91/2025/QH15)</h3>
                 <p className="text-xs sm:text-sm">
                   Bạn có đầy đủ quyền: <strong>được biết, đồng ý hoặc rút lại sự đồng ý, truy cập, chỉnh sửa, yêu cầu cung cấp bản sao và yêu cầu xóa vĩnh viễn dữ liệu cá nhân</strong>. Yêu cầu gửi tới{' '}
-                  <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#1C79C0] underline">
+                  <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#008080] underline">
                     {LEGAL_CONTACT.email}
                   </a>{' '}
                   sẽ được tiếp nhận và xử lý trong vòng <strong>72 giờ làm việc</strong>.
@@ -111,7 +111,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">1. Quyền sở hữu &amp; Cô lập dữ liệu tài liệu</h3>
+                <h3 className="font-black text-[#0F2429]">1. Quyền sở hữu &amp; Cô lập dữ liệu tài liệu</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Mọi tệp bài giảng (PPTX, PDF, DOCX, XLSX), ngân hàng câu hỏi và đề thi được tạo ra <strong>thuộc quyền sở hữu hoàn toàn của tài khoản đã tải lên</strong>.</li>
                   <li>Dữ liệu được cô lập nghiêm ngặt theo mã tài khoản (<code>user_id</code>); tài khoản khác không thể tìm kiếm, xem hay tải xuống tài liệu của bạn.</li>
@@ -120,12 +120,12 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">2. Trách nhiệm bản quyền &amp; Nội dung bị nghiêm cấm</h3>
+                <h3 className="font-black text-[#0F2429]">2. Trách nhiệm bản quyền &amp; Nội dung bị nghiêm cấm</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Người tải lên cam kết có quyền sử dụng hợp pháp đối với tài liệu, giáo án, đề thi đưa lên hệ thống.</li>
                   <li>Nghiêm cấm tải lên: đề thi thuộc danh mục <strong>bí mật nhà nước</strong> (đề thi chính thức chưa công bố), tài liệu vi phạm pháp luật Việt Nam, mã độc, file giả mạo định dạng hoặc nội dung xâm phạm quyền tác giả.</li>
                   <li>Mọi yêu cầu gỡ bỏ nội dung vi phạm bản quyền gửi về{' '}
-                    <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#1C79C0] underline">
+                    <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#008080] underline">
                       {LEGAL_CONTACT.email}
                     </a>{' '}
                     sẽ được xác minh và xử lý kịp thời.
@@ -143,7 +143,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">1. Minh bạch biểu phí &amp; Lượt dùng thử</h3>
+                <h3 className="font-black text-[#0F2429]">1. Minh bạch biểu phí &amp; Lượt dùng thử</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Mỗi tài khoản mới được tặng <strong>3 lượt tạo 1 đề miễn phí</strong> (áp dụng chung cho Tiểu học, THCS và THPT).</li>
                   <li>Từ lượt thứ 4 hoặc gói 2–10 đề: <strong>5.000đ/đề</strong> (tối đa 50.000đ/gói 10 đề). Phí đổi từng câu THCS &amp; THPT: <strong>1.000đ/câu</strong>; AI viết lại Tiếng Việt Tiểu học: <strong>2.500đ/phần</strong>; Toán Tiểu học miễn phí 3 lượt đầu/đề, từ lượt 4 thu <strong>500đ/lượt</strong>.</li>
@@ -152,11 +152,11 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">2. Chính sách Hoàn tiền tự động &amp; Đối soát VietQR</h3>
+                <h3 className="font-black text-[#0F2429]">2. Chính sách Hoàn tiền tự động &amp; Đối soát VietQR</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Nếu hệ thống AI gặp sự cố kỹ thuật không trả được đề sau khi đã trừ phí, hệ thống <strong>tự động hoàn lại 100% số tiền</strong> (hoặc hoàn lại lượt dùng thử) vào ví ngay lập tức.</li>
                   <li>Trường hợp chuyển khoản nạp ví VietQR sai nội dung hoặc chậm cập nhật, vui lòng gửi mã giao dịch về{' '}
-                    <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#1C79C0] underline">
+                    <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#008080] underline">
                       {LEGAL_CONTACT.email}
                     </a>{' '}
                     để được đối soát và cộng bù vào ví.
@@ -174,7 +174,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">1. Bảo vệ tài khoản &amp; Dữ liệu</h3>
+                <h3 className="font-black text-[#0F2429]">1. Bảo vệ tài khoản &amp; Dữ liệu</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Phiên đăng nhập sử dụng cookie bảo mật (<code>HttpOnly</code>, chống CSRF double-submit) kết hợp giới hạn tốc độ truy cập (Rate Limit) chống tấn công dò mật khẩu và lạm dụng AI.</li>
                   <li>Công thức Toán/Lí/Hóa (KaTeX) và hình vẽ vector SVG được khóa cơ chế kiểm duyệt chặt để ngăn chặn mã độc XSS.</li>
@@ -182,7 +182,7 @@ export default function LegalPolicyModal({ open, initialTab = 'privacy', onClose
               </div>
 
               <div className="space-y-2">
-                <h3 className="font-black text-[#0E2841]">2. Tính toàn vẹn của Phòng thi trực tuyến QR</h3>
+                <h3 className="font-black text-[#0F2429]">2. Tính toàn vẹn của Phòng thi trực tuyến QR</h3>
                 <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
                   <li>Thứ tự câu hỏi và đáp án được xáo trộn riêng cho từng thí sinh ngay trên máy chủ (<code>Seeded Fisher-Yates</code>) và gắn với mã phiên dự thi duy nhất.</li>
                   <li>Đáp án đúng bị loại bỏ hoàn toàn khỏi dữ liệu gửi xuống trình duyệt thí sinh để ngăn chặn việc xem trộm đáp án qua công cụ nhà phát triển (DevTools F12).</li>

@@ -1,4 +1,5 @@
 const env = require('../config/env');
+const { extractOpenAIUsage, recordAiUsage } = require('./tokenTelemetryService');
 
 const ALLOWED_PROVIDERS = ['gemini', 'openai'];
 
@@ -126,6 +127,7 @@ async function callOpenAIChat({
     payload.response_format = { type: 'json_object' };
   }
 
+  const startedAt = Date.now();
   const res = await fetch(endpoint, {
     method: 'POST',
     headers,
@@ -134,6 +136,13 @@ async function callOpenAIChat({
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    recordAiUsage({
+      provider: 'openai',
+      model,
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorMessage: `HTTP ${res.status}: ${errText.slice(0, 180)}`
+    });
     const err = new Error(`OpenAI HTTP ${res.status}: ${errText.slice(0, 220)}`);
     err.status = res.status;
     err.statusCode = res.status;
@@ -142,10 +151,22 @@ async function callOpenAIChat({
 
   const json = await res.json();
   const rawText = json?.choices?.[0]?.message?.content || '';
-  const tokensUsed = Number(json?.usage?.total_tokens) || 0;
+  const usage = extractOpenAIUsage(json);
+  const tokensUsed = usage.totalTokens;
+
+  recordAiUsage({
+    provider: 'openai',
+    model,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cachedTokens: usage.cachedTokens,
+    totalTokens: usage.totalTokens,
+    latencyMs: Date.now() - startedAt,
+    status: 'success'
+  });
 
   if (!jsonMode) {
-    return { text: rawText, tokensUsed, modelUsed: `openai:${model}` };
+    return { text: rawText, tokensUsed, usage, modelUsed: `openai:${model}` };
   }
 
   const jsonText = extractJsonFromText(rawText);
@@ -157,7 +178,7 @@ async function callOpenAIChat({
     throw parseErr;
   }
 
-  return { data: parsed, tokensUsed, modelUsed: `openai:${model}` };
+  return { data: parsed, tokensUsed, usage, modelUsed: `openai:${model}` };
 }
 
 module.exports = {

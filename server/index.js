@@ -107,7 +107,7 @@ app.use((err, req, res, _next) => {
 });
 */
 
-app.listen(env.PORT, '0.0.0.0', () => {
+const server = app.listen(env.PORT, '0.0.0.0', () => {
   const ip = roomMgr.getLocalIPv4();
   const publicBase = roomMgr.normalizeBaseUrl(env.PUBLIC_URL || env.RENDER_EXTERNAL_URL);
   console.log('\n======================================================');
@@ -115,9 +115,15 @@ app.listen(env.PORT, '0.0.0.0', () => {
   console.log('======================================================');
   console.log(`  Local Webapp   : http://localhost:${env.PORT}`);
   console.log(`  LAN Network    : http://${ip}:${env.PORT}`);
+  console.log(`  Max Upload     : ${env.MAX_UPLOAD_MB}MB / file`);
   console.log(`  Gemini API Key : ${env.GEMINI_API_KEY ? 'Configured (' + env.GEMINI_MODEL + ')' : 'Not set in .env (can set in Studio UI)'}`);
   if (publicBase) {
     console.log(`  Public URL     : ${publicBase}`);
   }
   console.log('======================================================\n');
 });
+
+// Tăng thời gian chờ request để hỗ trợ tải lên các tệp dung lượng lớn (tới 100MB) trên đường truyền chậm
+server.requestTimeout = 10 * 60 * 1000;
+server.keepAliveTimeout = 65 * 1000;
+server.headersTimeout = 66 * 1000;

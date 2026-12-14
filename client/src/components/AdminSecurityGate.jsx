@@ -151,7 +151,7 @@ export default function AdminSecurityGate({ status, onUnlocked }) {
         <button
           type="button"
           onClick={() => onUnlocked()}
-          className="w-full py-3 rounded-2xl bg-[#0E2841] hover:bg-[#1C79C0] text-white font-black text-sm shadow-sm transition cursor-pointer"
+          className="w-full py-3 rounded-2xl bg-[#0F2429] hover:bg-[#008080] text-white font-black text-sm shadow-sm transition cursor-pointer"
         >
           Tôi đã lưu mã khôi phục — Vào Trang Quản Trị
         </button>
@@ -164,7 +164,7 @@ export default function AdminSecurityGate({ status, onUnlocked }) {
     return (
       <div className="max-w-xl mx-auto my-8 bg-white rounded-3xl border border-slate-200 shadow-lg p-6 sm:p-8 space-y-5">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-[#0E2841] text-[#FDE047] flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#0F2429] text-[#FDE047] flex items-center justify-center shrink-0">
             <Smartphone className="w-6 h-6" />
           </div>
           <div>
@@ -226,13 +226,13 @@ export default function AdminSecurityGate({ status, onUnlocked }) {
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-300 text-center font-mono text-2xl font-black tracking-[0.4em] text-slate-900 focus:outline-none focus:border-[#1C79C0]"
+                  className="w-full px-4 py-3 rounded-2xl border border-slate-300 text-center font-mono text-2xl font-black tracking-[0.4em] text-slate-900 focus:outline-none focus:border-[#008080]"
                 />
               </div>
               <button
                 type="submit"
                 disabled={submitting || code.length !== 6}
-                className="w-full py-3 rounded-2xl bg-[#0E2841] hover:bg-[#1C79C0] text-white font-black text-sm shadow-sm transition cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-2xl bg-[#0F2429] hover:bg-[#008080] text-white font-black text-sm shadow-sm transition cursor-pointer disabled:opacity-50"
               >
                 {submitting ? 'Đang kích hoạt 2FA...' : 'Xác nhận & Kích hoạt 2FA'}
               </button>
@@ -253,7 +253,7 @@ export default function AdminSecurityGate({ status, onUnlocked }) {
   return (
     <div className="max-w-md mx-auto my-12 bg-white rounded-3xl border border-slate-200 shadow-lg p-6 sm:p-8 space-y-5">
       <div className="text-center space-y-2">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-[#0E2841] text-[#FDE047] flex items-center justify-center shadow-sm">
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-[#0F2429] text-[#FDE047] flex items-center justify-center shadow-sm">
           <Lock className="w-7 h-7" />
         </div>
         <h2 className="text-xl font-black text-slate-900">Xác Thực 2 Lớp Quản Trị</h2>
@@ -289,14 +289,14 @@ export default function AdminSecurityGate({ status, onUnlocked }) {
               )
             }
             placeholder={useRecovery ? 'ABCD-1234' : '000000'}
-            className="w-full px-4 py-3 rounded-2xl border border-slate-300 text-center font-mono text-2xl font-black tracking-[0.35em] text-slate-900 focus:outline-none focus:border-[#1C79C0]"
+            className="w-full px-4 py-3 rounded-2xl border border-slate-300 text-center font-mono text-2xl font-black tracking-[0.35em] text-slate-900 focus:outline-none focus:border-[#008080]"
           />
         </div>
 
         <button
           type="submit"
           disabled={submitting || (!useRecovery && code.length !== 6) || (useRecovery && code.length < 8)}
-          className="w-full py-3 rounded-2xl bg-[#0E2841] hover:bg-[#1C79C0] text-white font-black text-sm shadow-sm transition cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2"
+          className="w-full py-3 rounded-2xl bg-[#0F2429] hover:bg-[#008080] text-white font-black text-sm shadow-sm transition cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2"
         >
           <KeyRound className="w-4 h-4" />
           {submitting ? 'Đang xác thực...' : 'Mở khóa Trang Quản Trị'}
@@ -311,7 +311,7 @@ export default function AdminSecurityGate({ status, onUnlocked }) {
             setCode('');
             setError('');
           }}
-          className="text-xs font-bold text-[#1C79C0] hover:underline cursor-pointer"
+          className="text-xs font-bold text-[#008080] hover:underline cursor-pointer"
         >
           {useRecovery ? '← Quay lại nhập mã 6 số trên ứng dụng' : 'Mất điện thoại? Dùng mã khôi phục dự phòng'}
         </button>

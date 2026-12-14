@@ -436,6 +436,135 @@ try {
   console.error('Migration billing/admin tables warning:', err.message);
 }
 
+// Safe migration: AI Token Telemetry Ledger, Model Pricing & Historical Backfill
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_token_usage (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      feature_agent TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'gemini',
+      model TEXT NOT NULL DEFAULT '',
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'success',
+      error_message TEXT NOT NULL DEFAULT '',
+      projected_cost_usd REAL NOT NULL DEFAULT 0,
+      actual_cost_usd REAL NOT NULL DEFAULT 0,
+      exchange_rate_vnd INTEGER NOT NULL DEFAULT 25500,
+      source_ref TEXT UNIQUE,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_model_pricing (
+      model_key TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'gemini',
+      input_usd_per_1m REAL NOT NULL DEFAULT 0,
+      output_usd_per_1m REAL NOT NULL DEFAULT 0,
+      cached_input_usd_per_1m REAL NOT NULL DEFAULT 0,
+      is_free_tier INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_telemetry_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_token_usage_created ON ai_token_usage(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_token_usage_user_created ON ai_token_usage(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_token_usage_agent ON ai_token_usage(feature_agent, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_token_usage_model ON ai_token_usage(model, created_at DESC);
+  `);
+
+  const nowIso = new Date().toISOString();
+  const defaultModels = [
+    ['gemini-2.5-flash', 'Gemini 2.5 Flash', 'gemini', 0.30, 2.50, 0.03, 1],
+    ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite', 'gemini', 0.10, 0.40, 0.01, 1],
+    ['gemini-2.5-pro', 'Gemini 2.5 Pro', 'gemini', 1.25, 10.00, 0.125, 0],
+    ['gemini-2.0-flash', 'Gemini 2.0 Flash', 'gemini', 0.10, 0.40, 0.025, 1],
+    ['gemini-3-flash-preview', 'Gemini 3 Flash Preview', 'gemini', 0.30, 2.50, 0.03, 1],
+    ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro Preview', 'gemini', 1.25, 10.00, 0.125, 0],
+    ['gpt-4o-mini', 'OpenAI GPT-4o Mini', 'openai', 0.15, 0.60, 0.075, 1],
+    ['gpt-4o', 'OpenAI GPT-4o', 'openai', 2.50, 10.00, 1.25, 0],
+    ['gpt-4.1-mini', 'OpenAI GPT-4.1 Mini', 'openai', 0.40, 1.60, 0.10, 1],
+    ['gpt-4.1', 'OpenAI GPT-4.1', 'openai', 2.00, 8.00, 0.50, 0]
+  ];
+  const insertPricing = db.prepare(
+    `INSERT OR IGNORE INTO ai_model_pricing
+      (model_key, display_name, provider, input_usd_per_1m, output_usd_per_1m, cached_input_usd_per_1m, is_free_tier, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const m of defaultModels) {
+    insertPricing.run(...m, nowIso);
+  }
+
+  db.prepare(
+    `INSERT OR IGNORE INTO ai_telemetry_settings (key, value, updated_at) VALUES ('usd_to_vnd_rate', '25500', ?)`
+  ).run(nowIso);
+
+  // One-time idempotent backfill from legacy exam tables (uses source_ref UNIQUE)
+  const backfillStmt = db.prepare(
+    `INSERT OR IGNORE INTO ai_token_usage
+      (id, user_id, feature_agent, provider, model, input_tokens, output_tokens, cached_tokens, total_tokens,
+       latency_ms, status, error_message, projected_cost_usd, actual_cost_usd, exchange_rate_vnd, source_ref, metadata_json, created_at)
+     VALUES (?, ?, ?, 'gemini', ?, ?, ?, 0, ?, 0, 'success', '', ?, 0, 25500, ?, ?, ?)`
+  );
+  const defaultModelName = env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const backfillSources = [
+    {
+      table: 'primary_exam_sets',
+      agentFn: (r) => (r.subject === 'vietnamese' ? 'primary_vietnamese' : 'primary_math_ai'),
+      prefix: 'backfill_primary_'
+    },
+    {
+      table: 'secondary_exam_sets',
+      agentFn: () => 'secondary_generate',
+      prefix: 'backfill_secondary_'
+    },
+    {
+      table: 'highschool_exam_sets',
+      agentFn: () => 'highschool_generate',
+      prefix: 'backfill_highschool_'
+    }
+  ];
+  for (const src of backfillSources) {
+    const legacyRows = db
+      .prepare(`SELECT id, user_id, subject, grade, title, tokens_used, created_at FROM ${src.table} WHERE tokens_used > 0`)
+      .all();
+    for (const r of legacyRows) {
+      const total = Math.max(0, Number(r.tokens_used) || 0);
+      if (total <= 0) continue;
+      // Estimate 65% input / 35% output for historical records that only stored total
+      const inTok = Math.round(total * 0.65);
+      const outTok = total - inTok;
+      const projUsd = (inTok * 0.30 + outTok * 2.50) / 1_000_000;
+      backfillStmt.run(
+        `tok_${crypto.randomBytes(6).toString('hex')}`,
+        r.user_id,
+        src.agentFn(r),
+        defaultModelName,
+        inTok,
+        outTok,
+        total,
+        projUsd,
+        `${src.prefix}${r.id}`,
+        JSON.stringify({ backfilled: true, subject: r.subject, grade: r.grade, title: r.title }),
+        r.created_at || nowIso
+      );
+    }
+  }
+} catch (err) {
+  console.error('Migration ai_token_usage warning:', err.message);
+}
+
 // Safe migration: convert legacy string[] options_json into ID-based [{ id, text, isCorrect, pinToBottom }]
 try {
   const rows = db.prepare('SELECT id, options_json, correct_index FROM questions').all();
