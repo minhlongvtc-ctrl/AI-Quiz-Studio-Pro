@@ -13,6 +13,7 @@ const {
 } = require('../primary/promptParser');
 const { exportPrimaryExamsBundle } = require('../primary/primaryDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const billing = require('../services/billingService');
 
 const router = express.Router();
 
@@ -96,55 +97,108 @@ router.post('/generate', requireAuth, async (req, res) => {
     const academicYear = String(req.body?.academicYear || '2026 – 2027').trim();
     const enableSkinning = Boolean(req.body?.enableSkinning);
 
+    // Kiểm tra phí ví theo quy mô bộ đề (miễn phí 1 đề; từ 2–10 đề: 5.000đ/đề, tối đa 50.000đ)
+    // Tài khoản Admin được miễn trừ phí khi kiểm thử nội bộ nếu muốn, hoặc tính chuẩn như user thường (ở đây tính chuẩn cho user thường, Admin được test miễn phí chỉ khi gửi bypassBilling=true ở dev)
+    const requiredCost = billing.calculateExamPackCost(rawCount);
+    let chargedAmount = 0;
+
+    if (requiredCost > 0) {
+      try {
+        billing.chargeWalletAtomic(req.user.id, requiredCost, {
+          referenceType: 'primary_exam_generate',
+          referenceId: '',
+          note: `Tạo bộ ${rawCount} đề ${subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán'} Lớp ${rawGrade}`
+        });
+        chargedAmount = requiredCost;
+      } catch (billErr) {
+        if (billErr.code === 'INSUFFICIENT_BALANCE') {
+          return res.status(402).json({
+            error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để tạo bộ ${rawCount} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+            code: 'INSUFFICIENT_BALANCE',
+            requiredAmount: requiredCost,
+            currentBalance: billErr.currentBalance,
+            shortfall: billErr.shortfall,
+            examCount: rawCount
+          });
+        }
+        throw billErr;
+      }
+    }
+
     let exams = [];
     let tokensUsed = 0;
     let finalGrade = rawGrade;
     let finalTerm = rawTerm;
     let notes = [];
 
-    if (subject === 'math') {
-      // Toán: Prompt rỗng -> 0 token; có prompt -> ~150 tokens phân tích ý định
-      const parsed = await parseMathPromptSpec(prompt, {
-        grade: rawGrade,
-        term: rawTerm,
-        count: rawCount,
-        schoolName,
-        academicYear
-      });
-      tokensUsed += parsed.tokensUsed;
-      finalGrade = parsed.spec.grade;
-      finalTerm = parsed.spec.term;
+    try {
+      if (subject === 'math') {
+        const parsed = await parseMathPromptSpec(prompt, {
+          grade: rawGrade,
+          term: rawTerm,
+          count: rawCount,
+          schoolName,
+          academicYear
+        });
+        tokensUsed += parsed.tokensUsed;
+        finalGrade = parsed.spec.grade;
+        finalTerm = parsed.spec.term;
 
-      const rawBatch = generateMathBatch({
-        grade: finalGrade,
-        term: finalTerm,
-        count: parsed.spec.count,
-        schoolName: parsed.spec.schoolName || schoolName,
-        academicYear: parsed.spec.academicYear || academicYear
-      });
+        const rawBatch = generateMathBatch({
+          grade: finalGrade,
+          term: finalTerm,
+          count: rawCount,
+          schoolName: parsed.spec.schoolName || schoolName,
+          academicYear: parsed.spec.academicYear || academicYear
+        });
 
-      if ((enableSkinning || parsed.spec.enableSkinning) && parsed.spec.theme) {
-        const skinned = await skinMathWordProblems(rawBatch, parsed.spec.theme);
-        tokensUsed += skinned.tokensUsed;
-        if (skinned.skinnedCount > 0) {
-          notes.push(`Đã cá nhân hóa ${skinned.skinnedCount} bài toán lời văn theo chủ đề "${parsed.spec.theme}".`);
+        if ((enableSkinning || parsed.spec.enableSkinning) && parsed.spec.theme) {
+          const skinned = await skinMathWordProblems(rawBatch, parsed.spec.theme);
+          tokensUsed += skinned.tokensUsed;
+          if (skinned.skinnedCount > 0) {
+            notes.push(`Đã cá nhân hóa ${skinned.skinnedCount} bài toán lời văn theo chủ đề "${parsed.spec.theme}".`);
+          }
         }
-      }
 
-      exams = rawBatch.map((ex) => validateMathExam(ex).exam);
-    } else {
-      // Tiếng Việt: Shared-Passage Micro-JSON qua Gemini + Vietnamese Orthography Validator
-      const result = await generateVietnameseBatch({
-        grade: rawGrade,
-        term: rawTerm,
-        count: rawCount,
-        prompt,
-        schoolName,
-        academicYear
-      });
-      exams = result.exams;
-      tokensUsed = result.tokensUsed;
-      notes = result.fixes.slice(0, 6);
+        exams = rawBatch.map((ex) => validateMathExam(ex).exam);
+      } else {
+        const result = await generateVietnameseBatch({
+          grade: rawGrade,
+          term: rawTerm,
+          count: rawCount,
+          prompt,
+          schoolName,
+          academicYear
+        });
+        exams = result.exams;
+        tokensUsed = result.tokensUsed;
+        notes = result.fixes.slice(0, 6);
+      }
+    } catch (genErr) {
+      // AI lỗi hoàn toàn -> Tự động hoàn 100% số tiền đã khấu trừ vào ví người dùng!
+      if (chargedAmount > 0) {
+        billing.refundWalletAtomic(req.user.id, chargedAmount, {
+          referenceType: 'primary_exam_generate',
+          referenceId: '',
+          note: `Hoàn tiền tự động 100% do lỗi tạo bộ ${rawCount} đề`
+        });
+      }
+      throw genErr;
+    }
+
+    // Nếu AI chỉ tạo được một phần số đề đã trả tiền -> tự hoàn lại phần chênh lệch!
+    if (chargedAmount > 0 && exams.length < rawCount) {
+      const actualCost = billing.calculateExamPackCost(exams.length);
+      const refundDiff = Math.max(0, chargedAmount - actualCost);
+      if (refundDiff > 0) {
+        billing.refundWalletAtomic(req.user.id, refundDiff, {
+          referenceType: 'primary_exam_generate',
+          referenceId: '',
+          note: `Hoàn chênh lệch (tạo thành công ${exams.length}/${rawCount} đề)`
+        });
+        chargedAmount = actualCost;
+        notes.push(`Đã tự động hoàn lại ${refundDiff.toLocaleString('vi-VN')}đ vào ví cho các đề chưa tạo được.`);
+      }
     }
 
     const profile = getCurriculumProfile(subject, finalGrade, finalTerm);
@@ -191,6 +245,8 @@ router.post('/generate', requireAuth, async (req, res) => {
       ok: true,
       set: formatSetDetail(saved),
       tokensUsed,
+      chargedAmount,
+      walletBalance: billing.getUserWalletBalance(req.user.id),
       notes
     });
   } catch (err) {
@@ -356,11 +412,19 @@ router.post('/:id/to-live-quiz', requireAuth, (req, res) => {
 
     const mapped = mcqs.map((q, idx) => {
       const qId = newId('q');
+      const shapeVnMap = {
+        circle: 'Hình tròn',
+        triangle: 'Hình tam giác',
+        square: 'Hình vuông',
+        rectangle: 'Hình chữ nhật',
+        cube: 'Khối lập phương',
+        box: 'Khối hộp chữ nhật'
+      };
       const opts = (q.options || []).map((o, oi) => {
         if (typeof o === 'string') return o;
         if (o && typeof o === 'object') {
           if (o.text && String(o.text).trim()) return String(o.text).trim();
-          if (o.visual?.shape) return `Hình ${o.visual.shape}`;
+          if (o.visual?.shape) return shapeVnMap[o.visual.shape] || `Hình ${o.visual.shape}`;
         }
         return `Đáp án ${String.fromCharCode(65 + oi)}`;
       });

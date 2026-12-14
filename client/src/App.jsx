@@ -11,6 +11,7 @@ const PrimaryExamStudioPage = lazy(() => import('./pages/PrimaryExamStudioPage')
 const QuizEditorPage = lazy(() => import('./pages/QuizEditorPage'));
 const HostRoomPage = lazy(() => import('./pages/HostRoomPage'));
 const PlayRoomPage = lazy(() => import('./pages/PlayRoomPage'));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -22,6 +23,16 @@ function ProtectedRoute({ children }) {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+
+function AdminRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return <LoadingState label="Đang xác thực quyền Quản trị..." className="min-h-screen" />;
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== 'admin') return <Navigate to="/dashboard" replace />;
   return children;
 }
 
@@ -103,6 +114,14 @@ export default function App() {
               }
             />
             <Route path="/play/:roomCode" element={<PlayRoomPage />} />
+            <Route
+              path="/admin"
+              element={
+                <AdminRoute>
+                  <AdminDashboardPage />
+                </AdminRoute>
+              }
+            />
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>

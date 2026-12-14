@@ -1,6 +1,12 @@
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const { db } = require('../db/database');
+const {
+  isIpAllowedForAdmin,
+  verifyAdminMfaCookie,
+  getClientIp,
+  logAdminSecurityEvent
+} = require('../services/adminSecurity');
 
 const COOKIE_NAME = env.NODE_ENV === 'production' ? '__Host-quiz_studio_token' : 'quiz_studio_token';
 
@@ -51,13 +57,23 @@ function attachUser(req, res, next) {
   try {
     const payload = jwt.verify(token, env.JWT_SECRET);
     const row = db
-      .prepare('SELECT id, email, full_name, created_at FROM users WHERE id = ?')
+      .prepare(
+        `SELECT id, email, full_name, role, wallet_balance, free_trials_used,
+                is_locked, totp_enabled, admin_token_version, created_at
+         FROM users WHERE id = ?`
+      )
       .get(payload.sub);
     req.user = row
       ? {
           id: row.id,
           email: row.email,
           fullName: row.full_name,
+          role: row.role || 'user',
+          walletBalance: Number(row.wallet_balance) || 0,
+          freeTrialsUsed: Number(row.free_trials_used) || 0,
+          isLocked: Boolean(row.is_locked),
+          totpEnabled: Boolean(row.totp_enabled),
+          adminTokenVersion: Number(row.admin_token_version) || 1,
           createdAt: row.created_at
         }
       : null;
@@ -71,7 +87,57 @@ function requireAuth(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ error: 'Vui lòng đăng nhập để tiếp tục.' });
   }
+  if (req.user.isLocked) {
+    return res.status(403).json({ error: 'Tài khoản của bạn đang tạm khóa. Vui lòng liên hệ quản trị viên.' });
+  }
   return next();
+}
+
+/**
+ * Kiểm tra quyền Admin cơ bản (Role + IP Whitelist) — dùng cho các route thiết lập/xác thực 2FA
+ */
+function requireAdminBase(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+  }
+  if (req.user.isLocked) {
+    return res.status(403).json({ error: 'Tài khoản đang bị khóa.' });
+  }
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Bạn không có quyền truy cập trang Quản trị.' });
+  }
+  if (!isIpAllowedForAdmin(req)) {
+    const ip = getClientIp(req);
+    logAdminSecurityEvent(req.user.id, 'admin_ip_blocked', req.user.id, `Chặn truy cập Admin từ IP không nằm trong whitelist: ${ip}`, ip);
+    return res.status(403).json({
+      code: 'ADMIN_IP_NOT_ALLOWED',
+      error: 'Địa chỉ IP hiện tại không được phép truy cập trang Quản trị.'
+    });
+  }
+  return next();
+}
+
+/**
+ * Kiểm tra quyền Admin tối cao (Role + IP Whitelist + BẮT BUỘC 2FA TOTP đã xác thực trong phiên 30 phút)
+ */
+function requireAdmin(req, res, next) {
+  return requireAdminBase(req, res, () => {
+    if (!req.user.totpEnabled) {
+      return res.status(403).json({
+        code: 'ADMIN_2FA_SETUP_REQUIRED',
+        error: 'Tài khoản Quản trị bắt buộc phải kích hoạt xác thực 2 lớp (2FA) trước khi truy cập.'
+      });
+    }
+    const mfa = verifyAdminMfaCookie(req, req.user);
+    if (!mfa.valid) {
+      return res.status(403).json({
+        code: 'ADMIN_2FA_VERIFY_REQUIRED',
+        error: 'Vui lòng nhập mã xác thực 2 lớp (2FA) để mở khóa phiên Quản trị (hiệu lực 30 phút).'
+      });
+    }
+    req.adminMfaExpiresAt = mfa.expiresAt;
+    return next();
+  });
 }
 
 module.exports = {
@@ -80,5 +146,7 @@ module.exports = {
   setAuthCookie,
   clearAuthCookie,
   attachUser,
-  requireAuth
+  requireAuth,
+  requireAdminBase,
+  requireAdmin
 };

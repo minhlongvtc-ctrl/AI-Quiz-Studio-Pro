@@ -8,6 +8,7 @@
     "dev:server": "node --watch server.js",
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
+    "admin:manage": "node server/scripts/manageAdmin.js",
     "install:all": "npm install && npm --prefix client install"
   },
   "engines": {

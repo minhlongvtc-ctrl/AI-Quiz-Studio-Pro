@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
+const env = require('../config/env');
 const { db, newId, seedDefaultTemplateQuiz } = require('../db/database');
 const {
   signToken,
@@ -8,6 +9,7 @@ const {
   clearAuthCookie,
   requireAuth
 } = require('../middleware/auth');
+const { clearAdminMfaCookie } = require('../services/adminSecurity');
 
 const router = express.Router();
 
@@ -38,15 +40,17 @@ router.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(parsed.data.password, 10);
     const id = newId('usr');
     const now = new Date().toISOString();
+    // Bảo mật tối cao: mọi đăng ký qua HTTP luôn có role = 'user' (không bao giờ tự phong admin)
+    const role = 'user';
 
     db.prepare(
-      'INSERT INTO users (id, email, password_hash, full_name, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, email, passwordHash, parsed.data.fullName, now);
+      'INSERT INTO users (id, email, password_hash, full_name, role, wallet_balance, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
+    ).run(id, email, passwordHash, parsed.data.fullName, role, now);
 
     // Seed 1 sample quiz so new users can test Host/Play immediately
     seedDefaultTemplateQuiz(id);
 
-    const user = { id, email, fullName: parsed.data.fullName, createdAt: now };
+    const user = { id, email, fullName: parsed.data.fullName, role, walletBalance: 0, createdAt: now };
     const token = signToken(user);
     setAuthCookie(res, token);
 
@@ -66,11 +70,14 @@ router.post('/login', async (req, res) => {
 
     const email = parsed.data.email.toLowerCase();
     const row = db
-      .prepare('SELECT id, email, password_hash, full_name, created_at FROM users WHERE email = ?')
+      .prepare('SELECT id, email, password_hash, full_name, role, wallet_balance, is_locked, created_at FROM users WHERE email = ?')
       .get(email);
 
     if (!row) {
       return res.status(401).json({ error: 'Email hoặc mật khẩu không chính xác.' });
+    }
+    if (row.is_locked) {
+      return res.status(403).json({ error: 'Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.' });
     }
 
     const match = await bcrypt.compare(parsed.data.password, row.password_hash);
@@ -82,6 +89,8 @@ router.post('/login', async (req, res) => {
       id: row.id,
       email: row.email,
       fullName: row.full_name,
+      role: row.role || 'user',
+      walletBalance: Number(row.wallet_balance) || 0,
       createdAt: row.created_at
     };
     const token = signToken(user);
@@ -96,6 +105,7 @@ router.post('/login', async (req, res) => {
 
 router.post('/logout', (req, res) => {
   clearAuthCookie(res);
+  clearAdminMfaCookie(res);
   return res.json({ ok: true });
 });
 

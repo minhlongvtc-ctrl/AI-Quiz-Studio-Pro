@@ -263,6 +263,114 @@ try {
   console.error('Migration primary_exam_sets warning:', err.message);
 }
 
+// Safe migration: Financial Wallet, SePay Payment Orders, Unmatched Webhooks & Admin Audit Logs
+try {
+  const userCols = db.prepare('PRAGMA table_info(users)').all();
+  const hasUserCol = (name) => userCols.some((c) => c.name === name);
+  if (!hasUserCol('role')) {
+    db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';");
+  }
+  if (!hasUserCol('wallet_balance')) {
+    db.exec('ALTER TABLE users ADD COLUMN wallet_balance INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasUserCol('free_trials_used')) {
+    db.exec('ALTER TABLE users ADD COLUMN free_trials_used INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasUserCol('is_locked')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasUserCol('totp_secret_enc')) {
+    db.exec("ALTER TABLE users ADD COLUMN totp_secret_enc TEXT NOT NULL DEFAULT '';");
+  }
+  if (!hasUserCol('totp_enabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasUserCol('totp_recovery_hashes')) {
+    db.exec("ALTER TABLE users ADD COLUMN totp_recovery_hashes TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!hasUserCol('admin_token_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN admin_token_version INTEGER NOT NULL DEFAULT 1;');
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id TEXT PRIMARY KEY,
+      order_code TEXT UNIQUE NOT NULL,
+      user_id TEXT NOT NULL,
+      purpose TEXT NOT NULL DEFAULT 'topup',
+      expected_amount INTEGER NOT NULL,
+      received_amount INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      sepay_tx_id TEXT UNIQUE,
+      transfer_content TEXT NOT NULL DEFAULT '',
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      raw_webhook_json TEXT NOT NULL DEFAULT '',
+      expires_at TEXT NOT NULL,
+      paid_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS wallet_ledger (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      order_id TEXT,
+      type TEXT NOT NULL,
+      amount_vnd INTEGER NOT NULL,
+      balance_before INTEGER NOT NULL,
+      balance_after INTEGER NOT NULL,
+      reference_type TEXT NOT NULL DEFAULT '',
+      reference_id TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      actor_id TEXT NOT NULL DEFAULT 'system',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES payment_orders(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS unmatched_webhooks (
+      id TEXT PRIMARY KEY,
+      sepay_tx_id TEXT UNIQUE NOT NULL,
+      gateway TEXT NOT NULL DEFAULT '',
+      account_number TEXT NOT NULL DEFAULT '',
+      amount_vnd INTEGER NOT NULL,
+      transfer_content TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'unassigned',
+      assigned_user_id TEXT,
+      resolved_by TEXT,
+      resolved_note TEXT NOT NULL DEFAULT '',
+      raw_payload_json TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      resolved_at TEXT,
+      FOREIGN KEY (assigned_user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id TEXT PRIMARY KEY,
+      admin_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL DEFAULT '',
+      target_id TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      before_json TEXT NOT NULL DEFAULT '{}',
+      after_json TEXT NOT NULL DEFAULT '{}',
+      ip_address TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (admin_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_wallet_ledger_user ON wallet_ledger(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_wallet_ledger_type ON wallet_ledger(type, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_unmatched_status ON unmatched_webhooks(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC);
+  `);
+} catch (err) {
+  console.error('Migration billing/admin tables warning:', err.message);
+}
+
 // Safe migration: convert legacy string[] options_json into ID-based [{ id, text, isCorrect, pinToBottom }]
 try {
   const rows = db.prepare('SELECT id, options_json, correct_index FROM questions').all();

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="48" y1="36" x2="464" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B2239"/>
+      <stop offset="52%" stop-color="#0E2841"/>
+      <stop offset="100%" stop-color="#175D98"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="256" cy="148" r="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.32"/>
+      <stop offset="60%" stop-color="#1C79C0" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0E2841" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="goldGrad" x1="176" y1="90" x2="336" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="48%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="petalLeft" x1="90" y1="240" x2="256" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBE8FF"/>
+    </linearGradient>
+    <linearGradient id="petalRight" x1="422" y1="240" x2="256" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#93C5FD"/>
+    </linearGradient>
+    <linearGradient id="nibGrad" x1="256" y1="162" x2="256" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#1C79C0"/>
+    </linearGradient>
+    <linearGradient id="borderShine" x1="60" y1="30" x2="452" y2="482" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FBBF24" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Nền bo tròn hiện đại -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#topGlow)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" stroke="url(#borderShine)" stroke-width="5"/>
+
+  <!-- Vòng tròn Khuê Văn Các cách điệu mờ tạo chiều sâu học thuật -->
+  <circle cx="256" cy="256" r="184" stroke="#7DD3FC" stroke-opacity="0.16" stroke-width="2.5" stroke-dasharray="10 10"/>
+
+  <!-- Hai cánh sen ngoài (ôm lấy trang sách — biểu tượng văn hóa Việt Nam) -->
+  <path d="M256 368 C196 362 126 322 92 254 C144 260 198 286 244 334 Z" fill="#38BDF8" fill-opacity="0.28"/>
+  <path d="M256 368 C316 362 386 322 420 254 C368 260 314 286 268 334 Z" fill="#38BDF8" fill-opacity="0.22"/>
+
+  <!-- Trang sách mở cách điệu thành cánh hoa sen vươn lên (Tôn sư trọng đạo) -->
+  <path d="M248 370 C206 346 146 332 104 334 C104 284 114 236 138 206 C178 220 222 258 248 308 Z" fill="url(#petalLeft)"/>
+  <path d="M264 370 C306 346 366 332 408 334 C408 284 398 236 374 206 C334 220 290 258 264 308 Z" fill="url(#petalRight)"/>
+
+  <!-- Nét gân trang sách tinh tế -->
+  <path d="M138 256 C172 264 208 284 234 316" stroke="#1C79C0" stroke-opacity="0.38" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M130 294 C166 298 202 312 232 338" stroke="#1C79C0" stroke-opacity="0.28" stroke-width="4" stroke-linecap="round"/>
+  <path d="M374 256 C340 264 304 284 278 316" stroke="#0E2841" stroke-opacity="0.30" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M382 294 C346 298 310 312 280 338" stroke="#0E2841" stroke-opacity="0.22" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Ngòi bút tri thức cách điệu thành búp sen trung tâm vươn tới tương lai -->
+  <path d="M256 154 C284 198 300 246 292 296 C280 318 268 336 256 352 C244 336 232 318 220 296 C212 246 228 198 256 154 Z" fill="url(#nibGrad)" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Khe ngòi bút & chấm mực vàng -->
+  <line x1="256" y1="168" x2="256" y2="254" stroke="#0E2841" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="256" cy="264" r="11" fill="url(#goldGrad)" stroke="#0E2841" stroke-width="3.5"/>
+
+  <!-- Dải đế vàng ấm nâng đỡ trang sách (Nền tảng đạo lý vững bền) -->
+  <path d="M126 376 C174 406 218 416 256 416 C294 416 338 406 386 376 C352 418 306 436 256 436 C206 436 160 418 126 376 Z" fill="url(#goldGrad)"/>
+
+  <!-- Ngôi sao AI 4 cánh tỏa sáng ở đỉnh (Năng động, hiện đại, sáng tạo) -->
+  <path d="M256 64 L268 104 L308 116 L268 128 L256 168 L244 128 L204 116 L244 104 Z" fill="url(#goldGrad)"/>
+  <circle cx="172" cy="134" r="8" fill="#7DD3FC" fill-opacity="0.9"/>
+  <circle cx="340" cy="134" r="8" fill="#FDE047" fill-opacity="0.92"/>
+  <path d="M358 164 L363 178 L377 183 L363 188 L358 202 L353 188 L339 183 L353 178 Z" fill="#FDE047" fill-opacity="0.85"/>
+</svg>

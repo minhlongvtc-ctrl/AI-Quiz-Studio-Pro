@@ -46,9 +46,11 @@ export default function LoginPage() {
       {/* Left Hero */}
       <div className="order-2 lg:order-1 lg:col-span-7 bg-gradient-to-br from-[#091C2E] via-[#0E2841] to-[#1C79C0] text-white px-6 py-7 sm:p-12 lg:p-16 flex flex-col justify-between gap-8 lg:gap-0">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
-            <Zap className="w-6 h-6 text-[#EF8823]" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="AI Quiz Studio"
+            className="w-12 h-12 rounded-2xl shadow-lg object-contain ring-1 ring-white/20"
+          />
           <div>
             <div className="text-xl font-black tracking-tight">AI Quiz Studio</div>
             <div className="text-xs text-blue-200">Powered by Smart AI &amp; Live Sync Engine</div>

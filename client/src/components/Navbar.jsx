@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   FileUp,
@@ -6,11 +6,14 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  ShieldCheck,
   Sparkles,
-  X,
-  Zap
+  Wallet,
+  X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { api } from '../lib/api';
+import WalletTopupModal from './WalletTopupModal';
 
 const navigation = [
   { path: '/dashboard', label: 'Thư viện & Phòng thi', mobileLabel: 'Thư viện', icon: LayoutDashboard },
@@ -28,6 +31,33 @@ export default function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [walletBalance, setWalletBalance] = useState(user?.walletBalance ?? 0);
+  const [showWalletModal, setShowWalletModal] = useState(false);
+
+  const refreshWallet = async () => {
+    if (!user) return;
+    try {
+      const data = await api.get('/api/billing/me');
+      if (typeof data?.walletBalance === 'number') {
+        setWalletBalance(data.walletBalance);
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  useEffect(() => {
+    if (typeof user?.walletBalance === 'number') {
+      setWalletBalance(user.walletBalance);
+    }
+    refreshWallet();
+  }, [user?.id]);
+
+  useEffect(() => {
+    const handler = () => refreshWallet();
+    window.addEventListener('wallet:updated', handler);
+    return () => window.removeEventListener('wallet:updated', handler);
+  }, [user?.id]);
 
   const handleLogout = async () => {
     setMobileOpen(false);
@@ -50,9 +80,11 @@ export default function Navbar() {
     <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[var(--content-max)] items-center justify-between gap-4 px-[var(--space-page-x)]">
         <Link to="/dashboard" className="group flex min-w-0 items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0E2841] to-[#1C79C0] text-white shadow-sm">
-            <Zap className="h-5 w-5 text-[#EF8823]" />
-          </span>
+          <img
+            src="/logo.png"
+            alt="AI Quiz Studio"
+            className="h-9 w-9 shrink-0 rounded-xl shadow-sm object-contain transition-transform group-hover:scale-105"
+          />
           <span className="min-w-0">
             <span className="block truncate text-base font-black leading-tight tracking-tight text-slate-900">
               AI Quiz <span className="text-[#1C79C0]">Studio</span>
@@ -68,9 +100,30 @@ export default function Navbar() {
               {label}
             </Link>
           ))}
+          {user?.role === 'admin' && (
+            <Link
+              to="/admin"
+              className={linkClass('/admin')}
+              aria-current={isActive(location, '/admin') ? 'page' : undefined}
+            >
+              <ShieldCheck className="h-4 w-4" />
+              Quản trị
+            </Link>
+          )}
         </nav>
 
         <div className="flex items-center gap-2">
+          {user && (
+            <button
+              type="button"
+              onClick={() => setShowWalletModal(true)}
+              title="Mở Ví & Nạp tiền qua VietQR / SePay"
+              className="ui-motion inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3 text-xs font-black text-amber-900 hover:border-amber-300 hover:bg-amber-100 cursor-pointer"
+            >
+              <Wallet className="h-4 w-4 text-amber-600" />
+              <span>{Number(walletBalance || 0).toLocaleString('vi-VN')}đ</span>
+            </button>
+          )}
           {user && (
             <div className="hidden text-right xl:block">
               <div className="text-sm font-bold leading-tight text-slate-800">{user.fullName}</div>
@@ -114,9 +167,28 @@ export default function Navbar() {
                 {mobileLabel}
               </Link>
             ))}
+            {user?.role === 'admin' && (
+              <Link
+                to="/admin"
+                className={linkClass('/admin', true)}
+                aria-current={isActive(location, '/admin') ? 'page' : undefined}
+                onClick={() => setMobileOpen(false)}
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Quản trị Admin
+              </Link>
+            )}
           </nav>
         </div>
       )}
+
+      <WalletTopupModal
+        open={showWalletModal}
+        onClose={() => setShowWalletModal(false)}
+        onPaidSuccess={() => {
+          refreshWallet();
+        }}
+      />
     </header>
   );
 }

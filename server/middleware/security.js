@@ -34,7 +34,9 @@ function csrfProtection(req, res, next) {
 
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
   const authenticated = Boolean(req.cookies?.['__Host-quiz_studio_token'] || req.cookies?.quiz_studio_token);
-  if (!mutating || !authenticated || !req.path.startsWith('/api/')) return next();
+  if (!mutating || !authenticated || !req.path.startsWith('/api/') || req.path === '/api/billing/sepay-webhook') {
+    return next();
+  }
 
   const origin = req.get('origin');
   const host = req.get('host');

@@ -53,5 +53,18 @@ module.exports = {
       : 3,
   DEFAULT_ANSWER_DURATION_SEC: Number(process.env.DEFAULT_ANSWER_DURATION_SEC) || 20,
   DEFAULT_REVEAL_DURATION_SEC: Number(process.env.DEFAULT_REVEAL_DURATION_SEC) || 5,
-  MAX_UPLOAD_MB: 25
+  MAX_UPLOAD_MB: 25,
+  // Billing, SePay VietQR & Admin Portal configuration
+  // Bảo mật tối cao: KHÔNG tự phong Admin qua .env; chỉ cấp quyền qua CLI nội bộ (server/scripts/manageAdmin.js)
+  // Tùy chọn khóa IP cho Admin (VD: 127.0.0.1,::1,203.113.x.x). Để trống = cho phép mọi IP nhưng vẫn bắt buộc 2FA.
+  ADMIN_ALLOWED_IPS: (process.env.ADMIN_ALLOWED_IPS || '')
+    .split(',')
+    .map((ip) => ip.trim())
+    .filter(Boolean),
+  VIETQR_BANK_ID: (process.env.VIETQR_BANK_ID || 'MB').trim().toUpperCase(),
+  VIETQR_ACCOUNT_NO: (process.env.VIETQR_ACCOUNT_NO || '0000000000').trim(),
+  VIETQR_ACCOUNT_NAME: (process.env.VIETQR_ACCOUNT_NAME || 'AI QUIZ STUDIO').trim().toUpperCase(),
+  SEPAY_WEBHOOK_SECRET: (process.env.SEPAY_WEBHOOK_SECRET || 'dev-sepay-secret-change-in-prod').trim(),
+  PRICE_PER_EXAM_VND: Number(process.env.PRICE_PER_EXAM_VND) || 5000,
+  MAX_PACK_PRICE_VND: Number(process.env.MAX_PACK_PRICE_VND) || 50000
 };

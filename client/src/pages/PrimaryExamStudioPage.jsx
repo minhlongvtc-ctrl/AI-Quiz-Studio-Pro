@@ -21,6 +21,7 @@ import AppShell from '../components/layout/AppShell';
 import MathExamA4Sheet from '../components/primary/MathExamA4Sheet';
 import VietnameseExamA4Sheet from '../components/primary/VietnameseExamA4Sheet';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
+import WalletTopupModal from '../components/WalletTopupModal';
 import { api, getCsrfToken } from '../lib/api';
 
 const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
@@ -67,6 +68,8 @@ async function postJsonWithSilentRetry(url, body, { signal, maxRetries = 2, onRe
       const isTransient = TRANSIENT_HTTP_STATUSES.has(res.status) || Boolean(data?.retryable);
       const err = new Error(sanitizeFriendlyError(data?.error || (typeof data === 'string' ? data : '')));
       err.status = res.status;
+      err.code = data?.code || null;
+      err.data = data;
       err.retryable = isTransient;
       lastErr = err;
 
@@ -78,6 +81,7 @@ async function postJsonWithSilentRetry(url, body, { signal, maxRetries = 2, onRe
       throw err;
     } catch (err) {
       if (err?.name === 'AbortError') throw err;
+      if (err?.status === 402) throw err;
       lastErr = err;
       const isNetworkErr = !err?.status;
       if ((isNetworkErr || err?.retryable) && attempt < maxRetries) {
@@ -145,6 +149,8 @@ export default function PrimaryExamStudioPage() {
   const [error, setError] = useState('');
   const [canRetryAction, setCanRetryAction] = useState(false);
   const [notice, setNotice] = useState('');
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [shortfallInfo, setShortfallInfo] = useState(null);
   const abortRef = useRef(null);
   const lastRetryFnRef = useRef(null);
 
@@ -228,14 +234,24 @@ export default function PrimaryExamStudioPage() {
       setSelectedExamIdx(0);
       setEditMode(false);
       setDirty(false);
+      const chargedLabel =
+        data.billing?.chargedAmount > 0
+          ? ` • Đã trừ ${Number(data.billing.chargedAmount).toLocaleString('vi-VN')}đ`
+          : '';
       const tokenMsg =
         data.tokensUsed === 0
-          ? 'Sinh tức thì bằng Bộ sinh chuẩn hóa (0 token AI)!'
-          : `Hoàn tất sinh ${data.set.exams.length} đề (Tiêu thụ ${data.tokensUsed.toLocaleString('vi-VN')} tokens).`;
+          ? `Sinh tức thì bằng Bộ sinh chuẩn hóa (0 token AI)${chargedLabel}!`
+          : `Hoàn tất sinh ${data.set.exams.length} đề (Tiêu thụ ${data.tokensUsed.toLocaleString('vi-VN')} tokens${chargedLabel}).`;
       setNotice(tokenMsg);
+      window.dispatchEvent(new Event('wallet:updated'));
       loadSavedSets();
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      if (err?.status === 402 && err?.code === 'INSUFFICIENT_BALANCE') {
+        setShortfallInfo(err.data || null);
+        setWalletModalOpen(true);
+        return;
+      }
       setError(sanitizeFriendlyError(err.message));
       setCanRetryAction(true);
     } finally {
@@ -687,7 +703,25 @@ export default function PrimaryExamStudioPage() {
                   : subject === 'math' && !prompt.trim()
                     ? `Sinh ngay ${count} đề Toán Lớp ${grade} (0 token)`
                     : `Tạo ${count} đề ${subject === 'math' ? 'Toán' : 'Tiếng Việt'} Lớp ${grade}`}
+                {!generating && (
+                  <span
+                    className={`ml-1 px-2 py-0.5 rounded-full text-[11px] font-black ${
+                      count <= 1
+                        ? 'bg-emerald-400/25 text-emerald-100'
+                        : 'bg-amber-400/25 text-amber-100'
+                    }`}
+                  >
+                    {count <= 1
+                      ? 'Miễn phí'
+                      : `${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ`}
+                  </span>
+                )}
               </button>
+              <p className="text-[11px] text-center text-slate-500">
+                {count <= 1
+                  ? 'Tạo 1 đề luôn miễn phí 100%.'
+                  : `Gói ${count} đề khác nhau: ${Math.min(50000, count * 5000).toLocaleString('vi-VN')}đ (5.000đ/đề, tối đa 50.000đ cho 10 đề). Hoàn tiền tự động nếu AI gặp sự cố.`}
+              </p>
             </form>
 
             {/* Thư viện bộ đề Tiểu học đã lưu */}
@@ -911,6 +945,22 @@ export default function PrimaryExamStudioPage() {
           </div>
         </div>
       </main>
+
+      <WalletTopupModal
+        open={walletModalOpen}
+        onClose={() => {
+          setWalletModalOpen(false);
+          setShortfallInfo(null);
+        }}
+        suggestedAmount={shortfallInfo?.shortfall || 0}
+        shortfallInfo={shortfallInfo}
+        onPaidSuccess={() => {
+          window.dispatchEvent(new Event('wallet:updated'));
+          setWalletModalOpen(false);
+          setShortfallInfo(null);
+          runGenerate();
+        }}
+      />
     </AppShell>
   );
 }
