@@ -9,7 +9,7 @@ Dự án Node.js + Express cho phép sinh viên quét mã QR vào **phòng chờ
 Cách này giúp sinh viên dùng **4G/5G hoặc bất kỳ mạng Wi-Fi nào** đều quét QR tham gia được mà không cần mở tunnel trên máy tính.
 
 1. Tạo một repository mới (trống, không tích thêm README/.gitignore) trên GitHub: https://github.com/new
-2. Mở Terminal trong thư mục `dat-secc-quiz-server` và đẩy code lên GitHub:
+2. Mở Terminal trong thư mục `AI Quiz Studio Pro` và đẩy code lên GitHub:
    ```bash
    git init -b main
    git add .
@@ -36,7 +36,7 @@ Cách này giúp sinh viên dùng **4G/5G hoặc bất kỳ mạng Wi-Fi nào** 
 - **Visual Studio Code**
 
 ### Các bước chạy
-1. Mở thư mục `dat-secc-quiz-server` bằng VS Code (`File → Open Folder`).
+1. Mở thư mục `AI Quiz Studio Pro` bằng VS Code (`File → Open Folder`).
 2. Mở Terminal trong VS Code (`Ctrl + \``) và chạy:
    ```bash
    npm install
