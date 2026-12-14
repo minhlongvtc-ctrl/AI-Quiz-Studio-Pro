@@ -15,7 +15,9 @@ const ALLOWED_DIAGRAM_TYPES = [
   'geometry_3d',
   'circuit_dc',
   'optics_lens',
-  'stat_chart'
+  'stat_chart',
+  'cubic_graph',
+  'wave_oscillation'
 ];
 
 const DiagramSpecSchema = z

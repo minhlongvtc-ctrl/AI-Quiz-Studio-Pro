@@ -63,6 +63,30 @@ const STAGE_SETS = {
       title: 'Đang cập nhật đáp án & đồng bộ cấu trúc đề 7991...',
       sub: 'Kiểm định tính duy nhất của đáp án và chuẩn hóa hiển thị.'
     }
+  ],
+  highschool_generate: [
+    {
+      title: 'Hệ thống AI đang lập ma trận THPT (TT 22 · CV 7991 · QĐ 764)...',
+      sub: 'Khởi tạo công thức Giải tích, Vật lí, Hóa học hữu cơ/vô cơ (LaTeX / mhchem) và đồ thị vector.'
+    },
+    {
+      title: 'Đang cân bằng 3 mức Biết 40% – Hiểu 30% – Vận dụng 30%...',
+      sub: 'Kiểm định cú pháp LaTeX, cân bằng phương trình hóa học và xác minh tổng điểm 10,00đ.'
+    },
+    {
+      title: 'Đang hoàn thiện đề thi THPT, đáp án chi tiết, ma trận & bản đặc tả...',
+      sub: 'Chuẩn hóa trang A4 và sẵn sàng xuất file Word Equation (OMML) chỉnh sửa trực tiếp.'
+    }
+  ],
+  highschool_reroll: [
+    {
+      title: 'Hệ thống AI đang biên soạn câu hỏi THPT thay thế mới...',
+      sub: 'Giữ đúng chuyên đề, thang điểm và kiểm tra lại cú pháp LaTeX / mhchem.'
+    },
+    {
+      title: 'Đang đồng bộ đáp án & cấu trúc đề chuẩn Bộ GD&ĐT...',
+      sub: 'Kiểm định tính duy nhất của các phương án và cập nhật bản in A4.'
+    }
   ]
 };
 
@@ -74,15 +98,19 @@ export default function AiBrainLoader({
   compact = false
 }) {
   const stages =
-    mode === 'secondary_reroll'
-      ? STAGE_SETS.secondary_reroll
-      : mode === 'secondary_generate'
-        ? STAGE_SETS.secondary_generate
-        : mode === 'reroll'
-          ? STAGE_SETS.reroll
-          : subject === 'math'
-            ? STAGE_SETS.math_generate
-            : STAGE_SETS.vietnamese_generate;
+    mode === 'highschool_reroll'
+      ? STAGE_SETS.highschool_reroll
+      : mode === 'highschool_generate'
+        ? STAGE_SETS.highschool_generate
+        : mode === 'secondary_reroll'
+          ? STAGE_SETS.secondary_reroll
+          : mode === 'secondary_generate'
+            ? STAGE_SETS.secondary_generate
+            : mode === 'reroll'
+              ? STAGE_SETS.reroll
+              : subject === 'math'
+                ? STAGE_SETS.math_generate
+                : STAGE_SETS.vietnamese_generate;
 
   const [stageIdx, setStageIdx] = useState(0);
 

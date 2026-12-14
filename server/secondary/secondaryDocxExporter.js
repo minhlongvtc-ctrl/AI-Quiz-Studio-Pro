@@ -68,7 +68,8 @@ function p(text, opts = {}) {
 }
 
 function buildExamHeaderTable(exam, meta) {
-  const schoolLine = (meta.schoolName || 'TRƯỜNG THCS ............................').toUpperCase();
+  const deptLine = (meta.departmentLabel || 'PHÒNG GIÁO DỤC VÀ ĐÀO TẠO').toUpperCase();
+  const schoolLine = (meta.schoolName || meta.defaultSchoolLabel || 'TRƯỜNG THCS ............................').toUpperCase();
   const termLine = (meta.termLabel || 'KIỂM TRA ĐỊNH KÌ').toUpperCase();
   const yearLine = `Năm học: ${meta.academicYear || '2026 – 2027'}`;
 
@@ -79,7 +80,7 @@ function buildExamHeaderTable(exam, meta) {
         children: [
           makeCell(
             [
-              p('PHÒNG GIÁO DỤC VÀ ĐÀO TẠO', { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 20 }),
+              p(deptLine, { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 20 }),
               p(schoolLine, { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 40 }),
               p(`Mã đề: ${exam.examCode || `10${exam.examNumber}`}`, {
                 alignment: AlignmentType.CENTER,
@@ -577,7 +578,8 @@ async function buildSingleExamDocxBuffer(exam, meta, { includeAnswers = true, in
  * Xuất 1 file .docx (khi bộ có 1 đề) hoặc 1 gói .zip (khi bộ có nhiều đề)
  */
 async function exportSecondaryExamsBundle({ exams, meta, matrix, specification, includeAnswers = true, includeMatrix = true }) {
-  const safeBaseName = `De_THCS_${meta.subject}_Lop${meta.grade}_${meta.term}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const prefix = meta.filePrefix || 'De_THCS';
+  const safeBaseName = `${prefix}_${meta.subject}_Lop${meta.grade}_${meta.term}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 
   if (exams.length === 1) {
     const buffer = await buildSingleExamDocxBuffer(exams[0], meta, {

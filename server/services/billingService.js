@@ -7,6 +7,7 @@ const ORDER_EXPIRE_MINUTES = 20;
 
 const MAX_FREE_TRIALS = 3;
 const SECONDARY_REROLL_PRICE_VND = 1000;
+const HIGHSCHOOL_REROLL_PRICE_VND = 1000;
 const PRIMARY_VIET_SECTION_REROLL_PRICE_VND = 2500;
 const PRIMARY_VIET_ALL_REROLL_PRICE_VND = 5000;
 const PRIMARY_MATH_FREE_REROLLS_PER_EXAM = 3;
@@ -92,6 +93,10 @@ function calculatePrimaryRerollCost({ subject, scope = 'reading', mathRerollsUse
 
 function calculateSecondaryRerollCost() {
   return SECONDARY_REROLL_PRICE_VND;
+}
+
+function calculateHighSchoolRerollCost() {
+  return HIGHSCHOOL_REROLL_PRICE_VND;
 }
 
 /**
@@ -637,6 +642,7 @@ module.exports = {
   runAtomic,
   MAX_FREE_TRIALS,
   SECONDARY_REROLL_PRICE_VND,
+  HIGHSCHOOL_REROLL_PRICE_VND,
   PRIMARY_VIET_SECTION_REROLL_PRICE_VND,
   PRIMARY_VIET_ALL_REROLL_PRICE_VND,
   PRIMARY_MATH_FREE_REROLLS_PER_EXAM,
@@ -647,6 +653,7 @@ module.exports = {
   restoreFreeTrialAtomic,
   calculatePrimaryRerollCost,
   calculateSecondaryRerollCost,
+  calculateHighSchoolRerollCost,
   calculateExportVariantsCost,
   buildVietQrUrl,
   extractOrderCodeFromContent,

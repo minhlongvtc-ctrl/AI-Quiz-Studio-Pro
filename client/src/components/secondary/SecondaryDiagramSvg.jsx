@@ -244,6 +244,62 @@ export default function SecondaryDiagramSvg({ diagram }) {
         })}
       </svg>
     );
+  } else if (diagram.type === 'cubic_graph') {
+    const w = 360;
+    const h = 240;
+    const cx = w / 2;
+    const cy = h / 2 + 8;
+    const unit = 28;
+    const a = num(params.a, 0.4);
+    const b = num(params.b, 0);
+    const c = num(params.c, -1.6);
+    const d = num(params.d, 0);
+    const pts = [];
+    for (let xVal = -3.8; xVal <= 3.8; xVal += 0.12) {
+      const yVal = a * xVal * xVal * xVal + b * xVal * xVal + c * xVal + d;
+      if (yVal >= -3.8 && yVal <= 3.8) {
+        pts.push(`${(cx + xVal * unit).toFixed(1)},${(cy - yVal * unit).toFixed(1)}`);
+      }
+    }
+    svgEl = (
+      <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto h-auto max-w-[360px] w-full rounded-lg border border-slate-200 bg-white">
+        <line x1={22} y1={cy} x2={w - 16} y2={cy} stroke="#0f172a" strokeWidth="1.5" />
+        <line x1={cx} y1={h - 14} x2={cx} y2={14} stroke="#0f172a" strokeWidth="1.5" />
+        <polyline points={pts.join(' ')} fill="none" stroke="#1c79c0" strokeWidth="2.4" />
+        <text x={w - 18} y={cy + 15} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">x</text>
+        <text x={cx + 8} y={22} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">y</text>
+        <text x={cx - 12} y={cy + 14} fontFamily="Times New Roman, serif" fontSize="12" fill="#0f172a">O</text>
+        <text x={24} y={26} fontFamily="Times New Roman, serif" fontWeight="bold" fontSize="13" fill="#1c79c0">
+          {params.label || 'y = ax³ + bx² + cx + d'}
+        </text>
+      </svg>
+    );
+  } else if (diagram.type === 'wave_oscillation') {
+    const w = 360;
+    const h = 205;
+    const ox = 42;
+    const oy = h / 2 + 4;
+    const ampPx = 56;
+    const pts = [];
+    for (let px = 0; px <= 280; px += 4) {
+      const theta = (px / 140) * Math.PI * 2;
+      const py = oy - Math.sin(theta) * ampPx;
+      pts.push(`${(ox + px).toFixed(1)},${py.toFixed(1)}`);
+    }
+    svgEl = (
+      <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto h-auto max-w-[360px] w-full rounded-lg border border-slate-200 bg-white">
+        <line x1={ox} y1={oy - ampPx} x2={w - 22} y2={oy - ampPx} stroke="#cbd5e1" strokeWidth="1" strokeDasharray="4 3" />
+        <line x1={ox} y1={oy + ampPx} x2={w - 22} y2={oy + ampPx} stroke="#cbd5e1" strokeWidth="1" strokeDasharray="4 3" />
+        <line x1={22} y1={oy} x2={w - 16} y2={oy} stroke="#0f172a" strokeWidth="1.5" />
+        <line x1={ox} y1={h - 14} x2={ox} y2={16} stroke="#0f172a" strokeWidth="1.5" />
+        <polyline points={pts.join(' ')} fill="none" stroke="#1c79c0" strokeWidth="2.4" />
+        <text x={ox - 20} y={oy - ampPx + 4} fontFamily="Times New Roman, serif" fontWeight="bold" fontSize="12" fill="#0f172a">+{params.amplitudeLabel || 'A'}</text>
+        <text x={ox - 22} y={oy + ampPx + 4} fontFamily="Times New Roman, serif" fontWeight="bold" fontSize="12" fill="#0f172a">-{params.amplitudeLabel || 'A'}</text>
+        <text x={ox + 136} y={oy + 16} fontFamily="Times New Roman, serif" fontWeight="bold" fontSize="12" fill="#1c79c0">{params.periodLabel || 'T'}</text>
+        <text x={w - 18} y={oy + 15} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">{params.xLabel || 't'}</text>
+        <text x={ox + 8} y={22} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">{params.yLabel || 'x'}</text>
+      </svg>
+    );
   }
 
   if (!svgEl) return null;

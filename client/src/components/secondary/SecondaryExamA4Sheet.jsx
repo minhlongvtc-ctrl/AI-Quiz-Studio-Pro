@@ -9,7 +9,9 @@ export default function SecondaryExamA4Sheet({
   examSet,
   examIndex = 0,
   onRerollQuestion,
-  rerollingKey = ''
+  rerollingKey = '',
+  departmentLabel = 'PHÒNG GIÁO DỤC VÀ ĐÀO TẠO',
+  defaultSchoolLabel = 'TRƯỜNG THCS ............................'
 }) {
   const [view, setView] = useState('exam'); // 'exam' | 'answers' | 'matrix' | 'spec'
 
@@ -118,9 +120,9 @@ export default function SecondaryExamA4Sheet({
             {/* Header 2 cột chuẩn hành chính */}
             <div className="grid grid-cols-12 gap-3 border-b-2 border-slate-900 pb-3 text-center">
               <div className="col-span-5 space-y-0.5">
-                <div className="text-xs font-bold uppercase">PHÒNG GIÁO DỤC VÀ ĐÀO TẠO</div>
+                <div className="text-xs font-bold uppercase">{departmentLabel}</div>
                 <div className="text-xs font-bold uppercase">
-                  {examSet.schoolName || 'TRƯỜNG THCS ............................'}
+                  {examSet.schoolName || defaultSchoolLabel}
                 </div>
                 <div className="pt-1 text-xs font-bold">
                   Mã đề: <span className="border border-slate-800 px-1.5 py-0.5">{exam.examCode || `10${exam.examNumber}`}</span>

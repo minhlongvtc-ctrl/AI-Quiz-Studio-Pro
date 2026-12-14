@@ -10,6 +10,7 @@ const StudioPage = lazy(() => import('./pages/StudioPage'));
 const ImportQuizPage = lazy(() => import('./pages/ImportQuizPage'));
 const PrimaryExamStudioPage = lazy(() => import('./pages/PrimaryExamStudioPage'));
 const SecondaryExamStudioPage = lazy(() => import('./pages/SecondaryExamStudioPage'));
+const HighSchoolExamStudioPage = lazy(() => import('./pages/HighSchoolExamStudioPage'));
 const QuizEditorPage = lazy(() => import('./pages/QuizEditorPage'));
 const HostRoomPage = lazy(() => import('./pages/HostRoomPage'));
 const PlayRoomPage = lazy(() => import('./pages/PlayRoomPage'));
@@ -104,6 +105,22 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <SecondaryExamStudioPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/highschool-studio"
+              element={
+                <ProtectedRoute>
+                  <HighSchoolExamStudioPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/highschool-studio/:id"
+              element={
+                <ProtectedRoute>
+                  <HighSchoolExamStudioPage />
                 </ProtectedRoute>
               }
             />

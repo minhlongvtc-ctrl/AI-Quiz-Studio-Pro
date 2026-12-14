@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Atom,
   Award,
   CheckCircle2,
   Clock,
@@ -14,8 +15,10 @@ import {
   LayoutDashboard,
   Lock,
   LogIn,
+  Mail,
   Play,
   QrCode,
+  Scale,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -23,12 +26,15 @@ import {
   Zap
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
+import LegalPolicyModal, { LEGAL_CONTACT } from '../components/LegalPolicyModal';
 import { useAuth } from '../context/AuthContext';
 
 const MARQUEE_ITEMS = [
   { icon: FileSpreadsheet, label: 'Hỗ trợ PPTX · PDF · DOCX · XLSX' },
   { icon: Sparkles, label: 'Nén Markdown tiết kiệm token AI' },
   { icon: GraduationCap, label: 'Đề Tiểu học L1–5 chuẩn Thông tư 27' },
+  { icon: Atom, label: 'Đề THCS L6–9 chuẩn CV 7991 · Word OMML' },
+  { icon: Award, label: 'Đề THPT L10–12 & Thi thử TN 2025 (QĐ 764)' },
   { icon: Layers, label: 'Tự vẽ hình Vector SVG chính xác' },
   { icon: QrCode, label: 'Phòng thi QR đồng bộ hội trường' },
   { icon: ShieldCheck, label: 'Đảo đề Server-side · Chống soi F12' },
@@ -108,6 +114,50 @@ const USE_CASES = [
       { value: 'Lớp 1–5', label: 'Toán & Tiếng Việt' },
       { value: '3 Mức độ', label: 'Ma trận Thông tư 27' },
       { value: '100% SVG', label: 'Hình vẽ chuẩn in A4' }
+    ]
+  },
+  {
+    id: 'secondary',
+    label: 'Giáo viên THCS (L6–9)',
+    shortLabel: 'THCS L6–9',
+    icon: Atom,
+    eyebrow: 'Chuẩn Thông tư 22/2021 & Công văn 7991/BGDĐT-GDTrH',
+    headline: 'Soạn trọn bộ đề 8+ môn THCS với công thức Toán–Lí–Hóa sửa được trong Word',
+    description:
+      'Hỗ trợ đầy đủ Toán, KHTN (Vật lí – Hóa học – Sinh học), Ngữ văn (ngữ liệu ngoài SGK), Tiếng Anh, LS&ĐL, Tin học, Công nghệ, GDCD và luyện thi vào lớp 10 (TT 30/2024). Công thức xuất chuẩn Word Equation (OMML) sắc nét.',
+    bullets: [
+      'Khóa cứng ma trận 3 mức Biết 40% – Hiểu 30% – Vận dụng 30% và cấu trúc 4 phần (MCQ, Đúng–Sai 4 ý chấm phân tầng 0,1–0,25–0,5–1,0đ, Trả lời ngắn, Tự luận).',
+      'Công thức LaTeX & phương trình Hóa học (mhchem) kiểm định cú pháp tự động và xuất thành Office Math Native chỉnh sửa trực tiếp bằng Equation Editor trong Word.',
+      'Tự dựng 6 loại hình vẽ vector (đồ thị hàm số, hình học 2D/3D, mạch điện, quang học, biểu đồ) xuất 300 DPI kèm trọn bộ Đề + Đáp án + Ma trận + Bản đặc tả.'
+    ],
+    ctaLabel: 'Mở Studio THCS (L6–9)',
+    ctaTo: '/secondary-studio',
+    stats: [
+      { value: 'Lớp 6–9', label: 'Đủ 8+ môn & Ôn thi vào 10' },
+      { value: 'CV 7991', label: '4 phần · Ma trận & Đặc tả' },
+      { value: 'Word OMML', label: 'Công thức sửa được trực tiếp' }
+    ]
+  },
+  {
+    id: 'highschool',
+    label: 'Giáo viên THPT (L10–12)',
+    shortLabel: 'THPT L10–12',
+    icon: Award,
+    eyebrow: 'Chuẩn CTGDPT 2018 · CV 7991 & Quyết định 764/QĐ-BGDĐT',
+    headline: 'Đủ 12 nhóm môn THPT & Chế độ Thi thử Tốt nghiệp THPT 2025',
+    description:
+      'Bao phủ trọn vẹn Toán, Ngữ văn, Tiếng Anh, Vật lí, Hóa học, Sinh học, Lịch sử, Địa lí, GDKT&PL, Tin học (KHMT/ICT), Công nghệ (Công nghiệp/Nông nghiệp) và nhóm nhận xét. Công thức Giải tích, Hóa hữu cơ xuất chuẩn Word OMML.',
+    bullets: [
+      'Tích hợp sẵn cấu trúc đề Thi thử Tốt nghiệp THPT 2025 (QĐ 764): Toán 22 câu/90p, Lí–Hóa–Sinh–Địa 28 câu/50p, Sử–GDKT&PL–Công nghệ 28 câu/50p, Tin học 30 câu phân nhánh, Tiếng Anh 40 câu/50p, Ngữ văn 120p.',
+      'Hỗ trợ đồ thị hàm bậc 3, đồ thị dao động/sóng cơ hình sin, công thức tích phân/giới hạn/Oxyz và phương trình hữu cơ cân bằng tự động.',
+      'Xuất file Word A4 chuẩn Sở GD&ĐT / Trường THPT kèm Đáp án phân tầng TF4, Ma trận và Bản đặc tả.'
+    ],
+    ctaLabel: 'Mở Studio THPT (L10–12)',
+    ctaTo: '/highschool-studio',
+    stats: [
+      { value: '12 Môn', label: 'Đủ CTGDPT 2018 Lớp 10–12' },
+      { value: 'QĐ 764', label: 'Chuẩn Thi TN THPT 2025+' },
+      { value: 'Word OMML', label: 'Tích phân & Hóa hữu cơ' }
     ]
   },
   {
@@ -208,6 +258,9 @@ export default function HomeLandingPage() {
   const [activeUseCase, setActiveUseCase] = useState(USE_CASES[0].id);
   const [joinCode, setJoinCode] = useState('');
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [legalModal, setLegalModal] = useState({ open: false, tab: 'privacy' });
+
+  const openLegal = (tab) => setLegalModal({ open: true, tab });
 
   const [featuresRef, featuresVisible] = useScrollReveal();
   const [useCasesRef, useCasesVisible] = useScrollReveal();
@@ -303,7 +356,7 @@ export default function HomeLandingPage() {
                 </h1>
                 <p className="max-w-2xl text-sm leading-relaxed text-blue-100/90 sm:text-base">
                   Tải lên Slide, PDF, Word hoặc Excel để AI đề xuất bộ đề tối ưu token, soạn đề
-                  Tiểu học (Lớp 1–5) chuẩn Thông tư 27 có hình vẽ vector SVG, và mở phòng thi QR
+                  Tiểu học (L1–5 · TT 27) &amp; THCS (L6–9 · CV 7991) có công thức Word OMML + hình vẽ vector SVG, và mở phòng thi QR
                   chống gian lận — tất cả trên một studio duy nhất.
                 </p>
               </div>
@@ -321,17 +374,31 @@ export default function HomeLandingPage() {
                   </Link>
                   <Link
                     to="/primary-studio"
-                    className="ui-motion inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#138A52] px-5 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700"
+                    className="ui-motion inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#138A52] px-4 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700"
                   >
                     <GraduationCap className="h-4 w-4" />
-                    Soạn đề Tiểu học (L1–5)
+                    Tiểu học (L1–5)
+                  </Link>
+                  <Link
+                    to="/secondary-studio"
+                    className="ui-motion inline-flex min-h-12 items-center gap-2 rounded-xl border border-sky-300/40 bg-sky-500/25 px-4 text-sm font-extrabold text-white shadow-md hover:bg-sky-500/35"
+                  >
+                    <Atom className="h-4 w-4" />
+                    THCS (L6–9)
+                  </Link>
+                  <Link
+                    to="/highschool-studio"
+                    className="ui-motion inline-flex min-h-12 items-center gap-2 rounded-xl border border-amber-300/40 bg-amber-500/25 px-4 text-sm font-extrabold text-white shadow-md hover:bg-amber-500/35"
+                  >
+                    <Award className="h-4 w-4" />
+                    THPT (L10–12)
                   </Link>
                   <Link
                     to="/dashboard"
                     className="ui-motion inline-flex min-h-12 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-sm font-bold text-white hover:bg-white/20"
                   >
                     <LayoutDashboard className="h-4 w-4" />
-                    Thư viện &amp; Phòng thi
+                    Thư viện
                   </Link>
                 </div>
               ) : (
@@ -572,7 +639,87 @@ export default function HomeLandingPage() {
               </div>
             </article>
 
-            {/* Bento Tile 3 (Span 2): Phòng thi Live QR & Anti-cheat */}
+            {/* Bento Tile 3 (Span 2): Studio Soạn Đề THCS (L6–9) */}
+            <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-indigo-200/80 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)] lg:col-span-2">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+                    <Atom className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-extrabold text-indigo-800">
+                    Chuẩn TT 22 &amp; CV 7991 · Lớp 6–9
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-[#0E2841]">
+                  Studio Soạn Đề THCS (L6–9) &amp; Công thức Word OMML
+                </h3>
+                <p className="text-sm leading-relaxed text-slate-600">
+                  Đủ 8+ môn THCS (Toán, KHTN Lí–Hóa–Sinh, Ngữ văn, Tiếng Anh, LS&amp;ĐL, Tin, Công nghệ, GDCD) và luyện thi vào 10. Công thức LaTeX &amp; Hóa học xuất chuẩn Word Equation chỉnh sửa được, kèm Ma trận &amp; Bản đặc tả.
+                </p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {['4 Phần CV 7991', 'Word OMML', 'Đồ thị & Mạch điện SVG', 'Ôn thi Lớp 10'].map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-lg bg-indigo-50/80 px-2.5 py-1 text-[11px] font-bold text-indigo-800"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => handleFeatureAction('/secondary-studio')}
+                  className="ui-motion inline-flex cursor-pointer items-center gap-1.5 text-sm font-extrabold text-indigo-700 hover:text-indigo-900"
+                >
+                  {user ? 'Mở Studio THCS (L6–9)' : 'Đăng ký để soạn đề THCS'}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </article>
+
+            {/* Bento Tile: Studio Soạn Đề THPT (L10–12) */}
+            <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-sky-200/80 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)] lg:col-span-2">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-[#1C79C0]">
+                    <Award className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-extrabold text-sky-800">
+                    CV 7991 &amp; QĐ 764 · Lớp 10–12
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-[#0E2841]">
+                  Studio Soạn Đề THPT (L10–12) &amp; Thi thử TN 2025
+                </h3>
+                <p className="text-sm leading-relaxed text-slate-600">
+                  Đủ 12 nhóm môn THPT (Toán, Văn, Anh, Lí, Hóa, Sinh, Sử, Địa, GDKT&amp;PL, Tin học, Công nghệ &amp; nhận xét). Tích hợp chuẩn Thi thử Tốt nghiệp THPT 2025 (22–40 câu), đồ thị bậc 3 &amp; sóng cơ, xuất Word OMML.
+                </p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {['12 Nhóm môn THPT', 'Thi thử TN QĐ 764', 'Đồ thị bậc 3 & Sóng', 'Word OMML'].map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-lg bg-sky-50/80 px-2.5 py-1 text-[11px] font-bold text-sky-800"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => handleFeatureAction('/highschool-studio')}
+                  className="ui-motion inline-flex cursor-pointer items-center gap-1.5 text-sm font-extrabold text-[#1C79C0] hover:text-[#155f99]"
+                >
+                  {user ? 'Mở Studio THPT (L10–12)' : 'Đăng ký để soạn đề THPT'}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </article>
+
+            {/* Bento Tile 4 (Span 2): Phòng thi Live QR & Anti-cheat */}
             <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-slate-200 bg-[#0E2841] p-6 text-white shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)] lg:col-span-2">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -616,8 +763,8 @@ export default function HomeLandingPage() {
               </div>
             </article>
 
-            {/* Bento Tile 4 (Span 1): Nhập Bộ đề có sẵn */}
-            <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)]">
+            {/* Bento Tile 5 (Span 2): Nhập Bộ đề có sẵn */}
+            <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)] lg:col-span-2">
               <div className="space-y-3">
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-[#EF8823]">
                   <FileUp className="h-5 w-5" />
@@ -641,8 +788,8 @@ export default function HomeLandingPage() {
               </div>
             </article>
 
-            {/* Bento Tile 5 (Span 1): Xuất đề chuẩn trường học */}
-            <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)]">
+            {/* Bento Tile 6 (Span 2): Xuất đề chuẩn trường học */}
+            <article className="ui-motion flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border border-slate-200 bg-white p-6 shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-panel)] lg:col-span-2">
               <div className="space-y-3">
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-[#0E2841]">
                   <FileText className="h-5 w-5" />
@@ -829,6 +976,13 @@ export default function HomeLandingPage() {
                     <GraduationCap className="h-4 w-4" />
                     Soạn đề Tiểu học
                   </Link>
+                  <Link
+                    to="/secondary-studio"
+                    className="ui-motion inline-flex min-h-12 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-extrabold text-white hover:bg-white/20"
+                  >
+                    <Atom className="h-4 w-4" />
+                    Soạn đề THCS (L6–9)
+                  </Link>
                 </>
               ) : (
                 <>
@@ -854,6 +1008,157 @@ export default function HomeLandingPage() {
           </div>
         </section>
       </main>
+
+      {/* 7. FOOTER & PHÁP LÝ VIỆT NAM */}
+      <footer className="mt-10 border-t border-slate-200 bg-white">
+        <div className="mx-auto max-w-[var(--content-max)] px-[var(--space-page-x)] py-10">
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+            {/* Brand & Legal Compliance Summary */}
+            <div className="space-y-3 md:col-span-5">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/logo.png"
+                  alt={LEGAL_CONTACT.brandName}
+                  className="h-9 w-9 rounded-xl object-contain shadow-xs"
+                />
+                <div>
+                  <div className="text-base font-black tracking-tight text-[#0E2841]">
+                    AI Quiz <span className="text-[#1C79C0]">Studio Pro</span>
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">
+                    Nền tảng soạn đề AI (Tiểu học &amp; THCS) và phòng thi QR đồng bộ
+                  </div>
+                </div>
+              </div>
+              <p className="max-w-md text-xs leading-relaxed text-slate-500">
+                {LEGAL_CONTACT.operatorNote}. Tuân thủ <strong>Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15</strong>,{' '}
+                <strong>Luật Sở hữu trí tuệ</strong>, <strong>Luật An ninh mạng</strong> và các quy chuẩn kiểm tra đánh giá của Bộ Giáo dục và Đào tạo.
+              </p>
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                <Mail className="h-3.5 w-3.5 text-[#1C79C0]" />
+                <span>Tiếp nhận yêu cầu dữ liệu &amp; bản quyền:</span>
+                <a href={`mailto:${LEGAL_CONTACT.email}`} className="font-bold text-[#1C79C0] hover:underline">
+                  {LEGAL_CONTACT.email}
+                </a>
+              </div>
+            </div>
+
+            {/* Product Links */}
+            <div className="space-y-2.5 md:col-span-3">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                Tính năng chính
+              </div>
+              <ul className="space-y-2 text-xs font-semibold text-slate-600">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleFeatureAction('/studio')}
+                    className="cursor-pointer hover:text-[#1C79C0]"
+                  >
+                    AI Tạo Bộ đề từ Slide / PDF / Word
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleFeatureAction('/primary-studio')}
+                    className="cursor-pointer hover:text-[#1C79C0]"
+                  >
+                    Studio Đề Tiểu học (Lớp 1–5 · TT 27)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleFeatureAction('/secondary-studio')}
+                    className="cursor-pointer hover:text-[#1C79C0]"
+                  >
+                    Studio Đề THCS (Lớp 6–9 · CV 7991)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleFeatureAction('/highschool-studio')}
+                    className="cursor-pointer hover:text-[#1C79C0]"
+                  >
+                    Studio Đề THPT (Lớp 10–12 · QĐ 764)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleFeatureAction('/dashboard')}
+                    className="cursor-pointer hover:text-[#1C79C0]"
+                  >
+                    Phòng thi Live QR &amp; Chống gian lận
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            {/* Legal Policy Links */}
+            <div className="space-y-2.5 md:col-span-4">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                Chính sách &amp; Quy định pháp lý (VN)
+              </div>
+              <ul className="space-y-2 text-xs font-semibold text-slate-600">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('privacy')}
+                    className="inline-flex cursor-pointer items-center gap-1.5 hover:text-[#1C79C0]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#138A52]" />
+                    Chính sách bảo vệ dữ liệu cá nhân (Luật 91/2025/QH15)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('documents')}
+                    className="inline-flex cursor-pointer items-center gap-1.5 hover:text-[#1C79C0]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#1C79C0]" />
+                    Chính sách tài liệu tải lên &amp; Bản quyền (Luật SHTT)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('terms')}
+                    className="inline-flex cursor-pointer items-center gap-1.5 hover:text-[#1C79C0]"
+                  >
+                    <Scale className="h-3.5 w-3.5 text-[#EF8823]" />
+                    Điều khoản sử dụng, Ví &amp; Hoàn tiền (NĐ 52/2013)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('security')}
+                    className="inline-flex cursor-pointer items-center gap-1.5 hover:text-[#1C79C0]"
+                  >
+                    <Lock className="h-3.5 w-3.5 text-slate-700" />
+                    Cam kết an toàn thông tin &amp; Chống gian lận thi
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="mt-8 flex flex-col items-center justify-between gap-2 border-t border-slate-100 pt-5 text-[11px] text-slate-500 sm:flex-row">
+            <div>© {new Date().getFullYear()} {LEGAL_CONTACT.brandName}. Bảo lưu mọi quyền.</div>
+            <div>Chính sách pháp lý có hiệu lực từ {LEGAL_CONTACT.effectiveDate} · Hỗ trợ: {LEGAL_CONTACT.email}</div>
+          </div>
+        </div>
+      </footer>
+
+      <LegalPolicyModal
+        open={legalModal.open}
+        initialTab={legalModal.tab}
+        onClose={() => setLegalModal((prev) => ({ ...prev, open: false }))}
+      />
     </AppShell>
   );
 }

@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Atom,
+  Award,
+  BookOpen,
+  ChevronDown,
   FileUp,
   GraduationCap,
   Home,
@@ -19,13 +22,34 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import WalletTopupModal from './WalletTopupModal';
 
-const authNavigation = [
-  { path: '/', label: 'Trang chủ', wideLabel: 'Trang chủ', icon: Home },
-  { path: '/dashboard', label: 'Thư viện', wideLabel: 'Thư viện', icon: LayoutDashboard },
-  { path: '/studio', label: 'AI Tạo đề', wideLabel: 'AI Tạo đề', icon: Sparkles },
-  { path: '/primary-studio', label: 'Tiểu học', wideLabel: 'Tiểu học (L1–5)', icon: GraduationCap },
-  { path: '/secondary-studio', label: 'THCS', wideLabel: 'THCS (L6–9)', icon: Atom },
-  { path: '/import', label: 'Nhập đề', wideLabel: 'Nhập đề', icon: FileUp }
+const SCHOOL_STUDIOS = [
+  {
+    path: '/primary-studio',
+    label: 'Tiểu học (L1–5)',
+    desc: 'Toán & Tiếng Việt · TT 27',
+    icon: GraduationCap,
+    color: 'text-emerald-600 bg-emerald-50'
+  },
+  {
+    path: '/secondary-studio',
+    label: 'THCS (L6–9)',
+    desc: '8+ môn · CV 7991 & Ôn vào 10',
+    icon: Atom,
+    color: 'text-indigo-600 bg-indigo-50'
+  },
+  {
+    path: '/highschool-studio',
+    label: 'THPT (L10–12)',
+    desc: '12 nhóm môn · CV 7991 & QĐ 764',
+    icon: Award,
+    color: 'text-sky-600 bg-sky-50'
+  }
+];
+
+const mainAuthNavigation = [
+  { path: '/', label: 'Trang chủ', icon: Home },
+  { path: '/dashboard', label: 'Thư viện', icon: LayoutDashboard },
+  { path: '/studio', label: 'AI Tạo đề', icon: Sparkles }
 ];
 
 function isActive(location, path) {
@@ -43,8 +67,12 @@ export default function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [walletBalance, setWalletBalance] = useState(user?.walletBalance ?? 0);
   const [showWalletModal, setShowWalletModal] = useState(false);
+  const dropdownRef = useRef(null);
+
+  const isSchoolStudioActive = SCHOOL_STUDIOS.some((s) => isActive(location, s.path));
 
   const refreshWallet = async () => {
     if (!user) return;
@@ -72,6 +100,24 @@ export default function Navbar() {
     window.addEventListener('wallet:updated', handler);
     return () => window.removeEventListener('wallet:updated', handler);
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!schoolMenuOpen) return undefined;
+    const onClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setSchoolMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSchoolMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [schoolMenuOpen]);
 
   const handleLogout = async () => {
     setMobileOpen(false);
@@ -117,7 +163,7 @@ export default function Navbar() {
         {/* Desktop Nav */}
         {user ? (
           <nav className="hidden items-center gap-1 lg:flex" aria-label="Điều hướng chính">
-            {authNavigation.map(({ path, label, wideLabel, icon: Icon }) => (
+            {mainAuthNavigation.map(({ path, label, icon: Icon }) => (
               <Link
                 key={path}
                 to={path}
@@ -125,10 +171,68 @@ export default function Navbar() {
                 aria-current={isActive(location, path) ? 'page' : undefined}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="hidden 2xl:inline">{wideLabel}</span>
-                <span className="2xl:hidden">{label}</span>
+                <span>{label}</span>
               </Link>
             ))}
+
+            {/* Dropdown Soạn đề 3 cấp học */}
+            <div className="relative" ref={dropdownRef}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={schoolMenuOpen}
+                onClick={() => setSchoolMenuOpen((v) => !v)}
+                className={`ui-motion inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-[13px] font-bold ${
+                  isSchoolStudioActive || schoolMenuOpen
+                    ? 'bg-[#1C79C0] text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="h-4 w-4 shrink-0" />
+                <span>Soạn đề</span>
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${schoolMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {schoolMenuOpen && (
+                <div
+                  role="menu"
+                  className="panel-spring-enter absolute left-0 top-full mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl"
+                >
+                  {SCHOOL_STUDIOS.map(({ path, label, desc, icon: Icon, color }) => {
+                    const active = isActive(location, path);
+                    return (
+                      <Link
+                        key={path}
+                        to={path}
+                        role="menuitem"
+                        onClick={() => setSchoolMenuOpen(false)}
+                        className={`flex items-center gap-3 rounded-xl p-2.5 transition ${
+                          active ? 'bg-sky-50 ring-1 ring-sky-200' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${color}`}>
+                          <Icon className="h-4 w-4" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-extrabold text-slate-900">{label}</span>
+                          <span className="block truncate text-[11px] text-slate-500">{desc}</span>
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <Link
+              to="/import"
+              className={linkClass('/import')}
+              aria-current={isActive(location, '/import') ? 'page' : undefined}
+            >
+              <FileUp className="h-4 w-4 shrink-0" />
+              <span>Nhập đề</span>
+            </Link>
+
             {user.role === 'admin' && (
               <Link
                 to="/admin"
@@ -254,7 +358,7 @@ export default function Navbar() {
                 className="mx-auto grid max-w-[var(--content-max)] gap-1 sm:grid-cols-2"
                 aria-label="Điều hướng mobile"
               >
-                {authNavigation.map(({ path, wideLabel, icon: Icon }) => (
+                {mainAuthNavigation.map(({ path, label, icon: Icon }) => (
                   <Link
                     key={path}
                     to={path}
@@ -263,9 +367,30 @@ export default function Navbar() {
                     onClick={() => setMobileOpen(false)}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    {wideLabel}
+                    {label}
                   </Link>
                 ))}
+                {SCHOOL_STUDIOS.map(({ path, label, icon: Icon }) => (
+                  <Link
+                    key={path}
+                    to={path}
+                    className={linkClass(path, true)}
+                    aria-current={isActive(location, path) ? 'page' : undefined}
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    Soạn đề {label}
+                  </Link>
+                ))}
+                <Link
+                  to="/import"
+                  className={linkClass('/import', true)}
+                  aria-current={isActive(location, '/import') ? 'page' : undefined}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <FileUp className="h-4 w-4 shrink-0" />
+                  Nhập Bộ đề
+                </Link>
                 {user.role === 'admin' && (
                   <Link
                     to="/admin"

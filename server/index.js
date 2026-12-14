@@ -15,6 +15,7 @@ const roomsRoutes = require('./routes/rooms.routes');
 const mediaRoutes = require('./routes/media.routes');
 const primaryExamsRoutes = require('./routes/primaryExams.routes');
 const secondaryExamsRoutes = require('./routes/secondaryExams.routes');
+const highschoolExamsRoutes = require('./routes/highschoolExams.routes');
 const billingRoutes = require('./routes/billing.routes');
 const adminSecurityRoutes = require('./routes/adminSecurity.routes');
 const adminRoutes = require('./routes/admin.routes');
@@ -54,6 +55,7 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /dashboard',
       'Disallow: /primary-studio',
       'Disallow: /secondary-studio',
+      'Disallow: /highschool-studio',
       'Disallow: /admin',
       'Disallow: /host/',
       'Disallow: /play/'
@@ -75,6 +77,7 @@ app.use('/api/rooms', rateLimit({ windowMs: 60_000, max: 240, key: (req) => `roo
 app.use('/api/media', mediaRoutes);
 app.use('/api/primary-exams', primaryExamsRoutes);
 app.use('/api/secondary-exams', secondaryExamsRoutes);
+app.use('/api/highschool-exams', highschoolExamsRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/admin/security', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);

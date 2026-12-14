@@ -320,6 +320,88 @@ function renderStatChart(params = {}) {
   </svg>`;
 }
 
+/**
+ * 7. Đồ thị hàm bậc 3 (Giải tích 12): y = a*x^3 + b*x^2 + c*x + d
+ */
+function renderCubicGraph(params = {}) {
+  const w = 360;
+  const h = 250;
+  const cx = w / 2;
+  const cy = h / 2 + 8;
+  const unit = 28;
+  const a = num(params.a, 0.4);
+  const b = num(params.b, 0);
+  const c = num(params.c, -1.6);
+  const d = num(params.d, 0);
+
+  const pts = [];
+  for (let xVal = -3.8; xVal <= 3.8; xVal += 0.12) {
+    const yVal = a * xVal * xVal * xVal + b * xVal * xVal + c * xVal + d;
+    if (yVal >= -3.8 && yVal <= 3.8) {
+      pts.push(`${(cx + xVal * unit).toFixed(1)},${(cy - yVal * unit).toFixed(1)}`);
+    }
+  }
+
+  const label = esc(params.label || 'y = ax³ + bx² + cx + d');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+    <rect width="${w}" height="${h}" fill="#ffffff" rx="8"/>
+    <defs>
+      <marker id="arrow3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"/>
+      </marker>
+    </defs>
+    <line x1="22" y1="${cy}" x2="${w - 16}" y2="${cy}" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrow3)"/>
+    <line x1="${cx}" y1="${h - 14}" x2="${cx}" y2="14" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrow3)"/>
+    <text x="${w - 18}" y="${cy + 15}" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">x</text>
+    <text x="${cx + 8}" y="22" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">y</text>
+    <text x="${cx - 12}" y="${cy + 14}" font-family="Times New Roman, serif" font-size="12" fill="#0f172a">O</text>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#1c79c0" stroke-width="2.4"/>
+    <text x="24" y="26" font-family="Times New Roman, serif" font-weight="bold" font-size="13" fill="#1c79c0">${label}</text>
+  </svg>`;
+}
+
+/**
+ * 8. Đồ thị dao động điều hòa / sóng cơ hình sin (Vật lí 11–12)
+ */
+function renderWaveOscillation(params = {}) {
+  const w = 360;
+  const h = 210;
+  const ox = 42;
+  const oy = h / 2 + 4;
+  const ampPx = 56;
+  const ampLabel = esc(params.amplitudeLabel || 'A');
+  const periodLabel = esc(params.periodLabel || 'T');
+  const xLabel = esc(params.xLabel || 't');
+  const yLabel = esc(params.yLabel || 'x');
+
+  const pts = [];
+  for (let px = 0; px <= 280; px += 4) {
+    const theta = (px / 140) * Math.PI * 2;
+    const py = oy - Math.sin(theta) * ampPx;
+    pts.push(`${(ox + px).toFixed(1)},${py.toFixed(1)}`);
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+    <rect width="${w}" height="${h}" fill="#ffffff" rx="8"/>
+    <defs>
+      <marker id="arrowW" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"/>
+      </marker>
+    </defs>
+    <line x1="${ox}" y1="${oy - ampPx}" x2="${w - 22}" y2="${oy - ampPx}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"/>
+    <line x1="${ox}" y1="${oy + ampPx}" x2="${w - 22}" y2="${oy + ampPx}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"/>
+    <line x1="22" y1="${oy}" x2="${w - 16}" y2="${oy}" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrowW)"/>
+    <line x1="${ox}" y1="${h - 14}" x2="${ox}" y2="16" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrowW)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#1c79c0" stroke-width="2.4"/>
+    <text x="${ox - 20}" y="${oy - ampPx + 4}" font-family="Times New Roman, serif" font-weight="bold" font-size="12" fill="#0f172a">+${ampLabel}</text>
+    <text x="${ox - 22}" y="${oy + ampPx + 4}" font-family="Times New Roman, serif" font-weight="bold" font-size="12" fill="#0f172a">-${ampLabel}</text>
+    <text x="${ox + 136}" y="${oy + 16}" font-family="Times New Roman, serif" font-weight="bold" font-size="12" fill="#1c79c0">${periodLabel}</text>
+    <text x="${w - 18}" y="${oy + 15}" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">${xLabel}</text>
+    <text x="${ox + 8}" y="22" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">${yLabel}</text>
+  </svg>`;
+}
+
 function renderDiagramSvg(diagramSpec) {
   if (!diagramSpec || typeof diagramSpec !== 'object') return null;
   const params = diagramSpec.params || {};
@@ -336,6 +418,10 @@ function renderDiagramSvg(diagramSpec) {
       return renderOpticsLens(params);
     case 'stat_chart':
       return renderStatChart(params);
+    case 'cubic_graph':
+      return renderCubicGraph(params);
+    case 'wave_oscillation':
+      return renderWaveOscillation(params);
     default:
       return null;
   }
