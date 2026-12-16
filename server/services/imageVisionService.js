@@ -7,6 +7,8 @@ const { extractGeminiUsage, recordAiUsage } = require('./tokenTelemetryService')
 const { isImageExtension } = require('../middleware/upload');
 const { renderMathGraphSvg } = require('../secondary/mathGraphPlotter');
 const { renderDiagramSvg } = require('../secondary/diagramRenderer');
+const { sanitizeLatexString } = require('../secondary/secondaryValidator');
+const { cropImageRegionToDataUri } = require('./imageCropper');
 
 const BATCH_SIZE = 4; // Xử lý tối đa 4 trang ảnh/lượt để hỗ trợ tới 100 trang ổn định, không cắt cụt JSON
 
@@ -291,21 +293,54 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
   };
 }
 
-function resolveFigureSvg(fig) {
-  if (!fig || typeof fig !== 'object') return '';
-  if (fig.graphSpec && typeof fig.graphSpec === 'object') {
-    return sanitizeSvgString(renderMathGraphSvg(fig.graphSpec));
+function resolveFigureAsset(fig, batchFiles = []) {
+  if (!fig || typeof fig !== 'object') return null;
+
+  // Ưu tiên số 1: Cắt (crop) trực tiếp từ ảnh đề gốc theo box_2d để giữ nguyên 100% nguyên mẫu đề gốc!
+  if (Array.isArray(fig.box_2d) && fig.box_2d.length === 4 && batchFiles.length > 0) {
+    const pIdx = Math.min(batchFiles.length - 1, Math.max(0, Number(fig.pageIndex) || 0));
+    const targetFile = batchFiles[pIdx];
+    if (targetFile?.path) {
+      try {
+        const ext = path.extname(targetFile.originalname || targetFile.path || '').toLowerCase();
+        const cropped = cropImageRegionToDataUri(targetFile.path, mimeTypeFromExt(ext), fig.box_2d);
+        if (cropped?.dataUri) {
+          return {
+            croppedImageDataUri: cropped.dataUri,
+            width: cropped.width,
+            height: cropped.height,
+            svg: '',
+            caption: '' // Mục 5.4 TieuChuanDeThiTHPT.md: KHÔNG chèn caption thừa dưới hình vẽ
+          };
+        }
+      } catch (err) {
+        console.warn('[imageVisionService] Crop box_2d warning:', err?.message);
+      }
+    }
   }
+
+  // Hỗ trợ Bảng biến thiên SVG chuẩn SGK (Mục 5.3)
   if (fig.variationTable && typeof fig.variationTable === 'object') {
-    return sanitizeSvgString(renderDiagramSvg({ type: 'variation_table', params: fig.variationTable }));
+    const svg = sanitizeSvgString(renderDiagramSvg({ type: 'variation_table', params: fig.variationTable }));
+    if (svg) return { svg, croppedImageDataUri: '', caption: '', isVariationTable: true };
   }
-  return sanitizeSvgString(fig.svg);
+
+  // Fallback toán học nếu có graphSpec
+  if (fig.graphSpec && typeof fig.graphSpec === 'object') {
+    const svg = sanitizeSvgString(renderMathGraphSvg(fig.graphSpec));
+    if (svg) return { svg, croppedImageDataUri: '', caption: '' };
+  }
+
+  // Fallback cuối: SVG sạch
+  const svg = sanitizeSvgString(fig.svg);
+  if (svg) return { svg, croppedImageDataUri: '', caption: '' };
+  return null;
 }
 
 /**
- * Chuẩn hóa 1 block trong DocumentLayoutAST (sanitize SVG, dựng đồ thị toán học siêu mịn từ graphSpec)
+ * Chuẩn hóa 1 block trong DocumentLayoutAST (crop hình gốc theo box_2d + làm sạch chuỗi Mục 5 TieuChuanDeThiTHPT.md)
  */
-function normalizeAstBlock(block, idx) {
+function normalizeAstBlock(block, idx, batchFiles = []) {
   if (!block || typeof block !== 'object') return null;
   const id = String(block.id || `blk_${idx + 1}`);
   const type = String(block.type || 'paragraph');
@@ -314,16 +349,16 @@ function normalizeAstBlock(block, idx) {
     return {
       type: 'section_heading',
       id,
-      text: String(block.text || '').trim(),
+      text: sanitizeLatexString(block.text || ''),
       align: block.align === 'center' ? 'center' : 'left',
       bold: block.bold !== false
     };
   }
 
   if (type === 'table') {
-    const headers = Array.isArray(block.headers) ? block.headers.map((h) => String(h ?? '')) : [];
+    const headers = Array.isArray(block.headers) ? block.headers.map((h) => sanitizeLatexString(h ?? '')) : [];
     const rows = Array.isArray(block.rows)
-      ? block.rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : []))
+      ? block.rows.map((r) => (Array.isArray(r) ? r.map((c) => sanitizeLatexString(c ?? '')) : []))
       : [];
     return {
       type: 'table',
@@ -335,15 +370,19 @@ function normalizeAstBlock(block, idx) {
   }
 
   if (type === 'figure') {
-    const svg = resolveFigureSvg(block);
-    if (!svg && !block.caption) return null;
+    const asset = resolveFigureAsset(block, batchFiles);
+    if (!asset) return null;
     return {
       type: 'figure',
       id,
-      svg,
-      caption: String(block.caption || '').trim(),
+      svg: asset.svg || '',
+      croppedImageDataUri: asset.croppedImageDataUri || '',
+      width: asset.width || null,
+      height: asset.height || null,
+      isVariationTable: Boolean(asset.isVariationTable),
+      caption: '',
       align: ['left', 'center', 'right'].includes(block.align) ? block.align : 'center',
-      widthPercent: Math.min(100, Math.max(25, Number(block.widthPercent) || 70))
+      widthPercent: Math.min(100, Math.max(25, Number(block.widthPercent) || 65))
     };
   }
 
@@ -355,24 +394,23 @@ function normalizeAstBlock(block, idx) {
     const options = rawOptions.map((opt, oi) => {
       if (typeof opt === 'string') {
         const defaultLabel = qType === 'true_false' ? ['a', 'b', 'c', 'd'][oi] || String(oi + 1) : ['A', 'B', 'C', 'D', 'E', 'F'][oi] || String(oi + 1);
-        return { label: defaultLabel, contentMarkdown: opt.trim() };
+        return { label: defaultLabel, contentMarkdown: sanitizeLatexString(opt) };
       }
       return {
         label: String(opt?.label || ['A', 'B', 'C', 'D'][oi] || String(oi + 1)).trim(),
-        contentMarkdown: String(opt?.contentMarkdown || opt?.text || '').trim()
+        contentMarkdown: sanitizeLatexString(opt?.contentMarkdown || opt?.text || '')
       };
     });
 
     const inlineFigures = (Array.isArray(block.inlineFigures) ? block.inlineFigures : [])
-      .map((f) => ({
-        svg: resolveFigureSvg(f),
-        caption: String(f?.caption || '').trim()
-      }))
-      .filter((f) => f.svg);
+      .map((f) => resolveFigureAsset(f, batchFiles))
+      .filter(Boolean);
 
     const optLayout = ['horizontal_4', 'grid_2x2', 'vertical_4'].includes(block.optionsLayout)
       ? block.optionsLayout
-      : 'grid_2x2';
+      : inlineFigures.some((f) => !f.isVariationTable)
+        ? 'vertical_4'
+        : 'grid_2x2';
 
     const answerSource = ['inline', 'uploaded_key', 'ai_inferred', 'user_verified'].includes(block.answerSource)
       ? block.answerSource
@@ -387,12 +425,13 @@ function normalizeAstBlock(block, idx) {
       id,
       questionNumber: String(block.questionNumber || `Câu ${idx + 1}.`).trim(),
       questionType: qType,
-      stemMarkdown: String(block.stemMarkdown || '').trim(),
+      stemMarkdown: sanitizeLatexString(block.stemMarkdown || ''),
+      stemAfterVisual: block.stemAfterVisual ? sanitizeLatexString(block.stemAfterVisual) : '',
       inlineFigures,
       options,
       optionsLayout: optLayout,
       correctAnswer: block.correctAnswer ?? '',
-      explanationMarkdown: String(block.explanationMarkdown || '').trim(),
+      explanationMarkdown: sanitizeLatexString(block.explanationMarkdown || ''),
       points: block.points !== undefined && block.points !== null ? Number(block.points) : null,
       answerSource,
       aiInferred: answerSource === 'ai_inferred'
@@ -402,7 +441,7 @@ function normalizeAstBlock(block, idx) {
   return {
     type: 'paragraph',
     id,
-    contentMarkdown: String(block.contentMarkdown || block.text || '').trim(),
+    contentMarkdown: sanitizeLatexString(block.contentMarkdown || block.text || ''),
     align: ['left', 'center', 'right', 'justify'].includes(block.align) ? block.align : 'left'
   };
 }
@@ -427,17 +466,18 @@ QUY TẮC BẮT BUỘC:
      + \`horizontal_4\`: 4 đáp án nằm trên 1 hàng ngang.
      + \`grid_2x2\`: 2 hàng x 2 cột.
      + \`vertical_4\`: mỗi đáp án 1 dòng dọc.
-2. CÔNG THỨC TOÁN / LÝ / HÓA:
-   - Viết bằng LaTeX chuẩn đặt trong \`$...$\` (inline) hoặc \`$$...$$\` (display); công thức Hóa học dùng \`$\\ce{...}$\`.
-   - Escape kép dấu gạch chéo ngược trong JSON (\`\\\\frac{1}{2}\`, \`\\\\sqrt{x}\`, \`\\\\ce{H2O}\`).
-   - KHÔNG giữ tiền tố "A.", "B.", "C.", "D." bên trong \`contentMarkdown\` của mỗi option (đã có trường \`label\`).
-3. HÌNH VẼ / ĐỒ THỊ / BẢNG BIẾN THIÊN (CHUẨN TOÁN HỌC — KHÔNG BỊ GIẬT CẤP):
-   - ĐỐI VỚI ĐỒ THỊ HÀM SỐ (bậc 3, bậc 2, trùng phương, phân thức có tiệm cận, đường thẳng):
-     TUYỆT ĐỐI KHÔNG tự vẽ đường cong Bézier \`<path d="M...C..."/>\` bằng tay! Thay vào đó, hãy suy ra hệ số toán học chính xác từ cực trị/tiệm cận/giao điểm trong ảnh và điền vào trường \`graphSpec\` của \`inlineFigures\` (hoặc block \`figure\`):
-     \`{ "graphSpec": { "kind": "cubic|quadratic|quartic|rational_1_1|rational_2_1|line", "a": 1, "b": 0, "c": -3, "d": 1, "m": 1, "n": -1 }, "caption": "" }\`
-     (VD: đồ thị bậc 3 có cực đại $(-1; 3)$, cực tiểu $(1; -1)$, đi qua $(0; 1)$ $\\rightarrow$ \`kind: "cubic", a: 1, b: 0, c: -3, d: 1\`). Hệ thống sẽ tự vẽ đường cong mượt tuyệt đối 480 bước kèm đường gióng nét đứt & nhãn số!
-   - ĐỐI VỚI BẢNG BIẾN THIÊN: điền \`variationTable: { "xValues": [...], "marksAtX": [...], "signs": [...], "values": [...] }\` để hệ thống dựng SVG BBT chuẩn SGK.
-   - ĐỐI VỚI CÁC HÌNH HÌNH HỌC / SƠ ĐỒ KHÁC (không phải đồ thị hàm số): dựng chuỗi SVG vector sạch vào \`svg\` (\`viewBox="0 0 420 260"\`, nền trắng, nét đen rõ).
+2. CÔNG THỨC TOÁN / LÝ / HÓA & VECTƠ (Mục 5 TieuChuanDeThiTHPT.md):
+   - Viết bằng LaTeX chuẩn đặt trong \`$...$\` (inline) hoặc \`$$...$$\` (display); phân số trong dòng dùng \`\\dfrac{tu}{mau}\`; công thức Hóa học dùng \`$\\ce{...}$\`.
+   - Vectơ 2 điểm (2+ ký tự) BẮT BUỘC dùng \`\\overrightarrow{AB}\` (cấm \`\\underrightarrow\` hay \`\\vec{AB}\`); vectơ 1 chữ dùng \`\\vec{a}\`.
+   - Escape kép dấu gạch chéo ngược trong JSON (\`\\\\dfrac{1}{2}\`, \`\\\\overrightarrow{AB}\`, \`\\\\ce{H2O}\`).
+   - KHÔNG giữ tiền tố "A.", "B.", "C.", "D." bên trong \`contentMarkdown\` của mỗi option. KHÔNG ghi nhãn điểm số như \`(0.25 điểm)\` vào nội dung câu hỏi.
+3. HÌNH VẼ / ĐỒ THỊ / SƠ ĐỒ (SAO CHÉP NGUYÊN MẪU 100% TỪ ẢNH GỐC — KHÔNG TỰ VẼ LẠI SVG):
+   - Với MỌI đồ thị hàm số, hình học, mạch điện, hình vẽ minh họa có trong ảnh đề gốc:
+     **TUYỆT ĐỐI KHÔNG tự vẽ lại \`<svg>\` bằng tay!** Thay vào đó, trả về chính xác tọa độ khung hình bao trọn đồ thị (bao gồm cả mũi tên trục $x, y$, nhãn $O$ và mọi con số trên trục) vào \`inlineFigures\` (hoặc block \`figure\`) theo chuẩn:
+     \`{ "pageIndex": 0, "box_2d": [ymin, xmin, ymax, xmax] }\` (trong đó \`pageIndex\` là chỉ số 0-based của trang ảnh trong lượt gửi này; \`ymin, xmin, ymax, xmax\` là số nguyên thang \`0–1000\`).
+   - Backend sẽ cắt (crop) trực tiếp vùng ảnh đó từ ảnh gốc để giữ nguyên 100% nguyên mẫu!
+   - KHÔNG sinh dòng \`caption\` kiểu "Đồ thị hàm số câu 4" (để chuỗi rỗng \`""\`).
+   - Riêng Bảng biến thiên (BBT) chứa $x, f'(x), f(x)$: có thể trả về \`variationTable: { "xValues": [...], "marksAtX": [...], "signs": [...], "values": [...] }\` HOẶC \`box_2d\` để crop trực tiếp từ ảnh gốc (TUYỆT ĐỐI KHÔNG dùng \`type: "table"\` thô cho BBT).
 4. ĐÁP ÁN:
    - Nếu trong ảnh đề thi CÓ sẵn đáp án (khoanh tròn, gạch chân, bôi đậm, hoặc có bảng đáp án cuối trang): trích xuất vào \`correctAnswer\` và đặt \`answerSource: "inline"\`.
    - Nếu ảnh là ĐỀ TRẮNG (chưa có đáp án): TỰ GIẢI chính xác từng câu để điền \`correctAnswer\` (VD: "A", hoặc mảng ["Đúng","Sai","Đúng","Sai"] cho Đúng/Sai, hoặc đáp số ngắn) kèm \`explanationMarkdown\` ngắn gọn, và BẮT BUỘC đặt \`answerSource: "ai_inferred"\`!
@@ -501,8 +541,9 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
       "questionNumber": "Câu 1.",
       "questionType": "multiple_choice",
       "stemMarkdown": "Nội dung câu hỏi (dùng LaTeX $...$ nếu có)",
+      "stemAfterVisual": "Dòng câu hỏi chính sau bảng biến thiên (chỉ dùng nếu có BBT ở giữa, không thì để rỗng)",
       "inlineFigures": [
-        { "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 260'>...</svg>", "caption": "Hình 1" }
+        { "pageIndex": 0, "box_2d": [120, 620, 380, 960] }
       ],
       "options": [
         { "label": "A", "contentMarkdown": "Phương án A" },
@@ -526,8 +567,8 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
     {
       "type": "figure",
       "id": "fig_1",
-      "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 260'>...</svg>",
-      "caption": "Đồ thị hàm số",
+      "pageIndex": 0,
+      "box_2d": [420, 200, 650, 800],
       "align": "center",
       "widthPercent": 65
     }
@@ -567,7 +608,7 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
 
     const batchBlocks = Array.isArray(res.data?.blocks) ? res.data.blocks : [];
     batchBlocks.forEach((b) => {
-      const normalized = normalizeAstBlock(b, allBlocks.length);
+      const normalized = normalizeAstBlock(b, allBlocks.length, batch);
       if (normalized) {
         normalized.id = `blk_${allBlocks.length + 1}`;
         allBlocks.push(normalized);

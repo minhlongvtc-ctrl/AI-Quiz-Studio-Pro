@@ -420,72 +420,49 @@ export default function ImageExamReviewSheet({
 
             if (block.type === 'figure') {
               return (
-                <figure key={block.id} className="my-3 flex flex-col items-center">
-                  {block.svg && (
+                <div key={block.id} className="my-2 flex justify-center">
+                  {block.croppedImageDataUri ? (
+                    <img
+                      src={block.croppedImageDataUri}
+                      alt=""
+                      className="max-w-full h-auto"
+                      style={{ width: `${block.widthPercent || 65}%` }}
+                    />
+                  ) : block.svg ? (
                     <div
-                      className="max-w-full border border-slate-200 rounded-xl p-2 bg-white"
-                      style={{ width: `${block.widthPercent || 70}%` }}
+                      className="max-w-full bg-white"
+                      style={{ width: `${block.widthPercent || 65}%` }}
                       dangerouslySetInnerHTML={{ __html: block.svg }}
                     />
-                  )}
-                  {block.caption && (
-                    <figcaption className="text-xs italic text-slate-600 mt-1">{block.caption}</figcaption>
-                  )}
-                </figure>
+                  ) : null}
+                </div>
               );
             }
 
             if (block.type === 'question') {
               const badge = SOURCE_BADGE[block.answerSource] || SOURCE_BADGE.ai_inferred;
               const isEditing = editingId === block.id;
-              const optGridCls =
-                block.optionsLayout === 'horizontal_4'
+              const inlineFigs = Array.isArray(block.inlineFigures) ? block.inlineFigures : [];
+              const bbtFigs = inlineFigs.filter((f) => f.isVariationTable);
+              const sideFigs = inlineFigs.filter((f) => !f.isVariationTable);
+              const hasSideFigure = sideFigs.length > 0 && columns === 1;
+              const optGridCls = hasSideFigure
+                ? 'grid-cols-1'
+                : block.optionsLayout === 'horizontal_4'
                   ? 'grid-cols-2 sm:grid-cols-4'
                   : block.optionsLayout === 'vertical_4'
                     ? 'grid-cols-1'
                     : 'grid-cols-1 sm:grid-cols-2';
 
-              return (
-                <div
-                  key={block.id}
-                  className={`rounded-2xl border p-3.5 space-y-2.5 transition font-sans ${
-                    block.answerSource === 'ai_inferred'
-                      ? 'border-amber-200 bg-amber-50/20'
-                      : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${badge.cls}`}>
-                      {badge.label}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {block.answerSource === 'ai_inferred' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBlock(block.id, (q) => ({
-                              ...q,
-                              answerSource: 'user_verified',
-                              aiInferred: false
-                            }))
-                          }
-                          className="text-[11px] font-bold text-teal-700 hover:bg-teal-50 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Check className="w-3 h-3" />
-                          Xác nhận đúng
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(isEditing ? null : block.id)}
-                        className="text-[11px] font-bold text-slate-600 hover:bg-slate-100 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        {isEditing ? 'Xong' : 'Sửa'}
-                      </button>
-                    </div>
-                  </div>
+              const renderFigNode = (fig, fi) =>
+                fig.croppedImageDataUri ? (
+                  <img key={fi} src={fig.croppedImageDataUri} alt="" className="max-w-full h-auto mx-auto" />
+                ) : fig.svg ? (
+                  <div key={fi} className="max-w-full w-full bg-white" dangerouslySetInnerHTML={{ __html: fig.svg }} />
+                ) : null;
 
+              const stemAndOptions = (
+                <div className="space-y-2">
                   {/* Stem */}
                   {isEditing ? (
                     <div className="space-y-2 text-xs">
@@ -536,28 +513,27 @@ export default function ImageExamReviewSheet({
                       />
                     </div>
                   ) : (
-                    <div className="text-sm leading-relaxed font-serif">
+                    <div className="text-[16px] leading-[1.35] font-serif">
                       <strong className="mr-1">{block.questionNumber}</strong>
                       <RichStemText text={block.stemMarkdown} />
                     </div>
                   )}
 
-                  {/* Inline SVG Figures */}
-                  {(block.inlineFigures || []).map((fig, fi) => (
-                    <div key={fi} className="flex flex-col items-center my-2">
-                      {fig.svg && (
-                        <div
-                          className="max-w-[360px] w-full border border-slate-200 rounded-xl p-2 bg-white"
-                          dangerouslySetInnerHTML={{ __html: fig.svg }}
-                        />
-                      )}
-                      {fig.caption && <div className="text-[11px] italic text-slate-500 mt-1">{fig.caption}</div>}
+                  {/* BBT căn giữa giữa dẫn đề và câu hỏi chính (Mục 5.3) */}
+                  {bbtFigs.length > 0 && (
+                    <div className="my-2 flex flex-col items-center gap-2">
+                      {bbtFigs.map(renderFigNode)}
                     </div>
-                  ))}
+                  )}
+                  {block.stemAfterVisual && (
+                    <div className="text-[16px] leading-[1.35] font-serif">
+                      <RichStemText text={block.stemAfterVisual} />
+                    </div>
+                  )}
 
                   {/* Options */}
                   {block.options?.length > 0 && (
-                    <div className={`grid ${optGridCls} gap-2 pt-1 font-serif text-sm`}>
+                    <div className={`grid ${optGridCls} gap-2 pt-1 font-serif text-[16px] leading-[1.35]`}>
                       {block.options.map((opt, oi) => {
                         const isCorrect =
                           !Array.isArray(block.correctAnswer) &&
@@ -588,6 +564,68 @@ export default function ImageExamReviewSheet({
                         );
                       })}
                     </div>
+                  )}
+                </div>
+              );
+
+              return (
+                <div
+                  key={block.id}
+                  className={`rounded-2xl border p-3.5 space-y-2.5 transition font-sans ${
+                    block.answerSource === 'ai_inferred'
+                      ? 'border-amber-200 bg-amber-50/20'
+                      : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {block.answerSource === 'ai_inferred' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock(block.id, (q) => ({
+                              ...q,
+                              answerSource: 'user_verified',
+                              aiInferred: false
+                            }))
+                          }
+                          className="text-[11px] font-bold text-teal-700 hover:bg-teal-50 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" />
+                          Xác nhận đúng
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(isEditing ? null : block.id)}
+                        className="text-[11px] font-bold text-slate-600 hover:bg-slate-100 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        {isEditing ? 'Xong' : 'Sửa'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mục 5.4: Bố cục 2 cột ngang 65% / 33% khi câu có hình vẽ/đồ thị (KHÔNG caption) */}
+                  {hasSideFigure ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                      <div className="sm:col-span-8">{stemAndOptions}</div>
+                      <div className="sm:col-span-4 flex flex-col items-center gap-2">
+                        {sideFigs.map(renderFigNode)}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {stemAndOptions}
+                      {sideFigs.length > 0 && (
+                        <div className="my-2 flex flex-col items-center gap-2">
+                          {sideFigs.map(renderFigNode)}
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {/* Correct Answer & Explanation Footer */}

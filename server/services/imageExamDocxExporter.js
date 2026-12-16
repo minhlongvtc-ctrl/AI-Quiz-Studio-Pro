@@ -42,9 +42,39 @@ function mapAlignment(align) {
   return AlignmentType.LEFT;
 }
 
-function buildSvgParagraph(svgString, caption, { maxWidthPx = 420, align = 'center', font, size }) {
-  const cleanSvg = sanitizeSvgString(svgString);
+function buildFigureParagraphs(fig, { maxWidthPx = 420, align = 'center', font, size, hideCaption = true }) {
   const out = [];
+
+  // Ưu tiên ảnh crop trực tiếp từ đề gốc (croppedImageDataUri: data:image/png;base64,...)
+  if (fig?.croppedImageDataUri && String(fig.croppedImageDataUri).startsWith('data:image/')) {
+    try {
+      const base64Part = String(fig.croppedImageDataUri).split(',')[1] || '';
+      const imgBuf = Buffer.from(base64Part, 'base64');
+      const origW = Number(fig.width) || maxWidthPx;
+      const origH = Number(fig.height) || Math.round(maxWidthPx * 0.72);
+      const ratio = origW > 0 ? origH / origW : 0.72;
+      const finalW = Math.min(maxWidthPx, Math.max(130, origW));
+      const finalH = Math.round(finalW * ratio);
+      out.push(
+        new Paragraph({
+          alignment: mapAlignment(align),
+          spacing: { before: 40, after: 60 },
+          children: [
+            new ImageRun({
+              data: imgBuf,
+              transformation: { width: finalW, height: finalH },
+              type: 'png'
+            })
+          ]
+        })
+      );
+      return out;
+    } catch {
+      // fallback to SVG if data URI malformed
+    }
+  }
+
+  const cleanSvg = sanitizeSvgString(fig?.svg);
   if (cleanSvg) {
     try {
       const png = svgToPngBuffer(cleanSvg, maxWidthPx);
@@ -54,7 +84,7 @@ function buildSvgParagraph(svgString, caption, { maxWidthPx = 420, align = 'cent
       out.push(
         new Paragraph({
           alignment: mapAlignment(align),
-          spacing: { before: 80, after: caption ? 40 : 100 },
+          spacing: { before: 60, after: 60 },
           children: [
             new ImageRun({
               data: png.buffer,
@@ -68,12 +98,12 @@ function buildSvgParagraph(svgString, caption, { maxWidthPx = 420, align = 'cent
       // ignore invalid SVG rendering error
     }
   }
-  if (caption) {
+  if (!hideCaption && fig?.caption) {
     out.push(
       new Paragraph({
         alignment: mapAlignment(align),
-        spacing: { after: 100 },
-        children: buildRichDocxRuns(caption, { font, size: Math.max(20, size - 2), italics: true })
+        spacing: { after: 80 },
+        children: buildRichDocxRuns(fig.caption, { font, size: Math.max(20, size - 2), italics: true })
       })
     );
   }
@@ -446,40 +476,95 @@ async function exportImageExamAstToDocx(ast, { includeAnswers = true } = {}) {
     } else if (block.type === 'table') {
       bodyChildren.push(...buildDataTable(block, { font, size }));
     } else if (block.type === 'figure') {
-      const pct = Math.min(100, Math.max(25, Number(block.widthPercent) || 70));
+      const pct = Math.min(100, Math.max(25, Number(block.widthPercent) || 65));
       bodyChildren.push(
-        ...buildSvgParagraph(block.svg, block.caption, {
+        ...buildFigureParagraphs(block, {
           maxWidthPx: Math.round((maxImgWidthPx * pct) / 100),
           align: block.align || 'center',
           font,
-          size
+          size,
+          hideCaption: true
         })
       );
     } else if (block.type === 'question') {
-      const ptsSuffix = block.points ? ` (${block.points} điểm)` : '';
-      bodyChildren.push(
-        new Paragraph({
-          keepNext: true,
-          spacing: { before: 110, after: 50 },
-          children: [
-            new TextRun({ text: `${block.questionNumber || ''} `, font, size, bold: true }),
-            ...buildRichDocxRuns(`${block.stemMarkdown || ''}${ptsSuffix}`, { font, size })
-          ]
-        })
-      );
+      const inlineFigs = Array.isArray(block.inlineFigures) ? block.inlineFigures : [];
+      const bbtFigs = inlineFigs.filter((f) => f.isVariationTable);
+      const sideFigs = inlineFigs.filter((f) => !f.isVariationTable);
 
-      for (const fig of block.inlineFigures || []) {
+      const stemPara = new Paragraph({
+        keepNext: true,
+        spacing: { before: 100, after: 40 },
+        children: [
+          new TextRun({ text: `${block.questionNumber || ''} `, font, size, bold: true }),
+          ...buildRichDocxRuns(block.stemMarkdown || '', { font, size })
+        ]
+      });
+
+      // Mục 5.4 TieuChuanDeThiTHPT.md: Câu có hình vẽ / đồ thị -> bảng 1 hàng 2 cột không viền (65% trái / 35% phải, KHÔNG caption)
+      if (sideFigs.length > 0 && columns === 1) {
+        const leftChildren = [
+          stemPara,
+          ...buildOptionsElements({ ...block, optionsLayout: 'vertical_4' }, { font, size, columns: 2 })
+        ];
+        const rightChildren = [];
+        for (const fig of sideFigs) {
+          rightChildren.push(
+            ...buildFigureParagraphs(fig, {
+              maxWidthPx: 205,
+              align: 'center',
+              font,
+              size,
+              hideCaption: true
+            })
+          );
+        }
         bodyChildren.push(
-          ...buildSvgParagraph(fig.svg, fig.caption, {
-            maxWidthPx: Math.round(maxImgWidthPx * 0.8),
-            align: 'center',
-            font,
-            size
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: NO_BORDERS,
+            rows: [
+              new TableRow({
+                cantSplit: true,
+                children: [
+                  new TableCell({
+                    width: { size: 65, type: WidthType.PERCENTAGE },
+                    borders: NO_BORDERS,
+                    children: leftChildren
+                  }),
+                  new TableCell({
+                    width: { size: 35, type: WidthType.PERCENTAGE },
+                    borders: NO_BORDERS,
+                    children: rightChildren.length > 0 ? rightChildren : [new Paragraph('')]
+                  })
+                ]
+              })
+            ]
           })
         );
+      } else {
+        bodyChildren.push(stemPara);
+        for (const fig of [...bbtFigs, ...sideFigs]) {
+          bodyChildren.push(
+            ...buildFigureParagraphs(fig, {
+              maxWidthPx: fig.isVariationTable ? 440 : Math.round(maxImgWidthPx * 0.75),
+              align: 'center',
+              font,
+              size,
+              hideCaption: true
+            })
+          );
+        }
+        if (block.stemAfterVisual) {
+          bodyChildren.push(
+            new Paragraph({
+              keepNext: true,
+              spacing: { before: 20, after: 40 },
+              children: buildRichDocxRuns(block.stemAfterVisual, { font, size })
+            })
+          );
+        }
+        bodyChildren.push(...buildOptionsElements(block, { font, size, columns }));
       }
-
-      bodyChildren.push(...buildOptionsElements(block, { font, size, columns }));
     }
   }
 
