@@ -1,8 +1,15 @@
 const { GoogleGenAI } = require('@google/genai');
 const { z } = require('zod');
 const env = require('../config/env');
-const { pickRandomConfiguredProvider, callOpenAIChat } = require('./aiProviderRuntime');
+const { getPreferredProviderOrder, callOpenAIChat } = require('./aiProviderRuntime');
 const { extractGeminiUsage, recordAiUsage } = require('./tokenTelemetryService');
+const {
+  detectDocumentLanguage,
+  resolveTargetLanguage,
+  buildLanguageLockRule,
+  inspectQuizLanguageMismatch,
+  isTextMismatchedLanguage
+} = require('./languageDetector');
 
 const ALLOWED_MODELS = [
   'gemini-3.5-flash',
@@ -78,10 +85,11 @@ const importedQuizResponseSchema = z.object({
 function resolveClient(overrideApiKey, overrideModel, overrideThinkingLevel) {
   const apiKey = String(overrideApiKey || env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
-    const err = new Error(
-      'Chưa cấu hình GEMINI_API_KEY. Hãy thêm GEMINI_API_KEY vào file .env hoặc nhập API Key tạm thời ngay trong AI Studio.'
-    );
-    err.statusCode = 400;
+    console.error('[AI Config] Thiếu GEMINI_API_KEY trong môi trường máy chủ.');
+    const err = new Error('Hệ thống đang bận, vui lòng thử lại sau ít phút.');
+    err.statusCode = 503;
+    err.code = 'AI_BUSY';
+    err.retryAfterSec = 60;
     throw err;
   }
   const model = String(overrideModel || env.GEMINI_MODEL || 'gemini-3.5-flash').trim();
@@ -107,26 +115,33 @@ function extractJsonText(rawText) {
 
 function formatGeminiError(err, model) {
   const raw = String(err?.message || err || '');
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('"code":429') || err?.status === 429) {
-    if (raw.includes('limit: 0') && raw.includes('Free Tier')) {
-      const e = new Error(
-        `API Key hiện đang ở gói Free Tier nên không có quota cho "${model}" (limit: 0). Hãy chuyển dropdown Model sang "gemini-3.5-flash-lite" để dùng miễn phí, hoặc bật Billing (Pay-as-you-go) trên Google AI Studio để dùng "${model}".`
-      );
-      e.statusCode = 429;
-      return e;
-    }
-    const e = new Error(
-      `Đã vượt quá giới hạn request/token (429) của model "${model}". Vui lòng đợi ít phút hoặc chuyển sang "gemini-3.5-flash-lite".`
-    );
-    e.statusCode = 429;
+  console.error(`[AI Service Error] model=${model}:`, raw);
+
+  if (
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.includes('"code":429') ||
+    raw.includes('429') ||
+    raw.includes('quota') ||
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('overloaded') ||
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('API key not valid') ||
+    err?.status === 429 ||
+    err?.status === 503 ||
+    err?.status === 401
+  ) {
+    const e = new Error('Hệ thống đang bận, vui lòng thử lại sau ít phút.');
+    e.statusCode = err?.status === 429 || raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED') ? 429 : 503;
+    e.code = 'AI_BUSY';
+    e.retryAfterSec = 60;
     return e;
   }
-  if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid')) {
-    const e = new Error('Gemini API Key không hợp lệ. Vui lòng kiểm tra lại key tại https://aistudio.google.com/apikey.');
-    e.statusCode = 401;
-    return e;
-  }
-  return err;
+
+  const fallbackErr = new Error('Hệ thống đang bận, vui lòng thử lại sau ít phút.');
+  fallbackErr.statusCode = 503;
+  fallbackErr.code = 'AI_BUSY';
+  fallbackErr.retryAfterSec = 60;
+  return fallbackErr;
 }
 
 async function callGeminiJson({
@@ -165,72 +180,93 @@ async function callGeminiJson({
     return null;
   };
 
-  // Chọn ngẫu nhiên ngầm giữa Gemini và OpenAI khi cả hai đã được cấu hình, tự dự phòng chéo nếu lỗi
-  if (pickRandomConfiguredProvider() === 'openai' && env.OPENAI_API_KEY) {
+  // Ưu tiên provider đang được cấu hình/chọn (mặc định Gemini hoặc OpenAI), tự động dự phòng chéo nếu lỗi
+  const providerOrder = getPreferredProviderOrder();
+  if (providerOrder[0] === 'openai' && env.OPENAI_API_KEY) {
     const openAiData = await tryOpenAI();
     if (openAiData) return openAiData;
     console.warn('[aiService] OpenAI không phản hồi, tự động chuyển dự phòng sang Gemini...');
   }
 
+  const geminiModelChain = Array.from(
+    new Set([model, ...(env.GEMINI_FALLBACK_MODELS || [])].filter(Boolean))
+  );
+
   let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let response;
-    const startedAt = Date.now();
-    try {
-      response = await ai.models.generateContent({
-        model,
-        contents: attempt === 0
-          ? prompt
-          : `${prompt}\n\n[LƯU Ý SỬA LỖI]: Lần trả lời trước bị lỗi định dạng JSON (${lastError?.message}). Hãy CHỈ trả về JSON hợp lệ khớp đúng schema yêu cầu, không thêm giải thích bên ngoài.`,
-        config: {
+  for (let mIdx = 0; mIdx < geminiModelChain.length; mIdx += 1) {
+    const activeModel = geminiModelChain[mIdx];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let response;
+      const startedAt = Date.now();
+      try {
+        const config = {
           systemInstruction,
           responseMimeType: 'application/json',
-          temperature,
-          thinkingConfig: {
-            thinkingLevel
-          }
+          temperature
+        };
+        if (/gemini-(3|4)/i.test(activeModel) && thinkingLevel) {
+          config.thinkingConfig = { thinkingLevel };
         }
-      });
-      const usage = extractGeminiUsage(response);
-      recordAiUsage({
-        provider: 'gemini',
-        model,
-        ...usage,
-        latencyMs: Date.now() - startedAt,
-        status: 'success'
-      });
-    } catch (apiErr) {
-      recordAiUsage({
-        provider: 'gemini',
-        model,
-        latencyMs: Date.now() - startedAt,
-        status: 'error',
-        errorMessage: apiErr?.message || 'Gemini API error'
-      });
-      // Nếu Gemini lỗi tạm thời (503/429) và có OPENAI_API_KEY -> tự động fallback sang OpenAI
-      if (env.OPENAI_API_KEY) {
-        console.warn('[aiService] Gemini gặp sự cố, tự động chuyển dự phòng sang OpenAI...');
-        const openAiData = await tryOpenAI();
-        if (openAiData) return openAiData;
+        response = await ai.models.generateContent({
+          model: activeModel,
+          contents: attempt === 0
+            ? prompt
+            : `${prompt}\n\n[LƯU Ý SỬA LỖI]: Lần trả lời trước bị lỗi định dạng JSON (${lastError?.message}). Hãy CHỈ trả về JSON hợp lệ khớp đúng schema yêu cầu, không thêm giải thích bên ngoài.`,
+          config
+        });
+        const usage = extractGeminiUsage(response);
+        recordAiUsage({
+          provider: 'gemini',
+          model: activeModel,
+          ...usage,
+          latencyMs: Date.now() - startedAt,
+          status: 'success'
+        });
+      } catch (apiErr) {
+        recordAiUsage({
+          provider: 'gemini',
+          model: activeModel,
+          latencyMs: Date.now() - startedAt,
+          status: 'error',
+          errorMessage: apiErr?.message || 'Gemini API error'
+        });
+        lastError = apiErr;
+        const rawErr = String(apiErr?.message || '');
+        const isTransient =
+          apiErr?.status === 429 ||
+          apiErr?.status === 503 ||
+          apiErr?.status === 404 ||
+          /429|503|404|quota|RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded|NOT_FOUND/i.test(rawErr);
+        // Nếu còn model dự phòng trong chuỗi Gemini -> chuyển sang model dự phòng trước khi đổi provider
+        if (isTransient && mIdx < geminiModelChain.length - 1) {
+          console.warn(`[aiService] Gemini model "${activeModel}" gặp lỗi tạm thời, thử model dự phòng tiếp theo...`);
+          break;
+        }
+        // Nếu hết model Gemini và có OPENAI_API_KEY -> tự động fallback sang OpenAI
+        if (env.OPENAI_API_KEY) {
+          console.warn('[aiService] Gemini gặp sự cố, tự động chuyển dự phòng sang OpenAI...');
+          const openAiData = await tryOpenAI();
+          if (openAiData) return openAiData;
+        }
+        throw formatGeminiError(apiErr, activeModel);
       }
-      throw formatGeminiError(apiErr, model);
-    }
 
-    const text = response.text || '';
-    try {
-      const parsedJson = JSON.parse(extractJsonText(text));
-      const validated = schema.safeParse(parsedJson);
-      if (validated.success) {
-        return validated.data;
+      const text = response.text || '';
+      try {
+        const parsedJson = JSON.parse(extractJsonText(text));
+        const validated = schema.safeParse(parsedJson);
+        if (validated.success) {
+          return validated.data;
+        }
+        lastError = new Error(
+          validated.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
+        );
+      } catch (err) {
+        lastError = err;
       }
-      lastError = new Error(
-        validated.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
-      );
-    } catch (err) {
-      lastError = err;
     }
   }
-  throw new Error(`Hệ thống AI trả về định dạng JSON chưa hợp lệ sau 2 lần thử: ${lastError?.message}`);
+  throw new Error(`Hệ thống AI trả về định dạng JSON chưa hợp lệ sau khi thử các model: ${lastError?.message}`);
 }
 
 /**
@@ -249,48 +285,90 @@ async function summarizeDocumentMarkdown({
     thinkingLevel
   );
   const clipped = String(extractedMarkdown || '').slice(0, 60000);
+  const docLang = detectDocumentLanguage(clipped);
+  const summarizeSystemInstruction =
+    docLang.code === 'en'
+      ? 'You are an expert educational content editor. Return pure concise Markdown organized clearly by ## Slide/Page/Sheet with high-density bullet points, preserving exact numbers, acronyms, technical terms, and key definitions. STRICT RULE: Write 100% in ENGLISH matching the source document.'
+      : docLang.code === 'vi'
+        ? 'Bạn là chuyên gia biên tập học liệu. Trả về thuần Markdown ngắn gọn, phân mục rõ theo ## Slide/Trang/Sheet, dùng gạch đầu dòng mật độ thông tin cao, giữ chính xác các con số, ký hiệu kỹ thuật và định nghĩa quan trọng. QUY TẮC BẮT BUỘC: Viết 100% bằng TIẾNG VIỆT khớp với tài liệu gốc (chỉ giữ nguyên tên riêng/mã thiết bị quốc tế như PLC, HMI...).'
+        : 'You are an expert educational content editor. Return pure concise Markdown organized clearly by ## Slide/Page/Sheet, preserving exact numbers, terms, and definitions. STRICT RULE: Write 100% in the exact primary language of the source document.';
 
-  let response;
-  const startedAt = Date.now();
-  try {
-    response = await ai.models.generateContent({
-      model: resolvedModel,
-      contents: `Hãy tóm tắt tài liệu sau thành định dạng **Markdown cô đọng** để dùng làm ngữ cảnh sinh câu hỏi trắc nghiệm (tiết kiệm token tối đa nhưng KHÔNG bỏ sót số liệu, khái niệm cốt lõi, quy trình, so sánh và trích dẫn Slide/Trang/Sheet).\n\nTài liệu gốc (${originalName}):\n\n${clipped}`,
-      config: {
-        systemInstruction:
-          'Bạn là chuyên gia biên tập học liệu. Trả về thuần Markdown ngắn gọn, phân mục rõ theo ## Slide/Trang/Sheet, dùng gạch đầu dòng mật độ thông tin cao, giữ chính xác các con số, thuật ngữ và định nghĩa quan trọng. Viết bằng ngôn ngữ chính của tài liệu (mặc định tiếng Việt).',
+  const summarizePrompt =
+    docLang.code === 'en'
+      ? `Summarize the following source document into **concise Markdown** (100% in ENGLISH) for quiz generation context, without dropping figures, core concepts, workflows, comparisons, or Slide/Page/Sheet references.\n\nSource document (${originalName}):\n\n${clipped}`
+      : `Hãy tóm tắt tài liệu sau thành định dạng **Markdown cô đọng** (100% bằng ${docLang.label}) để dùng làm ngữ cảnh sinh câu hỏi trắc nghiệm (tiết kiệm token tối đa nhưng KHÔNG bỏ sót số liệu, khái niệm cốt lõi, quy trình, so sánh và trích dẫn Slide/Trang/Sheet).\n\nTài liệu gốc (${originalName}):\n\n${clipped}`;
+
+  const tryOpenAISummarize = async () => {
+    if (!env.OPENAI_API_KEY) return null;
+    try {
+      const res = await callOpenAIChat({
+        systemInstruction: summarizeSystemInstruction,
+        prompt: summarizePrompt,
         temperature: 0.2,
-        thinkingConfig: {
-          thinkingLevel: resolvedLevel
-        }
-      }
-    });
-    const usage = extractGeminiUsage(response);
-    recordAiUsage({
-      featureAgent: 'studio_summarize',
-      provider: 'gemini',
-      model: resolvedModel,
-      ...usage,
-      latencyMs: Date.now() - startedAt,
-      status: 'success'
-    });
-  } catch (apiErr) {
-    recordAiUsage({
-      featureAgent: 'studio_summarize',
-      provider: 'gemini',
-      model: resolvedModel,
-      latencyMs: Date.now() - startedAt,
-      status: 'error',
-      errorMessage: apiErr?.message || 'Gemini summarize error'
-    });
-    throw formatGeminiError(apiErr, resolvedModel);
+        jsonMode: false
+      });
+      const md = String(res.text || '').trim();
+      if (md) return { summaryMarkdown: md, modelUsed: res.modelUsed || env.OPENAI_MODEL };
+    } catch (err) {
+      console.warn('[aiService] OpenAI summarize fallback error:', err?.message);
+    }
+    return null;
+  };
+
+  if (getPreferredProviderOrder()[0] === 'openai' && env.OPENAI_API_KEY) {
+    const openAiSum = await tryOpenAISummarize();
+    if (openAiSum) return openAiSum;
   }
 
-  const md = String(response.text || '').trim();
-  if (!md) {
-    throw new Error('Gemini không trả về nội dung tóm tắt.');
+  const modelChain = Array.from(
+    new Set([resolvedModel, ...(env.GEMINI_FALLBACK_MODELS || [])].filter(Boolean))
+  );
+  let lastApiErr = null;
+  for (const activeModel of modelChain) {
+    const startedAt = Date.now();
+    try {
+      const config = {
+        systemInstruction: summarizeSystemInstruction,
+        temperature: 0.2
+      };
+      if (/gemini-(3|4)/i.test(activeModel) && resolvedLevel) {
+        config.thinkingConfig = { thinkingLevel: resolvedLevel };
+      }
+      const response = await ai.models.generateContent({
+        model: activeModel,
+        contents: summarizePrompt,
+        config
+      });
+      const usage = extractGeminiUsage(response);
+      recordAiUsage({
+        featureAgent: 'studio_summarize',
+        provider: 'gemini',
+        model: activeModel,
+        ...usage,
+        latencyMs: Date.now() - startedAt,
+        status: 'success'
+      });
+      const md = String(response.text || '').trim();
+      if (md) {
+        return { summaryMarkdown: md, modelUsed: activeModel };
+      }
+    } catch (apiErr) {
+      lastApiErr = apiErr;
+      recordAiUsage({
+        featureAgent: 'studio_summarize',
+        provider: 'gemini',
+        model: activeModel,
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: apiErr?.message || 'Gemini summarize error'
+      });
+    }
   }
-  return { summaryMarkdown: md, modelUsed: resolvedModel };
+
+  const openAiFallback = await tryOpenAISummarize();
+  if (openAiFallback) return openAiFallback;
+
+  throw formatGeminiError(lastApiErr || new Error('Gemini không trả về nội dung tóm tắt.'), resolvedModel);
 }
 
 /**
@@ -309,10 +387,20 @@ async function proposeQuizSets({ documents, userPrompt, apiKey, model, thinkingL
     .join('\n\n')
     .slice(0, 28000);
 
+  const rawSourceSample = documents
+    .map((d) => d.extracted_markdown || d.summary_markdown || '')
+    .join('\n')
+    .slice(0, 25000);
+  const targetLang = resolveTargetLanguage({ sourceText: rawSourceSample, userPrompt });
+  const langRule = buildLanguageLockRule(targetLang);
+
   const systemInstruction = `Bạn là chuyên gia thiết kế bài kiểm tra & hoạt động tương tác sự kiện (Quiz Designer).
 Nhiệm vụ của bạn là đọc bản tóm tắt Markdown của tài liệu người dùng tải lên kết hợp với Prompt yêu cầu, sau đó đề xuất 3 đến 4 phương án bộ đề trắc nghiệm phù hợp với các mục tiêu khác nhau.
 
+${langRule}
+
 Nguyên tắc bắt buộc:
+0. ƯU TIÊN TUYỆT ĐỐI YÊU CẦU NGƯỜI DÙNG (USER PROMPT): Nếu người dùng nhập prompt cụ thể (đối tượng, mục tiêu, chủ đề trọng tâm, số câu hỏi, độ khó, phong cách, ngôn ngữ, hay yêu cầu thiết kế lại từ đề mẫu), TẤT CẢ các phương án đề xuất PHẢI phản ánh rõ yêu cầu đó, đặc biệt phương án "custom_prompt" (recommended: true) phải bám sát 100% từng ý trong prompt người dùng.
 1. Mỗi phương án phải phục vụ một mục tiêu rõ ràng:
    - "icebreaker": Khởi động / Khuấy động nhanh (5-8 câu, 12-15s/câu, câu hỏi ngắn, dễ nhận diện).
    - "minigame": Mini-game Hội trường / Kiểm tra cốt lõi (10-12 câu, 15-25s/câu, cân bằng tốc độ & trọng tâm).
@@ -401,9 +489,24 @@ async function generateQuizFromProposal({
     return `--- TÀI LIỆU ${idx + 1}: ${d.original_name} (${preferFull ? 'Chi tiết Markdown' : 'Tóm tắt Markdown'}) ---\n${content}`;
   });
 
+  // Khóa ngôn ngữ theo tài liệu gốc (ưu tiên extracted_markdown nguyên bản) trừ khi prompt yêu cầu đổi ngôn ngữ rõ ràng
+  const rawSourceSample = documents
+    .map((d) => d.extracted_markdown || d.summary_markdown || '')
+    .join('\n')
+    .slice(0, 30000);
+  const targetLang = resolveTargetLanguage({
+    sourceText: rawSourceSample,
+    userPrompt,
+    extraInstruction
+  });
+  const langRule = buildLanguageLockRule(targetLang);
+
   const systemInstruction = `Bạn là chuyên gia biên soạn câu hỏi trắc nghiệm (Quiz Authoring AI) chính xác tuyệt đối theo tài liệu nguồn.
 
+${langRule}
+
 Quy tắc biên soạn:
+0. ƯU TIÊN SỐ 1 — THỰC THI ĐẦY ĐỦ PROMPT NGƯỜI DÙNG: Nếu có "PROMPT BAN ĐẦU CỦA NGƯỜI DÙNG" hoặc "YÊU CẦU TINH CHỈNH BỔ SUNG", BẮT BUỘC tuân thủ tuyệt đối các chỉ dẫn cụ thể về chủ đề trọng tâm, đối tượng người học, văn phong, mức độ tư duy, loại tình huống/số liệu hoặc phạm vi loại trừ mà người dùng yêu cầu (nhưng vẫn bám sát nội dung tài liệu nguồn và đúng JSON schema).
 1. Tạo CHÍNH XÁC ${targetCount} câu hỏi trắc nghiệm 4 lựa chọn (options.length === 4), chỉ có 1 đáp án đúng (correctIndex từ 0 đến 3).
 2. Mọi câu hỏi PHẢI bám sát nội dung trong tài liệu được cung cấp, KHÔNG bịa đặt số liệu.
 3. Gán "sourceRef" chính xác theo tiêu đề nguồn trong tài liệu (VD: "Slide 6", "Trang 4", "Sheet DoanhThu", "Mục 2").
@@ -434,7 +537,12 @@ Quy tắc biên soạn:
   ]
 }`;
 
-  const prompt = `PHƯƠNG ÁN BỘ ĐỀ ĐÃ CHỌN:
+  const prompt = `NGÔN NGỮ BẮT BUỘC CHO TOÀN BỘ BỘ ĐỀ (100% KHÔNG LẪN LỘN): ${targetLang.label} (${targetLang.englishLabel})
+
+=== YÊU CẦU BẮT BUỘC CỦA NGƯỜI DÙNG (ƯU TIÊN SỐ 1 — PHẢI THỰC THI ĐẦY ĐỦ) ===
+- Prompt ban đầu: ${userPrompt || '(Không có yêu cầu thêm)'}
+${extraInstruction ? `- Yêu cầu tinh chỉnh bổ sung: ${extraInstruction}\n` : ''}
+PHƯƠNG ÁN BỘ ĐỀ ĐÃ CHỌN:
 - Tên phương án: ${selectedProposal.title}
 - Mục tiêu: ${selectedProposal.goalLabel} (${selectedProposal.goalType})
 - Số lượng câu hỏi yêu cầu: ${targetCount}
@@ -442,14 +550,10 @@ Quy tắc biên soạn:
 - Dải thời lượng mỗi câu: ${selectedProposal.timePerQuestionRange}
 - Chủ đề trọng tâm: ${(selectedProposal.focusTopics || []).join(', ')}
 
-PROMPT BAN ĐẦU CỦA NGƯỜI DÙNG:
-${userPrompt || '(Không có yêu cầu thêm)'}
-
-${extraInstruction ? `YÊU CẦU TINH CHỈNH BỔ SUNG:\n${extraInstruction}\n` : ''}
 TÀI LIỆU NGUỒN (MARKDOWN):
 ${docBlocks.join('\n\n')}`;
 
-  const data = await callGeminiJson({
+  let data = await callGeminiJson({
     ai,
     model: resolvedModel,
     thinkingLevel: resolvedLevel,
@@ -458,6 +562,35 @@ ${docBlocks.join('\n\n')}`;
     schema: generatedQuizSchema,
     temperature: 0.35
   });
+
+  // Post-Generation Language Guard: tự động kiểm tra & sửa ngay nếu AI lỡ sinh lệch ngôn ngữ bất kỳ câu nào
+  const check = inspectQuizLanguageMismatch(data, targetLang);
+  if (check.hasMismatch) {
+    try {
+      const repairSystem =
+        targetLang.code === 'vi'
+          ? `Bạn là biên tập viên chuẩn hóa ngôn ngữ. Nhiệm vụ: chuyển đổi 100% các trường văn bản bị lệch sang TIẾNG VIỆT tự nhiên, chuẩn xác. Giữ NGUYÊN cấu trúc JSON, giữ NGUYÊN "correctIndex", "difficulty", "timeLimitSec", "revealDurationSec", "sourceRef", "goalType" và giữ nguyên mã thiết bị/tên riêng quốc tế (PLC, HMI, INVT GD200A...).`
+          : `You are a language consistency editor. Rewrite all drifted text fields into 100% natural, accurate ENGLISH. Keep the EXACT JSON structure, keep "correctIndex", "difficulty", "timeLimitSec", "revealDurationSec", "sourceRef", "goalType", and keep proper nouns/model codes intact.`;
+
+      const repairPrompt = `Ngôn ngữ bắt buộc (100%): ${targetLang.label} (${targetLang.englishLabel}).
+Các câu bị phát hiện lệch ngôn ngữ (0-based): ${JSON.stringify(check.badQuestionIndices)}.
+Hãy chuẩn hóa toàn bộ JSON bộ đề dưới đây về 100% ${targetLang.label} (không để sót câu hỏi/đáp án/giải thích nào khác ngôn ngữ):
+
+${JSON.stringify(data, null, 2)}`;
+
+      data = await callGeminiJson({
+        ai,
+        model: resolvedModel,
+        thinkingLevel: resolvedLevel,
+        systemInstruction: repairSystem,
+        prompt: repairPrompt,
+        schema: generatedQuizSchema,
+        temperature: 0.1
+      });
+    } catch (repairErr) {
+      console.warn('Language guard repair warning:', repairErr?.message);
+    }
+  }
 
   return { ...data, modelUsed: resolvedModel };
 }
@@ -479,7 +612,21 @@ async function regenerateSingleQuestion({
     thinkingLevel
   );
 
+  const currentText = [
+    currentQuestion?.question,
+    ...(Array.isArray(currentQuestion?.options) ? currentQuestion.options.map((o) => (typeof o === 'string' ? o : o?.text || '')) : []),
+    currentQuestion?.explanation
+  ].join(' ');
+  const targetLang = resolveTargetLanguage({
+    sourceText: contextMarkdown || currentText,
+    userPrompt: instruction
+  });
+  const langRule = buildLanguageLockRule(targetLang);
+
   const systemInstruction = `Bạn là trợ lý biên soạn câu hỏi trắc nghiệm. Hãy viết lại 1 câu hỏi trắc nghiệm theo góp ý của người dùng, giữ đúng định dạng JSON 4 đáp án và thời lượng phù hợp (10-120 giây).
+
+${langRule}
+
 Trả về JSON:
 {
   "section": "Tên phần",
@@ -501,7 +648,7 @@ ${instruction || 'Hãy viết lại câu hỏi này hay hơn, rõ ràng hơn và
 
 ${contextMarkdown ? `NGỮ CẢNH TÀI LIỆU (MARKDOWN):\n${contextMarkdown.slice(0, 12000)}` : ''}`;
 
-  const data = await callGeminiJson({
+  let data = await callGeminiJson({
     ai,
     model: resolvedModel,
     thinkingLevel: resolvedLevel,
@@ -510,6 +657,27 @@ ${contextMarkdown ? `NGỮ CẢNH TÀI LIỆU (MARKDOWN):\n${contextMarkdown.sli
     schema: questionSchema,
     temperature: 0.5
   });
+
+  const optionsJoined = Array.isArray(data.options) ? data.options.join(' ') : '';
+  if (
+    isTextMismatchedLanguage(data.question, targetLang) ||
+    isTextMismatchedLanguage(optionsJoined, targetLang) ||
+    isTextMismatchedLanguage(data.explanation, targetLang)
+  ) {
+    try {
+      data = await callGeminiJson({
+        ai,
+        model: resolvedModel,
+        thinkingLevel: resolvedLevel,
+        systemInstruction: `Chuẩn hóa 100% các trường văn bản của câu hỏi trắc nghiệm sang ${targetLang.label} (${targetLang.englishLabel}), giữ nguyên correctIndex, difficulty, timeLimitSec, revealDurationSec, sourceRef và các mã kỹ thuật quốc tế.`,
+        prompt: JSON.stringify(data, null, 2),
+        schema: questionSchema,
+        temperature: 0.1
+      });
+    } catch {
+      // keep original data if repair fails
+    }
+  }
 
   return { question: data, modelUsed: resolvedModel };
 }

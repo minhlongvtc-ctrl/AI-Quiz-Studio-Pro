@@ -87,8 +87,7 @@ router.post('/summarize-document', requireAuth, async (req, res) => {
         savedPercent:
           doc.char_count > 0
             ? Math.max(0, Math.round((1 - doc.summary_markdown.length / doc.char_count) * 100))
-            : 0,
-        modelUsed: 'cache'
+            : 0
       });
     }
 
@@ -119,12 +118,17 @@ router.post('/summarize-document', requireAuth, async (req, res) => {
       savedPercent:
         doc.char_count > 0
           ? Math.max(0, Math.round((1 - result.summaryMarkdown.length / doc.char_count) * 100))
-          : 0,
-      modelUsed: result.modelUsed
+          : 0
     });
   } catch (err) {
     console.error('Summarize error:', err);
-    return res.status(err.statusCode || 500).json({ error: err.message || 'Lỗi tóm tắt tài liệu bằng Gemini.' });
+    const isBusy = err.code === 'AI_BUSY' || err.statusCode === 429 || err.statusCode === 503;
+    return res.status(err.statusCode || 503).json({
+      error: isBusy ? 'Hệ thống đang bận, vui lòng thử lại sau ít phút.' : err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.',
+      code: isBusy ? 'AI_BUSY' : err.code || 'AI_ERROR',
+      retryAfterSec: isBusy ? err.retryAfterSec || 60 : 0,
+      walletNote: 'Tác vụ chưa hoàn tất — số dư ví của bạn không bị trừ.'
+    });
   }
 });
 
@@ -185,13 +189,16 @@ router.post('/propose-sets', requireAuth, async (req, res) => {
       ok: true,
       proposalId,
       documentOverview: result.documentOverview,
-      proposals: result.proposals,
-      modelUsed: result.modelUsed
+      proposals: result.proposals
     });
   } catch (err) {
     console.error('Propose sets error:', err);
-    return res.status(err.statusCode || 500).json({
-      error: err.message || 'Không thể phân tích tài liệu và đề xuất bộ đề.'
+    const isBusy = err.code === 'AI_BUSY' || err.statusCode === 429 || err.statusCode === 503;
+    return res.status(err.statusCode || 503).json({
+      error: isBusy ? 'Hệ thống đang bận, vui lòng thử lại sau ít phút.' : err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.',
+      code: isBusy ? 'AI_BUSY' : err.code || 'AI_ERROR',
+      retryAfterSec: isBusy ? err.retryAfterSec || 60 : 0,
+      walletNote: 'Tác vụ chưa hoàn tất — số dư ví của bạn không bị trừ.'
     });
   }
 });
@@ -201,6 +208,7 @@ const generateSchema = z.object({
   proposalId: z.string().min(1),
   selectedKey: z.string().min(1),
   questionCount: z.number().int().min(3).max(40).optional(),
+  prompt: z.string().max(2000).optional(),
   extraPrompt: z.string().max(1000).optional(),
   apiKey: z.string().optional(),
   model: z.string().optional(),
@@ -214,7 +222,7 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Thiếu thông tin phương án.' });
     }
 
-    const { proposalId, selectedKey, questionCount, extraPrompt, apiKey, model, thinkingLevel } = parsed.data;
+    const { proposalId, selectedKey, questionCount, prompt: latestPrompt, extraPrompt, apiKey, model, thinkingLevel } = parsed.data;
     const propRow = db
       .prepare('SELECT * FROM ai_proposals WHERE id = ? AND user_id = ?')
       .get(proposalId, req.user.id);
@@ -246,7 +254,7 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
       () =>
         aiService.generateQuizFromProposal({
           documents: docs,
-          userPrompt: propRow.user_prompt,
+          userPrompt: (latestPrompt && latestPrompt.trim()) || propRow.user_prompt,
           selectedProposal,
           customOverrides: { questionCount, extraPrompt },
           apiKey,
@@ -310,13 +318,16 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
         totalQuestions: savedQuestions.length,
         estimatedDurationSec: estSec,
         questions: savedQuestions
-      },
-      modelUsed: generated.modelUsed
+      }
     });
   } catch (err) {
     console.error('Generate quiz error:', err);
-    return res.status(err.statusCode || 500).json({
-      error: err.message || 'Không thể sinh bộ đề từ Gemini.'
+    const isBusy = err.code === 'AI_BUSY' || err.statusCode === 429 || err.statusCode === 503;
+    return res.status(err.statusCode || 503).json({
+      error: isBusy ? 'Hệ thống đang bận, vui lòng thử lại sau ít phút.' : err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.',
+      code: isBusy ? 'AI_BUSY' : err.code || 'AI_ERROR',
+      retryAfterSec: isBusy ? err.retryAfterSec || 60 : 0,
+      walletNote: 'Tác vụ chưa hoàn tất — số dư ví của bạn không bị trừ.'
     });
   }
 });
@@ -362,10 +373,16 @@ router.post('/regenerate-question', requireAuth, async (req, res) => {
         })
     );
 
-    return res.json({ ok: true, question: result.question, modelUsed: result.modelUsed });
+    return res.json({ ok: true, question: result.question });
   } catch (err) {
     console.error('Regenerate question error:', err);
-    return res.status(err.statusCode || 500).json({ error: err.message || 'Không thể tạo lại câu hỏi.' });
+    const isBusy = err.code === 'AI_BUSY' || err.statusCode === 429 || err.statusCode === 503;
+    return res.status(err.statusCode || 503).json({
+      error: isBusy ? 'Hệ thống đang bận, vui lòng thử lại sau ít phút.' : err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.',
+      code: isBusy ? 'AI_BUSY' : err.code || 'AI_ERROR',
+      retryAfterSec: isBusy ? err.retryAfterSec || 60 : 0,
+      walletNote: 'Tác vụ chưa hoàn tất — số dư ví của bạn không bị trừ.'
+    });
   }
 });
 

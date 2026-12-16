@@ -13,7 +13,8 @@ const {
   PageNumber,
   Footer,
   ImageRun,
-  ShadingType
+  ShadingType,
+  PageOrientation
 } = require('docx');
 const JSZip = require('jszip');
 const { buildRichDocxRuns } = require('./formulaToOmml');
@@ -67,11 +68,16 @@ function p(text, opts = {}) {
   });
 }
 
+function formatExamNo(exam) {
+  return String(Number(exam?.examNumber) || 1).padStart(2, '0');
+}
+
 function buildExamHeaderTable(exam, meta) {
-  const deptLine = (meta.departmentLabel || 'PHÒNG GIÁO DỤC VÀ ĐÀO TẠO').toUpperCase();
-  const schoolLine = (meta.schoolName || meta.defaultSchoolLabel || 'TRƯỜNG THCS ............................').toUpperCase();
-  const termLine = (meta.termLabel || 'KIỂM TRA ĐỊNH KÌ').toUpperCase();
-  const yearLine = `Năm học: ${meta.academicYear || '2026 – 2027'}`;
+  const deptLine = (meta.departmentLabel || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO ............................').toUpperCase();
+  const schoolLine = (meta.schoolName || meta.defaultSchoolLabel || 'TRƯỜNG THPT ............................').toUpperCase();
+  const termLine = (meta.termLabel || 'ĐỀ KIỂM TRA CUỐI HỌC KỲ I').toUpperCase();
+  const yearLine = `NĂM HỌC ${meta.academicYear || '2026 – 2027'}`;
+  const examNo = formatExamNo(exam);
 
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -81,7 +87,8 @@ function buildExamHeaderTable(exam, meta) {
           makeCell(
             [
               p(deptLine, { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 20 }),
-              p(schoolLine, { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 40 }),
+              p(schoolLine, { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 30 }),
+              p('(Đề gồm có 3 trang)', { alignment: AlignmentType.CENTER, italics: true, size: 21, after: 20 }),
               p(`Mã đề: ${exam.examCode || `10${exam.examNumber}`}`, {
                 alignment: AlignmentType.CENTER,
                 bold: true,
@@ -89,25 +96,27 @@ function buildExamHeaderTable(exam, meta) {
                 after: 0
               })
             ],
-            { width: 45, noBorder: true }
+            { width: 44, noBorder: true }
           ),
           makeCell(
             [
+              p(`ĐỀ SỐ ${examNo}`, { alignment: AlignmentType.CENTER, bold: true, size: 23, after: 20 }),
               p(termLine, { alignment: AlignmentType.CENTER, bold: true, size: 23, after: 20 }),
-              p(`MÔN: ${String(meta.subjectName || '').toUpperCase()} — LỚP ${meta.grade}`, {
+              p(yearLine, { alignment: AlignmentType.CENTER, bold: true, size: 22, after: 20 }),
+              p(`Môn: ${String(meta.subjectName || '').toUpperCase()} – Lớp ${meta.grade}`, {
                 alignment: AlignmentType.CENTER,
                 bold: true,
                 size: 23,
                 after: 20
               }),
-              p(`${yearLine} | Thời gian làm bài: ${meta.durationMinutes} phút`, {
+              p(`Thời gian làm bài: ${meta.durationMinutes} phút, không kể thời gian phát đề`, {
                 alignment: AlignmentType.CENTER,
                 italics: true,
                 size: 21,
                 after: 0
               })
             ],
-            { width: 55, noBorder: true }
+            { width: 56, noBorder: true }
           )
         ]
       })
@@ -115,39 +124,33 @@ function buildExamHeaderTable(exam, meta) {
   });
 }
 
-function buildStudentInfoBox(meta) {
-  const isScore = meta.assessmentType !== 'comment';
-  return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
-    rows: [
-      new TableRow({
-        children: [
-          makeCell(
-            [
-              p('Họ và tên học sinh: .....................................................................   Lớp: ...........', {
-                size: 22,
-                after: 40
-              }),
-              p('Số báo danh: .......................   Phòng thi: ...........', { size: 22, after: 0 })
-            ],
-            { width: 70 }
-          ),
-          makeCell(
-            [
-              p(isScore ? 'Điểm số' : 'Đánh giá (Đ / CĐ)', {
-                alignment: AlignmentType.CENTER,
-                bold: true,
-                size: 22,
-                after: 20
-              }),
-              p(' ', { alignment: AlignmentType.CENTER, size: 26, after: 0 })
-            ],
-            { width: 30 }
-          )
-        ]
-      })
-    ]
+function buildStudentInfoBox() {
+  return p(
+    'Họ, tên học sinh: .................................................................................... Lớp: .........................',
+    { size: 23, before: 80, after: 100 }
+  );
+}
+
+function appendTableBlock(blocks, table) {
+  if (!table || !Array.isArray(table.headers) || !Array.isArray(table.rows)) return;
+  if (table.caption) {
+    blocks.push(p(table.caption, { italics: true, size: 21, keepNext: true }));
+  }
+  const headerRow = new TableRow({
+    tableHeader: true,
+    children: table.headers.map((h) =>
+      makeCell(p(h, { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { shading: 'F1F5F9' })
+    )
   });
+  const bodyRows = table.rows.map(
+    (r) =>
+      new TableRow({
+        cantSplit: true,
+        children: r.map((cell) => makeCell(p(cell, { size: 21, after: 0 })))
+      })
+  );
+  blocks.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [headerRow, ...bodyRows] }));
+  blocks.push(p('', { after: 60 }));
 }
 
 function appendVisualBlocks(blocks, question) {
@@ -157,8 +160,7 @@ function appendVisualBlocks(blocks, question) {
       blocks.push(
         new Paragraph({
           alignment: AlignmentType.CENTER,
-          spacing: { before: 80, after: 60 },
-          keepNext: Boolean(question.diagram.caption),
+          spacing: { before: 80, after: 80 },
           children: [
             new ImageRun({
               data: png.buffer,
@@ -167,144 +169,230 @@ function appendVisualBlocks(blocks, question) {
           ]
         })
       );
-      if (question.diagram.caption) {
-        blocks.push(p(question.diagram.caption, { alignment: AlignmentType.CENTER, italics: true, size: 20, after: 80 }));
-      }
     }
   }
+  appendTableBlock(blocks, question.table);
+}
 
-  if (question.table && Array.isArray(question.table.headers) && Array.isArray(question.table.rows)) {
-    if (question.table.caption) {
-      blocks.push(p(question.table.caption, { italics: true, size: 21, keepNext: true }));
-    }
-    const headerRow = new TableRow({
-      tableHeader: true,
-      children: question.table.headers.map((h) =>
-        makeCell(p(h, { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { shading: 'F1F5F9' })
-      )
-    });
-    const bodyRows = question.table.rows.map(
-      (r) =>
-        new TableRow({
-          cantSplit: true,
-          children: r.map((cell) => makeCell(p(cell, { size: 21, after: 0 })))
+/**
+ * Render 4 phương án A, B, C, D chia 4 cột đều (hoặc xếp dọc khi ở cột trái 65% / công thức dài)
+ */
+function buildMcqOptionsBlock(options, forceVertical = false) {
+  const letters = ['A', 'B', 'C', 'D'];
+  const cleaned = options.map((opt) =>
+    String(opt ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim()
+  );
+  const maxLen = Math.max(...cleaned.map((o) => o.length), 0);
+
+  if (forceVertical || maxLen > 38) {
+    return cleaned.map(
+      (opt, oi) =>
+        new Paragraph({
+          indent: { left: 260 },
+          spacing: { before: 20, after: 20, line: 276 },
+          keepLines: true,
+          children: [
+            new TextRun({ text: `${letters[oi]}. `, bold: true, font: 'Times New Roman', size: 24 }),
+            ...buildRichDocxRuns(opt, { size: 24 })
+          ]
         })
     );
-    blocks.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [headerRow, ...bodyRows] }));
-    blocks.push(p('', { after: 60 }));
   }
+
+  // Bảng 1 hàng 4 cột đều nhau không viền (Mục 5.3)
+  return [
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          cantSplit: true,
+          children: cleaned.map((opt, oi) =>
+            makeCell(
+              new Paragraph({
+                spacing: { before: 20, after: 20, line: 264 },
+                children: [
+                  new TextRun({ text: `${letters[oi]}. `, bold: true, font: 'Times New Roman', size: 24 }),
+                  ...buildRichDocxRuns(opt, { size: 24 })
+                ]
+              }),
+              { width: 25, noBorder: true }
+            )
+          )
+        })
+      ]
+    })
+  ];
+}
+
+/**
+ * Mục 5.4: Bố cục 2 cột ngang (65% trái: đề + đáp án, 33% phải: hình vẽ căn lề trên ngang hàng dòng đầu, KHÔNG caption)
+ */
+function buildSideBySideQuestionTable(leftParagraphs, diagramSpec) {
+  const png = renderDiagramPngBuffer(diagramSpec);
+  if (!png) return leftParagraphs;
+
+  return [
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          cantSplit: true,
+          children: [
+            makeCell(leftParagraphs, { width: 65, noBorder: true }),
+            makeCell(
+              [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { before: 20, after: 20 },
+                  children: [
+                    new ImageRun({
+                      data: png.buffer,
+                      transformation: { width: Math.min(205, png.widthPx), height: Math.min(150, png.heightPx) }
+                    })
+                  ]
+                })
+              ],
+              { width: 35, noBorder: true }
+            )
+          ]
+        })
+      ]
+    })
+  ];
 }
 
 function buildStudentExamBlocks(exam, meta) {
   const blocks = [
     buildExamHeaderTable(exam, meta),
-    p('', { after: 60 }),
-    buildStudentInfoBox(meta),
-    p('', { after: 80 })
+    buildStudentInfoBox()
   ];
 
-  // Phần I: MCQ 4 lựa chọn
+  // Đánh số câu liên tục 1..22 khi là đề 100% trắc nghiệm (Mục 2.1 TieuChuanDeThiTHPT.md)
+  const continuousNumbering = (exam.essay?.length || 0) === 0;
+  let runningQNum = 0;
+
+  // Phần I: MCQ 4 lựa chọn (KHÔNG ghi (0.25 điểm) vào từng câu)
   if (exam.mcq4?.length > 0) {
     const pts = Math.round(exam.mcq4.reduce((s, q) => s + q.points, 0) * 100) / 100;
     blocks.push(
-      p(`PHẦN I. Trắc nghiệm nhiều phương án lựa chọn (${pts} điểm). Hãy chọn chữ cái đứng trước câu trả lời đúng.`, {
-        bold: true,
-        before: 100,
-        keepNext: true
-      })
+      p(
+        `PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (${String(pts).replace('.', ',')} điểm). Thí sinh trả lời từ câu 1 đến câu ${exam.mcq4.length}. Mỗi câu hỏi thí sinh chỉ chọn một phương án.`,
+        { bold: true, before: 100, keepNext: true }
+      )
     );
     exam.mcq4.forEach((q, idx) => {
-      blocks.push(
-        new Paragraph({
-          spacing: { before: 80, after: 40, line: 276 },
-          keepNext: true,
-          keepLines: true,
-          children: [
-            new TextRun({ text: `Câu ${idx + 1}. `, bold: true, font: 'Times New Roman', size: 24 }),
-            ...buildRichDocxRuns(q.stem, { size: 24 })
-          ]
-        })
-      );
-      appendVisualBlocks(blocks, q);
-      const letters = ['A', 'B', 'C', 'D'];
-      q.options.forEach((opt, oi) => {
-        const cleanOpt = String(opt ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim();
-        blocks.push(
-          new Paragraph({
-            indent: { left: 320 },
-            spacing: { before: 20, after: 20, line: 264 },
-            keepLines: true,
-            children: [
-              new TextRun({ text: `${letters[oi]}. `, bold: true, font: 'Times New Roman', size: 24 }),
-              ...buildRichDocxRuns(cleanOpt, { size: 24 })
-            ]
-          })
-        );
+      runningQNum += 1;
+      const qNo = continuousNumbering ? runningQNum : idx + 1;
+      const hasSideDiagram = Boolean(q.diagram && q.diagram.type !== 'variation_table');
+      const stemPara = new Paragraph({
+        spacing: { before: 80, after: 40, line: 276 },
+        keepNext: true,
+        keepLines: true,
+        children: [
+          new TextRun({ text: `Câu ${qNo}. `, bold: true, font: 'Times New Roman', size: 24 }),
+          ...buildRichDocxRuns(q.stem, { size: 24 })
+        ]
       });
+
+      if (hasSideDiagram) {
+        const leftItems = [stemPara, ...buildMcqOptionsBlock(q.options, true)];
+        blocks.push(...buildSideBySideQuestionTable(leftItems, q.diagram));
+        appendTableBlock(blocks, q.table);
+      } else {
+        blocks.push(stemPara);
+        if (q.diagram?.type === 'variation_table') {
+          appendVisualBlocks(blocks, q);
+          if (q.stemAfterVisual) {
+            blocks.push(p(q.stemAfterVisual, { before: 20, after: 40, keepNext: true }));
+          }
+        } else {
+          appendTableBlock(blocks, q.table);
+        }
+        blocks.push(...buildMcqOptionsBlock(q.options, false));
+      }
     });
   }
 
-  // Phần II: Đúng – Sai (4 ý)
+  // Phần II: Đúng – Sai (4 ý, KHÔNG ghi (1.0 điểm) vào từng câu)
   if (exam.tf4?.length > 0) {
     const pts = Math.round(exam.tf4.reduce((s, q) => s + q.points, 0) * 100) / 100;
+    const startNo = continuousNumbering ? runningQNum + 1 : 1;
+    const endNo = continuousNumbering ? runningQNum + exam.tf4.length : exam.tf4.length;
     blocks.push(
       p(
-        `PHẦN II. Trắc nghiệm Đúng – Sai (${pts} điểm). Trong mỗi ý a), b), c), d) ở mỗi câu, học sinh chọn Đúng hoặc Sai.`,
+        `PHẦN II. Câu trắc nghiệm đúng sai (${String(pts).replace('.', ',')} điểm). Thí sinh trả lời từ câu ${startNo} đến câu ${endNo}. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.`,
         { bold: true, before: 140, keepNext: true }
       )
     );
     exam.tf4.forEach((q, idx) => {
-      blocks.push(
-        new Paragraph({
-          spacing: { before: 80, after: 40, line: 276 },
-          keepNext: true,
-          keepLines: true,
-          children: [
-            new TextRun({ text: `Câu ${idx + 1} (${q.points} điểm). `, bold: true, font: 'Times New Roman', size: 24 }),
-            ...buildRichDocxRuns(q.stem, { size: 24 })
-          ]
-        })
-      );
-      appendVisualBlocks(blocks, q);
-      q.statements.forEach((st) => {
-        blocks.push(
+      runningQNum += 1;
+      const qNo = continuousNumbering ? runningQNum : idx + 1;
+      const hasSideDiagram = Boolean(q.diagram && q.diagram.type !== 'variation_table');
+      const stemPara = new Paragraph({
+        spacing: { before: 80, after: 40, line: 276 },
+        keepNext: true,
+        keepLines: true,
+        children: [
+          new TextRun({ text: `Câu ${qNo}. `, bold: true, font: 'Times New Roman', size: 24 }),
+          ...buildRichDocxRuns(q.stem, { size: 24 })
+        ]
+      });
+      const stmtParas = q.statements.map(
+        (st) =>
           new Paragraph({
-            indent: { left: 320 },
-            spacing: { before: 20, after: 20, line: 264 },
+            indent: { left: 260 },
+            spacing: { before: 20, after: 20, line: 276 },
             keepLines: true,
             children: [
               new TextRun({ text: `${st.label}) `, bold: true, font: 'Times New Roman', size: 24 }),
               ...buildRichDocxRuns(st.text, { size: 24 })
             ]
           })
-        );
-      });
+      );
+
+      if (hasSideDiagram) {
+        blocks.push(...buildSideBySideQuestionTable([stemPara, ...stmtParas], q.diagram));
+        appendTableBlock(blocks, q.table);
+      } else {
+        blocks.push(stemPara);
+        appendVisualBlocks(blocks, q);
+        if (q.stemAfterVisual) blocks.push(p(q.stemAfterVisual, { before: 20, after: 40, keepNext: true }));
+        blocks.push(...stmtParas);
+      }
     });
   }
 
-  // Phần III: Trả lời ngắn
+  // Phần III: Trả lời ngắn (KHÔNG ghi (0.5 điểm) vào từng câu)
   if (exam.short_answer?.length > 0) {
     const pts = Math.round(exam.short_answer.reduce((s, q) => s + q.points, 0) * 100) / 100;
+    const startNo = continuousNumbering ? runningQNum + 1 : 1;
+    const endNo = continuousNumbering ? runningQNum + exam.short_answer.length : exam.short_answer.length;
     blocks.push(
-      p(`PHẦN III. Trắc nghiệm trả lời ngắn (${pts} điểm). Ghi kết quả ngắn gọn vào ô trả lời.`, {
-        bold: true,
-        before: 140,
-        keepNext: true
-      })
+      p(
+        `PHẦN III. Câu trắc nghiệm trả lời ngắn (${String(pts).replace('.', ',')} điểm). Thí sinh trả lời từ câu ${startNo} đến câu ${endNo}.`,
+        { bold: true, before: 140, keepNext: true }
+      )
     );
     exam.short_answer.forEach((q, idx) => {
-      blocks.push(
-        new Paragraph({
-          spacing: { before: 80, after: 40, line: 276 },
-          keepLines: true,
-          children: [
-            new TextRun({ text: `Câu ${idx + 1} (${q.points} điểm). `, bold: true, font: 'Times New Roman', size: 24 }),
-            ...buildRichDocxRuns(q.stem, { size: 24 })
-          ]
-        })
-      );
-      appendVisualBlocks(blocks, q);
-      blocks.push(p('Trả lời: .................................................................', { indent: 320, italics: true, after: 60 }));
+      runningQNum += 1;
+      const qNo = continuousNumbering ? runningQNum : idx + 1;
+      const hasSideDiagram = Boolean(q.diagram && q.diagram.type !== 'variation_table');
+      const stemPara = new Paragraph({
+        spacing: { before: 80, after: 40, line: 276 },
+        keepLines: true,
+        children: [
+          new TextRun({ text: `Câu ${qNo}. `, bold: true, font: 'Times New Roman', size: 24 }),
+          ...buildRichDocxRuns(q.stem, { size: 24 })
+        ]
+      });
+      if (hasSideDiagram) {
+        blocks.push(...buildSideBySideQuestionTable([stemPara], q.diagram));
+        appendTableBlock(blocks, q.table);
+      } else {
+        blocks.push(stemPara);
+        appendVisualBlocks(blocks, q);
+        if (q.stemAfterVisual) blocks.push(p(q.stemAfterVisual, { before: 20, after: 40 }));
+      }
     });
   }
 
@@ -353,27 +441,34 @@ function buildStudentExamBlocks(exam, meta) {
     });
   }
 
-  blocks.push(p('--- HẾT ---', { alignment: AlignmentType.CENTER, bold: true, before: 160 }));
+  blocks.push(p('———— HẾT ————', { alignment: AlignmentType.CENTER, bold: true, before: 160, after: 60 }));
+  blocks.push(p('Thí sinh không được sử dụng tài liệu.', { alignment: AlignmentType.CENTER, italics: true, size: 21, after: 20 }));
+  blocks.push(p('Giám thị không giải thích gì thêm.', { alignment: AlignmentType.CENTER, italics: true, size: 21, after: 0 }));
   return blocks;
 }
 
 function buildAnswerKeyBlocks(exam) {
+  const examNo = formatExamNo(exam);
+  const continuousNumbering = (exam.essay?.length || 0) === 0;
+  const mcqLen = exam.mcq4?.length || 0;
+  const tfLen = exam.tf4?.length || 0;
+  const letters = ['A', 'B', 'C', 'D'];
+
   const blocks = [
-    new Paragraph({ children: [new PageBreak()] }),
-    p(`HƯỚNG DẪN CHẤM & ĐÁP ÁN CHI TIẾT — MÃ ĐỀ ${exam.examCode || `10${exam.examNumber}`}`, {
+    p(`ĐÁP ÁN VÀ HƯỚNG DẪN GIẢI — ĐỀ SỐ ${examNo} (MÃ ĐỀ ${exam.examCode || `10${exam.examNumber}`})`, {
       alignment: AlignmentType.CENTER,
       bold: true,
       size: 26,
       after: 120
-    })
+    }),
+    p('A. ĐÁP ÁN', { bold: true, size: 24, before: 60, after: 60 })
   ];
 
-  const letters = ['A', 'B', 'C', 'D'];
-
-  if (exam.mcq4?.length > 0) {
-    blocks.push(p('I. Đáp án Trắc nghiệm nhiều phương án lựa chọn (0,25 điểm/câu)', { bold: true, keepNext: true }));
+  // Bảng đáp án Phần I (2 hàng ngang)
+  if (mcqLen > 0) {
+    blocks.push(p('PHẦN I. Trắc nghiệm nhiều phương án lựa chọn (Mỗi câu trả lời đúng thí sinh được 0,25 điểm.)', { bold: true, size: 22, keepNext: true }));
     const headerRow = new TableRow({
-      children: exam.mcq4.map((_, i) => makeCell(p(`C${i + 1}`, { bold: true, alignment: AlignmentType.CENTER, size: 20, after: 0 }), { shading: 'F1F5F9' }))
+      children: exam.mcq4.map((_, i) => makeCell(p(`Câu ${i + 1}`, { bold: true, alignment: AlignmentType.CENTER, size: 20, after: 0 }), { shading: 'F1F5F9' }))
     });
     const ansRow = new TableRow({
       children: exam.mcq4.map((q) =>
@@ -384,31 +479,92 @@ function buildAnswerKeyBlocks(exam) {
     blocks.push(p('', { after: 60 }));
   }
 
-  if (exam.tf4?.length > 0) {
+  // Bảng đáp án Phần II (4 hàng x 5 cột: Câu | Ý a) | Ý b) | Ý c) | Ý d))
+  if (tfLen > 0) {
     blocks.push(
       p(
-        'II. Đáp án Trắc nghiệm Đúng – Sai (Quy tắc CV 7991: Đúng 1 ý = 0,1đ | 2 ý = 0,25đ | 3 ý = 0,5đ | 4 ý = 1,0đ)',
-        { bold: true, keepNext: true }
+        'PHẦN II. Trắc nghiệm đúng sai (Đúng 1 ý: 0,1 điểm; Đúng 2 ý: 0,25 điểm; Đúng 3 ý: 0,5 điểm; Đúng 4 ý: 1,0 điểm.)',
+        { bold: true, size: 22, keepNext: true }
       )
     );
+    const tfHeader = new TableRow({
+      tableHeader: true,
+      children: ['Câu', 'Ý a)', 'Ý b)', 'Ý c)', 'Ý d)'].map((h) =>
+        makeCell(p(h, { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { width: 20, shading: 'F1F5F9' })
+      )
+    });
+    const tfRows = exam.tf4.map((q, idx) => {
+      const qNo = continuousNumbering ? mcqLen + idx + 1 : idx + 1;
+      return new TableRow({
+        cantSplit: true,
+        children: [
+          makeCell(p(`Câu ${qNo}`, { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { width: 20 }),
+          ...q.statements.map((s) =>
+            makeCell(p(s.isTrue ? 'Đúng' : 'Sai', { alignment: AlignmentType.CENTER, bold: s.isTrue, size: 21, after: 0 }), { width: 20 })
+          )
+        ]
+      });
+    });
+    blocks.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [tfHeader, ...tfRows] }));
+    blocks.push(p('', { after: 60 }));
+  }
+
+  // Bảng đáp án Phần III (6 hàng x 2 cột: Câu | Đáp án)
+  if (exam.short_answer?.length > 0) {
+    blocks.push(p('PHẦN III. Trắc nghiệm trả lời ngắn (Mỗi câu trả lời đúng thí sinh được 0,5 điểm.)', { bold: true, size: 22, keepNext: true }));
+    const saHeader = new TableRow({
+      tableHeader: true,
+      children: [
+        makeCell(p('Câu', { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { width: 30, shading: 'F1F5F9' }),
+        makeCell(p('Đáp án', { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { width: 70, shading: 'F1F5F9' })
+      ]
+    });
+    const saRows = exam.short_answer.map((q, idx) => {
+      const qNo = continuousNumbering ? mcqLen + tfLen + idx + 1 : idx + 1;
+      return new TableRow({
+        cantSplit: true,
+        children: [
+          makeCell(p(`Câu ${qNo}`, { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { width: 30 }),
+          makeCell(p(`${q.correctAnswer}${q.unit ? ` ${q.unit}` : ''}`, { bold: true, alignment: AlignmentType.CENTER, size: 21, after: 0 }), { width: 70 })
+        ]
+      });
+    });
+    blocks.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [saHeader, ...saRows] }));
+    blocks.push(p('', { after: 80 }));
+  }
+
+  // Mục B. HƯỚNG DẪN GIẢI CHI TIẾT
+  blocks.push(p('B. HƯỚNG DẪN GIẢI', { bold: true, size: 24, before: 80, after: 60 }));
+
+  if (mcqLen > 0) {
+    blocks.push(p('Phần I. Trắc nghiệm nhiều phương án lựa chọn', { bold: true, size: 22, keepNext: true }));
+    exam.mcq4.forEach((q, idx) => {
+      const ansChar = letters[q.correctIndex] || 'A';
+      const exp = q.explanation ? `${q.explanation} ` : '';
+      const suffix = /Chọn\s+[A-D]\.?$/i.test(exp.trim()) ? '' : `Chọn ${ansChar}.`;
+      blocks.push(p(`Câu ${idx + 1}. ${exp}${suffix}`, { size: 22, after: 40 }));
+    });
+  }
+
+  if (tfLen > 0) {
+    blocks.push(p('Phần II. Trắc nghiệm đúng sai', { bold: true, size: 22, before: 60, keepNext: true }));
     exam.tf4.forEach((q, idx) => {
-      const summary = q.statements.map((s) => `${s.label}) ${s.isTrue ? 'Đúng' : 'Sai'}`).join('   |   ');
-      blocks.push(p(`Câu ${idx + 1}: ${summary}`, { bold: true, size: 22, after: 20 }));
+      const qNo = continuousNumbering ? mcqLen + idx + 1 : idx + 1;
+      const summary = q.statements.map((s) => `${s.label}) ${s.isTrue ? 'Đúng' : 'Sai'}`).join(' | ');
+      blocks.push(p(`Câu ${qNo}. ${summary}`, { bold: true, size: 22, after: 20 }));
       if (q.explanation) {
-        blocks.push(p(`Giải thích: ${q.explanation}`, { italics: true, size: 21, after: 60 }));
+        blocks.push(p(q.explanation, { size: 21, after: 60 }));
       }
     });
   }
 
   if (exam.short_answer?.length > 0) {
-    blocks.push(p('III. Đáp án Trắc nghiệm trả lời ngắn', { bold: true, before: 80, keepNext: true }));
+    blocks.push(p('Phần III. Trắc nghiệm trả lời ngắn', { bold: true, size: 22, before: 60, keepNext: true }));
     exam.short_answer.forEach((q, idx) => {
-      blocks.push(
-        p(`Câu ${idx + 1} (${q.points}đ): ${q.correctAnswer}${q.unit ? ` ${q.unit}` : ''}${q.explanation ? ` — ${q.explanation}` : ''}`, {
-          size: 22,
-          after: 40
-        })
-      );
+      const qNo = continuousNumbering ? mcqLen + tfLen + idx + 1 : idx + 1;
+      const exp = q.explanation ? `${q.explanation} ` : '';
+      const suffix = /Đáp án:/i.test(exp) ? '' : `Đáp án: ${q.correctAnswer}.`;
+      blocks.push(p(`Câu ${qNo}. ${exp}${suffix}`, { size: 22, after: 50 }));
     });
   }
 
@@ -441,13 +597,13 @@ function buildAnswerKeyBlocks(exam) {
     blocks.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows }));
   }
 
+  blocks.push(p('———— HẾT ————', { alignment: AlignmentType.CENTER, bold: true, before: 140 }));
   return blocks;
 }
 
 function buildMatrixAndSpecBlocks(matrix, specification) {
   const blocks = [
-    new Paragraph({ children: [new PageBreak()] }),
-    p(matrix?.title || 'MA TRẬN ĐỀ KIỂM TRA ĐỊNH KÌ (CÔNG VĂN 7991/BGDĐT-GDTrH)', {
+    p(matrix?.title || '1. MA TRẬN ĐỀ KIỂM TRA ĐỊNH KÌ', {
       alignment: AlignmentType.CENTER,
       bold: true,
       size: 25,
@@ -523,59 +679,115 @@ function buildMatrixAndSpecBlocks(matrix, specification) {
         })
     );
     blocks.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [specHeader, ...specRows] }));
+    if (matrix?.competencyLegend || specification?.competencyLegend) {
+      blocks.push(
+        p(`Ghi chú: ${matrix?.competencyLegend || specification?.competencyLegend}`, {
+          italics: true,
+          size: 20,
+          before: 100,
+          after: 40
+        })
+      );
+    }
   }
 
   return blocks;
 }
 
-async function buildSingleExamDocxBuffer(exam, meta, { includeAnswers = true, includeMatrix = true, matrix = null, specification = null } = {}) {
-  const children = [...buildStudentExamBlocks(exam, meta)];
-  if (includeAnswers) {
-    children.push(...buildAnswerKeyBlocks(exam));
-  }
-  if (includeMatrix && (matrix || specification)) {
-    children.push(...buildMatrixAndSpecBlocks(matrix, specification));
-  }
+function makeSectionFooter(label) {
+  return new Footer({
+    children: [
+      new Paragraph({
+        alignment: AlignmentType.RIGHT,
+        children: [
+          new TextRun({ text: 'Trang ', font: 'Times New Roman', size: 20, color: '475569' }),
+          new TextRun({ children: [PageNumber.CURRENT], font: 'Times New Roman', size: 20, color: '475569' }),
+          new TextRun({ text: ` – ${label}`, font: 'Times New Roman', size: 20, color: '475569' })
+        ]
+      })
+    ]
+  });
+}
 
+function buildPortraitPageProps(restartNumbering = true) {
+  return {
+    page: {
+      size: { width: A4_WIDTH_TWIPS, height: A4_HEIGHT_TWIPS, orientation: PageOrientation.PORTRAIT },
+      margin: {
+        top: Math.round(1.6 * CM_TO_TWIPS),
+        bottom: Math.round(1.6 * CM_TO_TWIPS),
+        left: Math.round(1.8 * CM_TO_TWIPS),
+        right: Math.round(1.5 * CM_TO_TWIPS)
+      },
+      ...(restartNumbering ? { pageNumbers: { start: 1 } } : {})
+    }
+  };
+}
+
+function buildLandscapePageProps() {
+  return {
+    page: {
+      size: { width: A4_HEIGHT_TWIPS, height: A4_WIDTH_TWIPS, orientation: PageOrientation.LANDSCAPE },
+      margin: {
+        top: Math.round(1.4 * CM_TO_TWIPS),
+        bottom: Math.round(1.4 * CM_TO_TWIPS),
+        left: Math.round(1.5 * CM_TO_TWIPS),
+        right: Math.round(1.5 * CM_TO_TWIPS)
+      },
+      pageNumbers: { start: 1 }
+    }
+  };
+}
+
+async function buildMatrixSpecOnlyDocxBuffer(matrix, specification) {
   const doc = new Document({
     sections: [
       {
-        properties: {
-          page: {
-            size: { width: A4_WIDTH_TWIPS, height: A4_HEIGHT_TWIPS },
-            margin: {
-              top: Math.round(1.8 * CM_TO_TWIPS),
-              bottom: Math.round(1.8 * CM_TO_TWIPS),
-              left: Math.round(2.0 * CM_TO_TWIPS),
-              right: Math.round(1.5 * CM_TO_TWIPS)
-            }
-          }
-        },
-        footers: {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.RIGHT,
-                children: [
-                  new TextRun({ text: 'Trang ', font: 'Times New Roman', size: 20, color: '64748B' }),
-                  new TextRun({ children: [PageNumber.CURRENT], font: 'Times New Roman', size: 20, color: '64748B' }),
-                  new TextRun({ text: ' / ', font: 'Times New Roman', size: 20, color: '64748B' }),
-                  new TextRun({ children: [PageNumber.TOTAL_PAGES], font: 'Times New Roman', size: 20, color: '64748B' })
-                ]
-              })
-            ]
-          })
-        },
-        children
+        properties: buildLandscapePageProps(),
+        footers: { default: makeSectionFooter('Ma trận & Bản đặc tả') },
+        children: buildMatrixAndSpecBlocks(matrix, specification)
       }
     ]
   });
+  return Packer.toBuffer(doc);
+}
 
+async function buildSingleExamDocxBuffer(exam, meta, { includeAnswers = true, includeMatrix = true, matrix = null, specification = null } = {}) {
+  const examNo = formatExamNo(exam);
+  const sections = [];
+
+  // Hợp phần 1: Ma trận & Bản đặc tả (Khổ A4 Ngang / Landscape)
+  if (includeMatrix && (matrix || specification)) {
+    sections.push({
+      properties: buildLandscapePageProps(),
+      footers: { default: makeSectionFooter('Ma trận & Bản đặc tả') },
+      children: buildMatrixAndSpecBlocks(matrix, specification)
+    });
+  }
+
+  // Hợp phần 2: Đề kiểm tra (Khổ A4 Dọc / Portrait — đánh số lại từ Trang 1)
+  sections.push({
+    properties: buildPortraitPageProps(true),
+    footers: { default: makeSectionFooter(`Đề số ${examNo}`) },
+    children: buildStudentExamBlocks(exam, meta)
+  });
+
+  // Hợp phần 3: Đáp án & Hướng dẫn giải (Khổ A4 Dọc / Portrait — đánh số lại từ Trang 1)
+  if (includeAnswers) {
+    sections.push({
+      properties: buildPortraitPageProps(true),
+      footers: { default: makeSectionFooter(`Đáp án đề số ${examNo}`) },
+      children: buildAnswerKeyBlocks(exam)
+    });
+  }
+
+  const doc = new Document({ sections });
   return Packer.toBuffer(doc);
 }
 
 /**
- * Xuất 1 file .docx (khi bộ có 1 đề) hoặc 1 gói .zip (khi bộ có nhiều đề)
+ * Xuất 1 file .docx (khi bộ có 1 đề — chia 3 section độc lập A4 Ngang/Dọc)
+ * hoặc 1 gói .zip (khi bộ có 2–10 đề — gồm 1 file Ma trận & Đặc tả A4 Ngang riêng + từng file Đề & Đáp án riêng)
  */
 async function exportSecondaryExamsBundle({ exams, meta, matrix, specification, includeAnswers = true, includeMatrix = true }) {
   const prefix = meta.filePrefix || 'De_THCS';
@@ -596,15 +808,19 @@ async function exportSecondaryExamsBundle({ exams, meta, matrix, specification, 
   }
 
   const zip = new JSZip();
+  if (includeMatrix && (matrix || specification)) {
+    const matrixBuf = await buildMatrixSpecOnlyDocxBuffer(matrix, specification);
+    zip.file(`00_${safeBaseName}_MaTran_BanDacTa_A4Ngang.docx`, matrixBuf);
+  }
   for (let i = 0; i < exams.length; i++) {
     const exam = exams[i];
     const buf = await buildSingleExamDocxBuffer(exam, meta, {
       includeAnswers,
-      includeMatrix: includeMatrix && i === 0, // Ma trận & Đặc tả gắn vào đề đầu tiên để gọn nhẹ
-      matrix,
-      specification
+      includeMatrix: false,
+      matrix: null,
+      specification: null
     });
-    zip.file(`${safeBaseName}_De${i + 1}_MaDe${exam.examCode || 101 + i}.docx`, buf);
+    zip.file(`${safeBaseName}_De${String(i + 1).padStart(2, '0')}_MaDe${exam.examCode || 101 + i}.docx`, buf);
   }
 
   const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });

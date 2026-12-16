@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Save,
@@ -23,7 +23,10 @@ import {
 import Navbar from '../components/Navbar';
 import AppShell from '../components/layout/AppShell';
 import ExportExamModal from '../components/ExportExamModal';
+import ExamErrorModal from '../components/ExamErrorModal';
+import WalletTopupModal from '../components/WalletTopupModal';
 import { api, formatDuration, GOAL_META, DIFFICULTY_META } from '../lib/api';
+import { buildPopupErrorPayload, isSystemBusyError, isWalletError } from '../lib/errorHelper';
 import {
   PRIMARY_CLIPART,
   CLIPART_CATEGORIES,
@@ -119,6 +122,16 @@ export default function QuizEditorPage() {
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState(null);
   const [savedToast, setSavedToast] = useState('');
   const [error, setError] = useState('');
+  const [errorPopup, setErrorPopup] = useState({
+    open: false,
+    title: '',
+    message: '',
+    walletNote: '',
+    isWallet: false,
+    countdownSec: 0
+  });
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const lastRetryFnRef = useRef(null);
   const [editorStep, setEditorStep] = useState(1);
   const [collapsedMap, setCollapsedMap] = useState({});
   const [clipartTarget, setClipartTarget] = useState(null); // { idx, qKey } for tap-to-insert on mobile/desktop
@@ -558,7 +571,12 @@ export default function QuizEditorPage() {
       });
       setRewritePrompt('');
     } catch (err) {
-      setError(err.message || 'Không thể tạo lại câu hỏi bằng AI.');
+      if (isSystemBusyError(err) || isWalletError(err)) {
+        lastRetryFnRef.current = () => handleAiRewrite(idx, qKey, instruction);
+        setErrorPopup({ open: true, ...buildPopupErrorPayload(err, 'Hệ thống đang bận') });
+      } else {
+        setError(err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.');
+      }
     } finally {
       setRewritingKey(null);
     }
@@ -1607,6 +1625,38 @@ export default function QuizEditorPage() {
       {showExportModal && quiz && (
         <ExportExamModal quiz={quiz} onClose={() => setShowExportModal(false)} />
       )}
+
+      <WalletTopupModal
+        open={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+        onPaidSuccess={() => {
+          window.dispatchEvent(new Event('wallet:updated'));
+          setWalletModalOpen(false);
+        }}
+      />
+
+      <ExamErrorModal
+        open={errorPopup.open}
+        title={errorPopup.title}
+        message={errorPopup.message}
+        walletNote={errorPopup.walletNote}
+        isWallet={errorPopup.isWallet}
+        countdownSec={errorPopup.countdownSec}
+        onOpenWallet={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          setWalletModalOpen(true);
+        }}
+        onRetry={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          if (typeof lastRetryFnRef.current === 'function') {
+            lastRetryFnRef.current();
+          }
+        }}
+        onCancel={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          setError('');
+        }}
+      />
     </AppShell>
   );
 }

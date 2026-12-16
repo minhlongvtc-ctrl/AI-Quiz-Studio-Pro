@@ -1,4 +1,5 @@
 import React from 'react';
+import { renderMathGraphSvg } from '../../lib/mathGraphPlotter';
 
 /**
  * Pure React JSX SVG Renderer cho 6 dạng hình vẽ STEM cấp THCS (Lớp 6–9).
@@ -10,76 +11,16 @@ function num(v, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-export default function SecondaryDiagramSvg({ diagram }) {
+export default function SecondaryDiagramSvg({ diagram, hideCaption = false }) {
   if (!diagram || typeof diagram !== 'object') return null;
   const params = diagram.params || {};
 
   let svgEl = null;
 
   if (diagram.type === 'coord_graph') {
-    const w = 360;
-    const h = 250;
-    const cx = w / 2;
-    const cy = h / 2 + 12;
-    const unit = 26;
-    const a = num(params.a, 1);
-    const b = num(params.b, 0);
-    const kind = params.kind === 'parabola' ? 'parabola' : 'line';
-
-    const gridX = [];
-    for (let gx = -6; gx <= 6; gx++) gridX.push(cx + gx * unit);
-    const gridY = [];
-    for (let gy = -4; gy <= 4; gy++) gridY.push(cy - gy * unit);
-
-    let parabolaPts = '';
-    if (kind === 'parabola') {
-      const coeff = a === 0 ? 1 : a;
-      const pts = [];
-      for (let xVal = -4; xVal <= 4; xVal += 0.2) {
-        const yVal = coeff * xVal * xVal;
-        if (yVal >= -4.5 && yVal <= 4.5) {
-          pts.push(`${(cx + xVal * unit).toFixed(1)},${(cy - yVal * unit).toFixed(1)}`);
-        }
-      }
-      parabolaPts = pts.join(' ');
-    }
-
-    const fnLabel =
-      params.label ||
-      (kind === 'parabola'
-        ? `y = ${a === 1 ? '' : a === -1 ? '-' : a}x²`
-        : `y = ${a}x ${b >= 0 ? `+ ${b}` : `- ${Math.abs(b)}`}`);
-
-    svgEl = (
-      <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto h-auto max-w-[360px] w-full rounded-lg border border-slate-200 bg-white">
-        {gridX.map((x) => (
-          <line key={`gx-${x}`} x1={x} y1={14} x2={x} y2={h - 14} stroke="#e2e8f0" strokeWidth="0.8" />
-        ))}
-        {gridY.map((y) => (
-          <line key={`gy-${y}`} x1={18} y1={y} x2={w - 18} y2={y} stroke="#e2e8f0" strokeWidth="0.8" />
-        ))}
-        <line x1={18} y1={cy} x2={w - 14} y2={cy} stroke="#0f172a" strokeWidth="1.5" />
-        <line x1={cx} y1={h - 12} x2={cx} y2={12} stroke="#0f172a" strokeWidth="1.5" />
-        <text x={w - 18} y={cy + 15} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">x</text>
-        <text x={cx + 8} y={20} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">y</text>
-        <text x={cx - 12} y={cy + 14} fontFamily="Times New Roman, serif" fontSize="12" fill="#0f172a">O</text>
-        {kind === 'parabola' ? (
-          <polyline points={parabolaPts} fill="none" stroke="#1c79c0" strokeWidth="2.4" />
-        ) : (
-          <line
-            x1={cx - 5 * unit}
-            y1={cy - (a * -5 + b) * unit}
-            x2={cx + 5 * unit}
-            y2={cy - (a * 5 + b) * unit}
-            stroke="#1c79c0"
-            strokeWidth="2.4"
-          />
-        )}
-        <text x={24} y={26} fontFamily="Times New Roman, serif" fontWeight="bold" fontSize="13" fill="#1c79c0">
-          {fnLabel}
-        </text>
-      </svg>
-    );
+    const kind = params.kind === 'parabola' || params.kind === 'quadratic' ? 'quadratic' : 'line';
+    const rawSvg = renderMathGraphSvg({ ...params, kind, showGrid: params.showGrid !== false });
+    svgEl = <div className="mx-auto max-w-[320px] w-full" dangerouslySetInnerHTML={{ __html: rawSvg }} />;
   } else if (diagram.type === 'geometry_2d') {
     const isCircle = params.shape === 'circle';
     svgEl = isCircle ? (
@@ -244,36 +185,15 @@ export default function SecondaryDiagramSvg({ diagram }) {
         })}
       </svg>
     );
-  } else if (diagram.type === 'cubic_graph') {
-    const w = 360;
-    const h = 240;
-    const cx = w / 2;
-    const cy = h / 2 + 8;
-    const unit = 28;
-    const a = num(params.a, 0.4);
-    const b = num(params.b, 0);
-    const c = num(params.c, -1.6);
-    const d = num(params.d, 0);
-    const pts = [];
-    for (let xVal = -3.8; xVal <= 3.8; xVal += 0.12) {
-      const yVal = a * xVal * xVal * xVal + b * xVal * xVal + c * xVal + d;
-      if (yVal >= -3.8 && yVal <= 3.8) {
-        pts.push(`${(cx + xVal * unit).toFixed(1)},${(cy - yVal * unit).toFixed(1)}`);
-      }
-    }
-    svgEl = (
-      <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto h-auto max-w-[360px] w-full rounded-lg border border-slate-200 bg-white">
-        <line x1={22} y1={cy} x2={w - 16} y2={cy} stroke="#0f172a" strokeWidth="1.5" />
-        <line x1={cx} y1={h - 14} x2={cx} y2={14} stroke="#0f172a" strokeWidth="1.5" />
-        <polyline points={pts.join(' ')} fill="none" stroke="#1c79c0" strokeWidth="2.4" />
-        <text x={w - 18} y={cy + 15} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">x</text>
-        <text x={cx + 8} y={22} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">y</text>
-        <text x={cx - 12} y={cy + 14} fontFamily="Times New Roman, serif" fontSize="12" fill="#0f172a">O</text>
-        <text x={24} y={26} fontFamily="Times New Roman, serif" fontWeight="bold" fontSize="13" fill="#1c79c0">
-          {params.label || 'y = ax³ + bx² + cx + d'}
-        </text>
-      </svg>
-    );
+  } else if (diagram.type === 'cubic_graph' || diagram.type === 'rational_graph' || diagram.type === 'function_graph') {
+    const kind =
+      diagram.type === 'rational_graph'
+        ? params.kind || 'rational_1_1'
+        : diagram.type === 'cubic_graph'
+          ? params.kind || 'cubic'
+          : params.kind || 'cubic';
+    const rawSvg = renderMathGraphSvg({ ...params, kind });
+    svgEl = <div className="mx-auto max-w-[320px] w-full" dangerouslySetInnerHTML={{ __html: rawSvg }} />;
   } else if (diagram.type === 'wave_oscillation') {
     const w = 360;
     const h = 205;
@@ -300,14 +220,150 @@ export default function SecondaryDiagramSvg({ diagram }) {
         <text x={ox + 8} y={22} fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="13" fill="#0f172a">{params.yLabel || 'x'}</text>
       </svg>
     );
+  } else if (diagram.type === 'variation_table') {
+    const fmt = (val) =>
+      String(val ?? '')
+        .replace(/\\infty/g, '∞')
+        .replace(/\+inf(inity)?/gi, '+∞')
+        .replace(/-inf(inity)?/gi, '−∞')
+        .replace(/^-/, '−')
+        .trim();
+    const xValues =
+      Array.isArray(params.xValues) && params.xValues.length >= 2
+        ? params.xValues.map(fmt)
+        : ['−∞', '−1', '1', '+∞'];
+    const n = xValues.length;
+    const signs =
+      Array.isArray(params.signs) && params.signs.length === n - 1
+        ? params.signs.map((s) => (String(s).trim() === '-' || String(s).trim() === '−' ? '−' : '+'))
+        : Array.from({ length: n - 1 }, (_, i) => (i % 2 === 0 ? '+' : '−'));
+    const marksAtX =
+      Array.isArray(params.marksAtX) && params.marksAtX.length === n
+        ? params.marksAtX.map((m) => String(m || '').trim())
+        : xValues.map((_, i) => (i === 0 || i === n - 1 ? '' : '0'));
+
+    const dLabel = params.derivativeLabel || "f'(x)";
+    const fLabel = params.functionLabel || 'f(x)';
+    const w = Math.max(460, 72 + (n - 1) * 118);
+    const h = 172;
+    const labelW = 66;
+    const r1 = 36;
+    const r2 = 72;
+    const padX = 28;
+    const usableW = w - labelW - padX * 2;
+    const stepX = usableW / Math.max(1, n - 1);
+    const xPos = (i) => Math.round(labelW + padX + i * stepX);
+    const yTop = r2 + 24;
+    const yBot = h - 18;
+    const yMid = Math.round((yTop + yBot) / 2);
+
+    const rawVals = Array.isArray(params.values) && params.values.length === n ? params.values : [];
+    const nodeLayout = xValues.map((_, i) => {
+      const isUndef = marksAtX[i] === '||';
+      const v = rawVals[i];
+      if (isUndef) {
+        const leftTxt = typeof v === 'object' && v ? fmt(v.left ?? (signs[i - 1] === '+' ? '+∞' : '−∞')) : (signs[i - 1] === '+' ? '+∞' : '−∞');
+        const rightTxt = typeof v === 'object' && v ? fmt(v.right ?? (signs[i] === '+' ? '−∞' : '+∞')) : (signs[i] === '+' ? '−∞' : '+∞');
+        const leftY = typeof v === 'object' && v?.leftPos === 'bottom' ? yBot : typeof v === 'object' && v?.leftPos === 'top' ? yTop : (signs[i - 1] === '+' ? yTop : yBot);
+        const rightY = typeof v === 'object' && v?.rightPos === 'bottom' ? yBot : typeof v === 'object' && v?.rightPos === 'top' ? yTop : (signs[i] === '+' ? yBot : yTop);
+        return { isUndef: true, leftTxt, rightTxt, leftY, rightY };
+      }
+      const txt = typeof v === 'object' && v ? fmt(v.label ?? v.value ?? '') : fmt(v ?? '');
+      let posY = yMid;
+      if (typeof v === 'object' && v?.pos === 'top') posY = yTop;
+      else if (typeof v === 'object' && v?.pos === 'bottom') posY = yBot;
+      else if (txt.includes('+∞')) posY = yTop;
+      else if (txt.includes('−∞')) posY = yBot;
+      else {
+        const prevS = i > 0 ? signs[i - 1] : null;
+        const nextS = i < n - 1 ? signs[i] : null;
+        if (prevS === '+' && nextS === '−') posY = yTop;
+        else if (prevS === '−' && nextS === '+') posY = yBot;
+        else if (i === 0) posY = nextS === '+' ? yBot : yTop;
+        else if (i === n - 1) posY = prevS === '+' ? yTop : yBot;
+      }
+      return { isUndef: false, txt: txt || (posY === yTop ? '+∞' : '−∞'), y: posY };
+    });
+
+    svgEl = (
+      <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto h-auto max-w-[490px] w-full bg-white">
+        <defs>
+          <marker id="bbtArrowUi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#0f172a" />
+          </marker>
+        </defs>
+        <rect x="0.5" y="0.5" width={w - 1} height={h - 1} fill="#ffffff" stroke="#333333" strokeWidth="1" />
+        <line x1={labelW} y1={0} x2={labelW} y2={h} stroke="#333333" strokeWidth="1" />
+        <line x1={0} y1={r1} x2={w} y2={r1} stroke="#333333" strokeWidth="1" />
+        <line x1={0} y1={r2} x2={w} y2={r2} stroke="#333333" strokeWidth="1" />
+        <text x={labelW / 2} y={24} textAnchor="middle" fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="14" fill="#0f172a">x</text>
+        <text x={labelW / 2} y={r1 + 23} textAnchor="middle" fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="14" fill="#0f172a">{dLabel}</text>
+        <text x={labelW / 2} y={Math.round((r2 + h) / 2) + 5} textAnchor="middle" fontFamily="Times New Roman, serif" fontStyle="italic" fontSize="14" fill="#0f172a">{fLabel}</text>
+        {xValues.map((xv, i) => (
+          <text key={`x-${i}`} x={xPos(i)} y={24} textAnchor="middle" fontFamily="Times New Roman, serif" fontSize="14" fill="#0f172a">
+            {xv}
+          </text>
+        ))}
+        {marksAtX.map((mk, i) => {
+          const cx = xPos(i);
+          if (mk === '||') {
+            return (
+              <g key={`mk-${i}`}>
+                <line x1={cx - 2.5} y1={r1} x2={cx - 2.5} y2={h} stroke="#333333" strokeWidth="1.1" />
+                <line x1={cx + 2.5} y1={r1} x2={cx + 2.5} y2={h} stroke="#333333" strokeWidth="1.1" />
+              </g>
+            );
+          }
+          if (!mk) return null;
+          return (
+            <text key={`mk-${i}`} x={cx} y={r1 + 23} textAnchor="middle" fontFamily="Times New Roman, serif" fontSize="14" fill="#0f172a">
+              {mk}
+            </text>
+          );
+        })}
+        {signs.map((sg, i) => (
+          <text key={`sg-${i}`} x={Math.round((xPos(i) + xPos(i + 1)) / 2)} y={r1 + 24} textAnchor="middle" fontFamily="Times New Roman, serif" fontSize="16" fontWeight="bold" fill="#0f172a">
+            {sg}
+          </text>
+        ))}
+        {nodeLayout.map((nd, i) => {
+          const cx = xPos(i);
+          if (nd.isUndef) {
+            return (
+              <g key={`val-${i}`}>
+                <text x={cx - 18} y={nd.leftY} textAnchor="middle" fontFamily="Times New Roman, serif" fontSize="14" fill="#0f172a">{nd.leftTxt}</text>
+                <text x={cx + 18} y={nd.rightY} textAnchor="middle" fontFamily="Times New Roman, serif" fontSize="14" fill="#0f172a">{nd.rightTxt}</text>
+              </g>
+            );
+          }
+          return (
+            <text key={`val-${i}`} x={cx} y={nd.y} textAnchor="middle" fontFamily="Times New Roman, serif" fontSize="14" fill="#0f172a">
+              {nd.txt}
+            </text>
+          );
+        })}
+        {signs.map((sg, i) => {
+          const leftNd = nodeLayout[i];
+          const rightNd = nodeLayout[i + 1];
+          const x1 = xPos(i) + (leftNd.isUndef ? 34 : 20);
+          const x2 = xPos(i + 1) - (rightNd.isUndef ? 34 : 20);
+          const y1 = leftNd.isUndef ? leftNd.rightY - 4 : leftNd.y - 4;
+          const y2 = rightNd.isUndef ? rightNd.leftY - 4 : rightNd.y - 4;
+          if (x2 <= x1 + 12) return null;
+          return (
+            <line key={`arr-${i}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#0f172a" strokeWidth="1.35" markerEnd="url(#bbtArrowUi)" />
+          );
+        })}
+      </svg>
+    );
   }
 
   if (!svgEl) return null;
 
   return (
-    <figure className="my-3 break-inside-avoid text-center">
+    <figure className="my-2 break-inside-avoid text-center">
       {svgEl}
-      {diagram.caption && (
+      {!hideCaption && diagram.caption && (
         <figcaption className="mt-1 text-xs italic text-slate-600">{diagram.caption}</figcaption>
       )}
     </figure>

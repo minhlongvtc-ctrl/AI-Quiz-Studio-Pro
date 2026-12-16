@@ -44,8 +44,20 @@ async function request(url, options = {}) {
     : await res.text();
 
   if (!res.ok) {
-    const msg = (data && data.error) || (typeof data === 'string' && data) || `Lỗi HTTP ${res.status}`;
-    const err = new Error(msg);
+    let msg = (data && data.error) || '';
+    if (!msg && typeof data === 'string') {
+      const trimmed = data.trim();
+      if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) {
+        if (trimmed.includes('Cannot POST /api/uploads')) {
+          msg = 'Máy chủ backend đang chạy phiên bản cũ (chưa nạp /api/uploads). Vui lòng khởi động lại server (npm start).';
+        } else {
+          msg = `Lỗi máy chủ (HTTP ${res.status}). Vui lòng thử lại hoặc khởi động lại server.`;
+        }
+      } else {
+        msg = trimmed;
+      }
+    }
+    const err = new Error(msg || `Lỗi HTTP ${res.status}`);
     err.status = res.status;
     err.data = data;
     throw err;

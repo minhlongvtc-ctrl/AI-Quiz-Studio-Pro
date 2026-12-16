@@ -8,6 +8,7 @@ const { requestId, securityHeaders, csrfProtection, rateLimit, errorHandler } = 
 const roomMgr = require('./services/roomManager');
 
 const authRoutes = require('./routes/auth.routes');
+const uploadsRoutes = require('./routes/uploads.routes');
 const documentsRoutes = require('./routes/documents.routes');
 const aiRoutes = require('./routes/ai.routes');
 const quizzesRoutes = require('./routes/quizzes.routes');
@@ -19,11 +20,12 @@ const highschoolExamsRoutes = require('./routes/highschoolExams.routes');
 const billingRoutes = require('./routes/billing.routes');
 const adminSecurityRoutes = require('./routes/adminSecurity.routes');
 const adminRoutes = require('./routes/admin.routes');
+const imageExamsRoutes = require('./routes/imageExams.routes');
 
 const app = express();
 app.set('trust proxy', 1);
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 app.use(requestId);
 app.use(securityHeaders);
@@ -70,6 +72,7 @@ app.get('/healthz', (req, res) => {
 
 // API Routes
 app.use('/api/auth', rateLimit({ windowMs: 60_000, max: 30, key: (req) => `auth:${req.ip}` }), authRoutes);
+app.use('/api/uploads', uploadsRoutes);
 app.use('/api/documents', documentsRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/quizzes', quizzesRoutes);
@@ -81,6 +84,7 @@ app.use('/api/highschool-exams', highschoolExamsRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/admin/security', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/image-exams', imageExamsRoutes);
 
 // Serve built React Frontend (client/dist)
 const clientDistDir = path.join(env.ROOT_DIR, 'client', 'dist');

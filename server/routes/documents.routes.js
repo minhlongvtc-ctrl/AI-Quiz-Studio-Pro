@@ -3,7 +3,16 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { db, newId } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
-const { upload, hasValidFileSignature, formatUploadError } = require('../middleware/upload');
+const {
+  upload,
+  uploadManyMedia,
+  isImageExtension,
+  hasValidFileSignature,
+  formatUploadError
+} = require('../middleware/upload');
+const { parseDocumentImagesToMarkdown } = require('../services/imageVisionService');
+const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
+const { consumeCompletedUpload, decodeUtf8Filename } = require('../services/chunkUploadService');
 
 function hashFileSha256(filePath) {
   return new Promise((resolve, reject) => {
@@ -42,6 +51,62 @@ function formatDocRow(row, includeContent = false, cacheHit = false) {
   return base;
 }
 
+async function processUploadedDocumentFiles(userId, files) {
+  const savedDocs = [];
+  const errors = [];
+
+  for (const file of files) {
+    try {
+      const originalName = decodeUtf8Filename(file.originalname || 'document');
+      const ext = String(originalName).slice(String(originalName).lastIndexOf('.')).toLowerCase();
+      if (!hasValidFileSignature(file.path, ext)) throw new Error('Nội dung file không khớp định dạng đã chọn.');
+      const contentHash = await hashFileSha256(file.path);
+
+      const cachedRow = db
+        .prepare('SELECT * FROM documents WHERE user_id = ? AND content_hash = ? LIMIT 1')
+        .get(userId, contentHash);
+
+      if (cachedRow) {
+        savedDocs.push(formatDocRow(cachedRow, true, true));
+        continue;
+      }
+
+      const parsed = await parseDocumentFile(file.path, originalName);
+      const id = newId('doc');
+      const now = new Date().toISOString();
+
+      db.prepare(
+        `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        userId,
+        originalName,
+        parsed.fileType,
+        file.size,
+        parsed.unitCount,
+        parsed.unitLabel,
+        parsed.extractedMarkdown,
+        parsed.summaryMarkdown,
+        JSON.stringify(parsed.outline),
+        parsed.charCount,
+        contentHash,
+        parsed.aiSummarized ? 1 : 0,
+        now
+      );
+
+      const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+      savedDocs.push(formatDocRow(row, true, false));
+    } catch (err) {
+      errors.push({ file: file.originalname, error: err.message || 'Không thể xử lý file.' });
+    } finally {
+      fs.unlink(file.path, () => {});
+    }
+  }
+
+  return { savedDocs, errors };
+}
+
 router.post('/upload', requireAuth, (req, res) => {
   upload.array('files', 5)(req, res, async (uploadErr) => {
     if (uploadErr) {
@@ -53,68 +118,7 @@ router.post('/upload', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 tệp (.pptx, .pdf, .docx, .xlsx).' });
     }
 
-    const savedDocs = [];
-    const errors = [];
-
-    for (const file of files) {
-      try {
-        // Fix UTF-8 filenames from multer (latin1 -> utf8 when needed)
-        let originalName = file.originalname || 'document';
-        try {
-          const decoded = Buffer.from(originalName, 'latin1').toString('utf8');
-          if (!decoded.includes('\ufffd') && /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(decoded)) {
-            originalName = decoded;
-          }
-        } catch {
-          // keep originalName
-        }
-
-        // Kiểm tra chữ ký file (8 byte đầu) & tính SHA-256 theo luồng (stream) để không ngốn RAM với file tới 100MB
-        const ext = String(file.originalname || '').slice(String(file.originalname || '').lastIndexOf('.')).toLowerCase();
-        if (!hasValidFileSignature(file.path, ext)) throw new Error('Nội dung file không khớp định dạng đã chọn.');
-        const contentHash = await hashFileSha256(file.path);
-
-        const cachedRow = db
-          .prepare('SELECT * FROM documents WHERE user_id = ? AND content_hash = ? LIMIT 1')
-          .get(req.user.id, contentHash);
-
-        if (cachedRow) {
-          savedDocs.push(formatDocRow(cachedRow, true, true));
-          continue;
-        }
-
-        const parsed = await parseDocumentFile(file.path, originalName);
-        const id = newId('doc');
-        const now = new Date().toISOString();
-
-        db.prepare(
-          `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-        ).run(
-          id,
-          req.user.id,
-          originalName,
-          parsed.fileType,
-          file.size,
-          parsed.unitCount,
-          parsed.unitLabel,
-          parsed.extractedMarkdown,
-          parsed.summaryMarkdown,
-          JSON.stringify(parsed.outline),
-          parsed.charCount,
-          contentHash,
-          now
-        );
-
-        const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
-        savedDocs.push(formatDocRow(row, true, false));
-      } catch (err) {
-        errors.push({ file: file.originalname, error: 'Không thể xử lý file.' });
-      } finally {
-        // Remove temp uploaded file to keep disk clean
-        fs.unlink(file.path, () => {});
-      }
-    }
+    const { savedDocs, errors } = await processUploadedDocumentFiles(req.user.id, files);
 
     if (savedDocs.length === 0) {
       return res.status(400).json({
@@ -128,6 +132,140 @@ router.post('/upload', requireAuth, (req, res) => {
       documents: savedDocs,
       errors
     });
+  });
+});
+
+// Tiếp nhận tài liệu đã tải lên bằng cơ chế chia mảnh (chunked upload -> uploadToken)
+router.post('/from-uploads', requireAuth, async (req, res) => {
+  const tokens = Array.isArray(req.body?.uploadTokens) ? req.body.uploadTokens.slice(0, 5) : [];
+  if (tokens.length === 0) {
+    return res.status(400).json({ error: 'Thiếu danh sách mã tệp đã tải lên (uploadTokens).' });
+  }
+
+  const files = [];
+  try {
+    for (const token of tokens) {
+      const f = consumeCompletedUpload(token, req.user.id);
+      if (f) files.push(f);
+    }
+  } catch (err) {
+    for (const f of files) {
+      if (f?.path) fs.unlink(f.path, () => {});
+    }
+    return res.status(err.statusCode || 400).json({ error: err.message || 'Mã tệp tải lên không hợp lệ.' });
+  }
+
+  const { savedDocs, errors } = await processUploadedDocumentFiles(req.user.id, files);
+  if (savedDocs.length === 0) {
+    return res.status(400).json({
+      error: errors[0]?.error || 'Không thể đọc nội dung tệp tải lên.',
+      details: errors
+    });
+  }
+
+  return res.status(201).json({
+    ok: true,
+    documents: savedDocs,
+    errors
+  });
+});
+
+// Upload 1..100 ảnh chụp trang tài liệu/sách -> AI Vision OCR gộp thành 1 tài liệu Markdown hoàn chỉnh
+router.post('/upload-images', requireAuth, (req, res) => {
+  req.setTimeout(300000);
+  res.setTimeout(300000);
+  uploadManyMedia.array('images', 100)(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên ảnh tài liệu.');
+      return res.status(status).json({ error: message });
+    }
+
+    const files = req.files || [];
+    const cleanup = () => {
+      for (const f of files) {
+        if (f?.path) fs.unlink(f.path, () => {});
+      }
+    };
+
+    try {
+      if (files.length === 0) {
+        return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 ảnh chụp tài liệu (.jpg, .jpeg, .png, .webp).' });
+      }
+      if (files.length > 100) {
+        return res.status(400).json({ error: 'Tối đa 100 trang ảnh trong mỗi lượt xử lý.' });
+      }
+
+      const totalSize = files.reduce((s, f) => s + (Number(f.size) || 0), 0);
+      const hashBuilder = crypto.createHash('sha256');
+      for (const f of files) {
+        const name = decodeUtf8Filename(f.originalname || 'page.jpg');
+        const ext = String(name).slice(String(name).lastIndexOf('.')).toLowerCase();
+        if (!isImageExtension(ext) || !hasValidFileSignature(f.path, ext)) {
+          return res.status(400).json({
+            error: `Tệp "${name}" không phải là định dạng ảnh hợp lệ (.jpg, .jpeg, .png, .webp).`
+          });
+        }
+        const fileHash = await hashFileSha256(f.path);
+        hashBuilder.update(fileHash);
+      }
+
+      const combinedHash = hashBuilder.digest('hex');
+      const cachedRow = db
+        .prepare('SELECT * FROM documents WHERE user_id = ? AND content_hash = ? LIMIT 1')
+        .get(req.user.id, combinedHash);
+
+      if (cachedRow) {
+        return res.status(200).json({
+          ok: true,
+          document: formatDocRow(cachedRow, true, true),
+          cacheHit: true
+        });
+      }
+
+      const customTitle = String(req.body?.title || '').trim();
+      const parsed = await runWithTelemetryContext(
+        { userId: req.user.id, featureAgent: 'image_document_ocr', metadata: { pageCount: files.length } },
+        () => parseDocumentImagesToMarkdown(files, { titleHint: customTitle })
+      );
+
+      const id = newId('doc');
+      const now = new Date().toISOString();
+      const docName = customTitle || parsed.title || `Tài liệu ảnh (${files.length} trang)`;
+
+      db.prepare(
+        `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      ).run(
+        id,
+        req.user.id,
+        docName,
+        'image',
+        totalSize,
+        parsed.unitCount,
+        parsed.unitLabel,
+        `# ${docName}\n\n${parsed.extractedMarkdown}`,
+        parsed.summaryMarkdown,
+        JSON.stringify(parsed.outline),
+        parsed.charCount,
+        combinedHash,
+        now
+      );
+
+      const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+      return res.status(201).json({
+        ok: true,
+        document: formatDocRow(row, true, false),
+        tokensUsed: parsed.tokensUsed || 0
+      });
+    } catch (err) {
+      console.error('Upload image documents error:', err);
+      return res.status(err.statusCode || 503).json({
+        error: err.message || 'Không thể đọc nội dung ảnh tài liệu lúc này. Vui lòng thử lại.',
+        code: err.code || 'AI_BUSY'
+      });
+    } finally {
+      cleanup();
+    }
   });
 });
 

@@ -356,6 +356,11 @@ function resolveHighSchoolPolicy({
   const strands = subj.strandsByGrade[safeGrade] || subj.strandsByGrade[12];
 
   let blueprint;
+  const isMath12Ck1Standard =
+    subj.id === 'math' &&
+    safeGrade === 12 &&
+    (safeTerm === 'ck1' || resolvedMode === 'graduation_764');
+
   if (resolvedMode === 'rubric_comment') {
     blueprint = {
       totalPoints: 0,
@@ -364,6 +369,17 @@ function resolveHighSchoolPolicy({
       parts: [
         { key: 'rubric_tasks', label: 'Nhiệm vụ thực hành / Dự án đánh giá theo tiêu chí', count: 3, pointsEach: 0, totalPoints: 0 }
       ]
+    };
+  } else if (isMath12Ck1Standard) {
+    blueprint = {
+      totalPoints: 10,
+      assessmentScale:
+        safeTerm === 'ck1'
+          ? 'Thang điểm 10 (Chuẩn CTGDPT 2018 – Định dạng TN THPT từ 2025: 22 câu = 34 đơn vị đánh giá)'
+          : 'Thang điểm 10 (Quyết định 764/QĐ-BGDĐT — Tốt nghiệp THPT từ 2025)',
+      cognitiveRatios: { know: 40, understand: 35, apply: 25 },
+      isMath12Standard2025: true,
+      parts: subj.graduation764.parts
     };
   } else if (resolvedMode === 'graduation_764' && subj.graduation764) {
     blueprint = {

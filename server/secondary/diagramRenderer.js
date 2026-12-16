@@ -1,4 +1,5 @@
 const { Resvg } = require('@resvg/resvg-js');
+const { renderMathGraphSvg } = require('./mathGraphPlotter');
 
 /**
  * Deterministic Server-Side Vector Diagram Engine cho Cấp THCS (Lớp 6–9)
@@ -25,68 +26,12 @@ function num(v, fallback = 0) {
  * 1. Hệ trục tọa độ Oxy & Đồ thị hàm số bậc nhất y = ax + b hoặc parabol y = ax^2
  */
 function renderCoordGraph(params = {}) {
-  const w = 360;
-  const h = 260;
-  const cx = w / 2;
-  const cy = h / 2 + 12;
-  const unit = 26; // 1 đơn vị = 26px
-
-  const a = num(params.a, 1);
-  const b = num(params.b, 0);
-  const kind = params.kind === 'parabola' ? 'parabola' : 'line';
-
-  // Lưới tọa độ nhẹ
-  const gridLines = [];
-  for (let gx = -6; gx <= 6; gx++) {
-    const x = cx + gx * unit;
-    gridLines.push(`<line x1="${x}" y1="16" x2="${x}" y2="${h - 16}" stroke="#e2e8f0" stroke-width="0.8"/>`);
-  }
-  for (let gy = -4; gy <= 4; gy++) {
-    const y = cy - gy * unit;
-    gridLines.push(`<line x1="20" y1="${y}" x2="${w - 20}" y2="${y}" stroke="#e2e8f0" stroke-width="0.8"/>`);
-  }
-
-  // Vẽ đồ thị
-  let curveMarkup = '';
-  if (kind === 'parabola') {
-    const coeff = a === 0 ? 1 : a;
-    const pts = [];
-    for (let xVal = -4; xVal <= 4; xVal += 0.2) {
-      const yVal = coeff * xVal * xVal;
-      if (yVal >= -4.5 && yVal <= 4.5) {
-        pts.push(`${(cx + xVal * unit).toFixed(1)},${(cy - yVal * unit).toFixed(1)}`);
-      }
-    }
-    curveMarkup = `<polyline points="${pts.join(' ')}" fill="none" stroke="#1c79c0" stroke-width="2.4"/>`;
-  } else {
-    const x1 = -5;
-    const y1 = a * x1 + b;
-    const x2 = 5;
-    const y2 = a * x2 + b;
-    curveMarkup = `<line x1="${(cx + x1 * unit).toFixed(1)}" y1="${(cy - y1 * unit).toFixed(1)}" x2="${(cx + x2 * unit).toFixed(1)}" y2="${(cy - y2 * unit).toFixed(1)}" stroke="#1c79c0" stroke-width="2.4"/>`;
-  }
-
-  const fnLabel = esc(
-    params.label ||
-      (kind === 'parabola' ? `y = ${a === 1 ? '' : a === -1 ? '-' : a}x²` : `y = ${a}x ${b >= 0 ? '+ ' + b : '- ' + Math.abs(b)}`)
-  );
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
-    <rect width="${w}" height="${h}" fill="#ffffff" rx="8"/>
-    <defs>
-      <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"/>
-      </marker>
-    </defs>
-    ${gridLines.join('')}
-    <line x1="20" y1="${cy}" x2="${w - 16}" y2="${cy}" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrow)"/>
-    <line x1="${cx}" y1="${h - 14}" x2="${cx}" y2="14" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrow)"/>
-    <text x="${w - 18}" y="${cy + 15}" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">x</text>
-    <text x="${cx + 8}" y="22" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">y</text>
-    <text x="${cx - 12}" y="${cy + 14}" font-family="Times New Roman, serif" font-size="12" fill="#0f172a">O</text>
-    ${curveMarkup}
-    <text x="26" y="28" font-family="Times New Roman, serif" font-weight="bold" font-size="13" fill="#1c79c0">${fnLabel}</text>
-  </svg>`;
+  const kind = params.kind === 'parabola' || params.kind === 'quadratic' ? 'quadratic' : 'line';
+  return renderMathGraphSvg({
+    ...params,
+    kind,
+    showGrid: params.showGrid !== false
+  });
 }
 
 /**
@@ -324,41 +269,10 @@ function renderStatChart(params = {}) {
  * 7. Đồ thị hàm bậc 3 (Giải tích 12): y = a*x^3 + b*x^2 + c*x + d
  */
 function renderCubicGraph(params = {}) {
-  const w = 360;
-  const h = 250;
-  const cx = w / 2;
-  const cy = h / 2 + 8;
-  const unit = 28;
-  const a = num(params.a, 0.4);
-  const b = num(params.b, 0);
-  const c = num(params.c, -1.6);
-  const d = num(params.d, 0);
-
-  const pts = [];
-  for (let xVal = -3.8; xVal <= 3.8; xVal += 0.12) {
-    const yVal = a * xVal * xVal * xVal + b * xVal * xVal + c * xVal + d;
-    if (yVal >= -3.8 && yVal <= 3.8) {
-      pts.push(`${(cx + xVal * unit).toFixed(1)},${(cy - yVal * unit).toFixed(1)}`);
-    }
-  }
-
-  const label = esc(params.label || 'y = ax³ + bx² + cx + d');
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
-    <rect width="${w}" height="${h}" fill="#ffffff" rx="8"/>
-    <defs>
-      <marker id="arrow3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"/>
-      </marker>
-    </defs>
-    <line x1="22" y1="${cy}" x2="${w - 16}" y2="${cy}" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrow3)"/>
-    <line x1="${cx}" y1="${h - 14}" x2="${cx}" y2="14" stroke="#0f172a" stroke-width="1.5" marker-end="url(#arrow3)"/>
-    <text x="${w - 18}" y="${cy + 15}" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">x</text>
-    <text x="${cx + 8}" y="22" font-family="Times New Roman, serif" font-style="italic" font-size="13" fill="#0f172a">y</text>
-    <text x="${cx - 12}" y="${cy + 14}" font-family="Times New Roman, serif" font-size="12" fill="#0f172a">O</text>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="#1c79c0" stroke-width="2.4"/>
-    <text x="24" y="26" font-family="Times New Roman, serif" font-weight="bold" font-size="13" fill="#1c79c0">${label}</text>
-  </svg>`;
+  return renderMathGraphSvg({
+    ...params,
+    kind: params.kind || 'cubic'
+  });
 }
 
 /**
@@ -402,6 +316,163 @@ function renderWaveOscillation(params = {}) {
   </svg>`;
 }
 
+function fmtMathSym(val) {
+  return String(val ?? '')
+    .replace(/\\infty/g, '∞')
+    .replace(/\+inf(inity)?/gi, '+∞')
+    .replace(/-inf(inity)?/gi, '−∞')
+    .replace(/^-/, '−')
+    .trim();
+}
+
+/**
+ * 9. Bảng Biến Thiên (BBT) chuẩn SGK Toán Việt Nam (Mục 5.3 TieuChuanDeThiTHPT.md)
+ * - Khung bảng 3 hàng viền mảnh #333333: x | f'(x) | f(x)
+ * - Vạch đứng đôi (||) xuyên suốt hàng 2 & hàng 3 tại điểm không xác định
+ * - Mũi tên biến thiên nét liền đầu nhọn chéo lên (↗) trên khoảng (+) và chéo xuống (↘) trên khoảng (-)
+ */
+function renderVariationTable(params = {}) {
+  const xValues =
+    Array.isArray(params.xValues) && params.xValues.length >= 2
+      ? params.xValues.map(fmtMathSym)
+      : ['−∞', '−1', '1', '+∞'];
+  const n = xValues.length;
+  const signs =
+    Array.isArray(params.signs) && params.signs.length === n - 1
+      ? params.signs.map((s) => (String(s).trim() === '-' || String(s).trim() === '−' ? '−' : '+'))
+      : Array.from({ length: n - 1 }, (_, i) => (i % 2 === 0 ? '+' : '−'));
+  const marksAtX =
+    Array.isArray(params.marksAtX) && params.marksAtX.length === n
+      ? params.marksAtX.map((m) => String(m || '').trim())
+      : xValues.map((_, i) => (i === 0 || i === n - 1 ? '' : '0'));
+
+  const dLabel = esc(params.derivativeLabel || "f'(x)");
+  const fLabel = esc(params.functionLabel || 'f(x)');
+
+  const w = Math.max(460, 72 + (n - 1) * 118);
+  const h = 172;
+  const labelW = 66;
+  const r1 = 36;
+  const r2 = 72;
+  const padX = 28;
+  const usableW = w - labelW - padX * 2;
+  const stepX = usableW / Math.max(1, n - 1);
+  const xPos = (i) => Math.round(labelW + padX + i * stepX);
+
+  const yTop = r2 + 24;
+  const yBot = h - 18;
+  const yMid = Math.round((yTop + yBot) / 2);
+
+  // Xác định vị trí cao/thấp cho từng mốc giá trị f(x)
+  const rawVals = Array.isArray(params.values) && params.values.length === n ? params.values : [];
+  const nodeLayout = xValues.map((_, i) => {
+    const isUndef = marksAtX[i] === '||';
+    const v = rawVals[i];
+    if (isUndef) {
+      const leftTxt = typeof v === 'object' && v ? fmtMathSym(v.left ?? (signs[i - 1] === '+' ? '+∞' : '−∞')) : (signs[i - 1] === '+' ? '+∞' : '−∞');
+      const rightTxt = typeof v === 'object' && v ? fmtMathSym(v.right ?? (signs[i] === '+' ? '−∞' : '+∞')) : (signs[i] === '+' ? '−∞' : '+∞');
+      const leftY = typeof v === 'object' && v?.leftPos === 'bottom' ? yBot : typeof v === 'object' && v?.leftPos === 'top' ? yTop : (signs[i - 1] === '+' ? yTop : yBot);
+      const rightY = typeof v === 'object' && v?.rightPos === 'bottom' ? yBot : typeof v === 'object' && v?.rightPos === 'top' ? yTop : (signs[i] === '+' ? yBot : yTop);
+      return { isUndef: true, leftTxt, rightTxt, leftY, rightY };
+    }
+
+    const txt = typeof v === 'object' && v ? fmtMathSym(v.label ?? v.value ?? '') : fmtMathSym(v ?? '');
+    let posY = yMid;
+    if (typeof v === 'object' && v?.pos === 'top') posY = yTop;
+    else if (typeof v === 'object' && v?.pos === 'bottom') posY = yBot;
+    else if (txt.includes('+∞')) posY = yTop;
+    else if (txt.includes('−∞')) posY = yBot;
+    else {
+      // Suy luận tự động từ dấu trước & sau mốc x_i
+      const prevS = i > 0 ? signs[i - 1] : null;
+      const nextS = i < n - 1 ? signs[i] : null;
+      if (prevS === '+' && nextS === '−') posY = yTop; // Cực đại
+      else if (prevS === '−' && nextS === '+') posY = yBot; // Cực tiểu
+      else if (i === 0) posY = nextS === '+' ? yBot : yTop;
+      else if (i === n - 1) posY = prevS === '+' ? yTop : yBot;
+      else posY = yMid;
+    }
+    return { isUndef: false, txt: txt || (posY === yTop ? '+∞' : '−∞'), y: posY };
+  });
+
+  const parts = [];
+
+  // Hàng 1: các mốc x
+  xValues.forEach((xv, i) => {
+    parts.push(
+      `<text x="${xPos(i)}" y="24" text-anchor="middle" font-family="Times New Roman, serif" font-size="14" fill="#0f172a">${esc(xv)}</text>`
+    );
+  });
+
+  // Hàng 2: 0 / || tại mốc x và dấu + / − giữa khoảng
+  marksAtX.forEach((mk, i) => {
+    const cx = xPos(i);
+    if (mk === '||') {
+      parts.push(
+        `<line x1="${cx - 2.5}" y1="${r1}" x2="${cx - 2.5}" y2="${h}" stroke="#333333" stroke-width="1.1"/>` +
+          `<line x1="${cx + 2.5}" y1="${r1}" x2="${cx + 2.5}" y2="${h}" stroke="#333333" stroke-width="1.1"/>`
+      );
+    } else if (mk) {
+      parts.push(
+        `<text x="${cx}" y="${r1 + 23}" text-anchor="middle" font-family="Times New Roman, serif" font-size="14" fill="#0f172a">${esc(mk)}</text>`
+      );
+    }
+  });
+
+  signs.forEach((sg, i) => {
+    const midX = Math.round((xPos(i) + xPos(i + 1)) / 2);
+    parts.push(
+      `<text x="${midX}" y="${r1 + 24}" text-anchor="middle" font-family="Times New Roman, serif" font-size="16" font-weight="bold" fill="#0f172a">${esc(sg)}</text>`
+    );
+  });
+
+  // Hàng 3: Giá trị f(x) tại các mốc
+  nodeLayout.forEach((nd, i) => {
+    const cx = xPos(i);
+    if (nd.isUndef) {
+      parts.push(
+        `<text x="${cx - 18}" y="${nd.leftY}" text-anchor="middle" font-family="Times New Roman, serif" font-size="14" fill="#0f172a">${esc(nd.leftTxt)}</text>` +
+          `<text x="${cx + 18}" y="${nd.rightY}" text-anchor="middle" font-family="Times New Roman, serif" font-size="14" fill="#0f172a">${esc(nd.rightTxt)}</text>`
+      );
+    } else {
+      parts.push(
+        `<text x="${cx}" y="${nd.y}" text-anchor="middle" font-family="Times New Roman, serif" font-size="14" fill="#0f172a">${esc(nd.txt)}</text>`
+      );
+    }
+  });
+
+  // Mũi tên biến thiên chéo lên (↗) / chéo xuống (↘)
+  signs.forEach((sg, i) => {
+    const leftNd = nodeLayout[i];
+    const rightNd = nodeLayout[i + 1];
+    const x1 = xPos(i) + (leftNd.isUndef ? 34 : 20);
+    const x2 = xPos(i + 1) - (rightNd.isUndef ? 34 : 20);
+    const y1 = leftNd.isUndef ? leftNd.rightY - 4 : leftNd.y - 4;
+    const y2 = rightNd.isUndef ? rightNd.leftY - 4 : rightNd.y - 4;
+    if (x2 > x1 + 12) {
+      parts.push(
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#0f172a" stroke-width="1.35" marker-end="url(#bbtArrow)"/>`
+      );
+    }
+  });
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+    <defs>
+      <marker id="bbtArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#0f172a"/>
+      </marker>
+    </defs>
+    <rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" fill="#ffffff" stroke="#333333" stroke-width="1"/>
+    <line x1="${labelW}" y1="0" x2="${labelW}" y2="${h}" stroke="#333333" stroke-width="1"/>
+    <line x1="0" y1="${r1}" x2="${w}" y2="${r1}" stroke="#333333" stroke-width="1"/>
+    <line x1="0" y1="${r2}" x2="${w}" y2="${r2}" stroke="#333333" stroke-width="1"/>
+    <text x="${labelW / 2}" y="24" text-anchor="middle" font-family="Times New Roman, serif" font-style="italic" font-size="14" fill="#0f172a">x</text>
+    <text x="${labelW / 2}" y="${r1 + 23}" text-anchor="middle" font-family="Times New Roman, serif" font-style="italic" font-size="14" fill="#0f172a">${dLabel}</text>
+    <text x="${labelW / 2}" y="${Math.round((r2 + h) / 2) + 5}" text-anchor="middle" font-family="Times New Roman, serif" font-style="italic" font-size="14" fill="#0f172a">${fLabel}</text>
+    ${parts.join('\n    ')}
+  </svg>`;
+}
+
 function renderDiagramSvg(diagramSpec) {
   if (!diagramSpec || typeof diagramSpec !== 'object') return null;
   const params = diagramSpec.params || {};
@@ -420,8 +491,14 @@ function renderDiagramSvg(diagramSpec) {
       return renderStatChart(params);
     case 'cubic_graph':
       return renderCubicGraph(params);
+    case 'rational_graph':
+      return renderMathGraphSvg({ ...params, kind: params.kind || 'rational_1_1' });
+    case 'function_graph':
+      return renderMathGraphSvg(params);
     case 'wave_oscillation':
       return renderWaveOscillation(params);
+    case 'variation_table':
+      return renderVariationTable(params);
     default:
       return null;
   }
@@ -433,15 +510,16 @@ function renderDiagramSvg(diagramSpec) {
 function renderDiagramPngBuffer(diagramSpec) {
   const svg = renderDiagramSvg(diagramSpec);
   if (!svg) return null;
+  const isBbt = diagramSpec?.type === 'variation_table';
   const resvg = new Resvg(svg, {
-    fitTo: { mode: 'zoom', value: 2.5 },
+    fitTo: { mode: 'zoom', value: isBbt ? 3 : 2.5 },
     background: '#ffffff'
   });
   const pngData = resvg.render();
   return {
     buffer: pngData.asPng(),
-    widthPx: 320,
-    heightPx: 200
+    widthPx: isBbt ? 460 : 210,
+    heightPx: isBbt ? 165 : 145
   };
 }
 

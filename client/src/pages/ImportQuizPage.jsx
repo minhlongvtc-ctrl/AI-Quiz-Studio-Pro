@@ -10,14 +10,37 @@ import {
   ArrowRight,
   Shuffle,
   Download,
-  X
+  X,
+  Image as ImageIcon,
+  Loader2
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
+import ExamErrorModal from '../components/ExamErrorModal';
+import WalletTopupModal from '../components/WalletTopupModal';
+import ImagePagePreparer, { materializeRotatedImageFile } from '../components/ImagePagePreparer';
+import ImageExamReviewSheet from '../components/ImageExamReviewSheet';
 import { api, getCsrfToken } from '../lib/api';
+import {
+  MAX_DOCUMENT_UPLOAD_MB,
+  formatFileSize,
+  validateDocumentFileSize
+} from '../lib/uploadLimits';
+import { shouldUseChunkedUpload, uploadFileInChunks } from '../lib/chunkedUpload';
+import { buildPopupErrorPayload, isSystemBusyError, isWalletError } from '../lib/errorHelper';
 
 export default function ImportQuizPage() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('import'); // 'import' | 'shuffle'
+  const [activeTab, setActiveTab] = useState('import'); // 'import' | 'image_exam' | 'shuffle'
+
+  // ==================== TAB 2: DIGITIZE IMAGE EXAM -> WEB & DOCX ====================
+  const imgAnswerInputRef = useRef(null);
+  const [examImagePages, setExamImagePages] = useState([]);
+  const [imgExamTitle, setImgExamTitle] = useState('');
+  const [imgAnswerFiles, setImgAnswerFiles] = useState([]);
+  const [imgAnswerKeyText, setImgAnswerKeyText] = useState('');
+  const [parsingImageExam, setParsingImageExam] = useState(false);
+  const [digitizedAst, setDigitizedAst] = useState(null);
+  const [savingImageQuiz, setSavingImageQuiz] = useState(false);
 
   // ==================== TAB 1: IMPORT INTO APP ====================
   const quizInputRef = useRef(null);
@@ -30,6 +53,17 @@ export default function ImportQuizPage() {
   const [customTitle, setCustomTitle] = useState('');
   const [roomTheme, setRoomTheme] = useState('default');
   const [importing, setImporting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [errorPopup, setErrorPopup] = useState({
+    open: false,
+    title: '',
+    message: '',
+    walletNote: '',
+    isWallet: false,
+    countdownSec: 0
+  });
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const lastRetryFnRef = useRef(null);
 
   // ==================== TAB 2: SHUFFLE EXISTING FILE -> ZIP ====================
   const shuffleFileRef = useRef(null);
@@ -42,12 +76,77 @@ export default function ImportQuizPage() {
 
   const [error, setError] = useState('');
 
-  const MAX_UPLOAD_MB = 100;
-  const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+  const handleParseImageExam = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (examImagePages.length === 0) {
+      setError('Vui lòng chọn ít nhất 1 ảnh chụp đề thi (.jpg, .jpeg, .png, .webp).');
+      return;
+    }
 
-  const formatFileSize = (bytes) => {
-    if (!bytes || bytes < 1024 * 1024) return `${(Number(bytes || 0) / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    setParsingImageExam(true);
+    try {
+      const formData = new FormData();
+      if (imgExamTitle.trim()) formData.append('title', imgExamTitle.trim());
+      if (imgAnswerKeyText.trim()) formData.append('answerKeyText', imgAnswerKeyText.trim());
+
+      for (const item of examImagePages) {
+        const prepared = await materializeRotatedImageFile(item);
+        formData.append('examImages', prepared);
+      }
+      for (const af of imgAnswerFiles) {
+        formData.append('answerFiles', af);
+      }
+
+      const res = await fetch('/api/image-exams/parse', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-CSRF-Token': getCsrfToken() },
+        body: formData
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Không thể số hóa ảnh đề thi lúc này.');
+
+      setDigitizedAst(data.ast);
+    } catch (err) {
+      setError(err.message || 'Lỗi khi số hóa ảnh chụp đề thi.');
+    } finally {
+      setParsingImageExam(false);
+    }
+  };
+
+  const handleSaveDigitizedQuiz = async () => {
+    if (!digitizedAst) return;
+    setSavingImageQuiz(true);
+    setError('');
+    try {
+      const data = await api.post('/api/image-exams/save-quiz', {
+        ast: digitizedAst,
+        title: digitizedAst.title,
+        roomTheme
+      });
+      navigate(`/quizzes/${data.quiz.id}/edit`);
+    } catch (err) {
+      setError(err.message || 'Không thể lưu đề thi vào thư viện App.');
+    } finally {
+      setSavingImageQuiz(false);
+    }
+  };
+
+  const pickSingleFile = (file, setter, inputRef) => {
+    if (!file) {
+      setter(null);
+      return;
+    }
+    const sizeErr = validateDocumentFileSize(file);
+    if (sizeErr) {
+      setError(sizeErr);
+      setter(null);
+      if (inputRef?.current) inputRef.current.value = '';
+      return;
+    }
+    setError('');
+    setter(file);
   };
 
   const handleImportSubmit = async (e) => {
@@ -58,17 +157,21 @@ export default function ImportQuizPage() {
       setError('Vui lòng chọn file bộ đề cần tải lên.');
       return;
     }
-    if (quizFile.size > MAX_UPLOAD_BYTES) {
-      setError(`Tệp "${quizFile.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB. Vui lòng chọn tệp nhỏ hơn.`);
+    const quizSizeErr = validateDocumentFileSize(quizFile);
+    if (quizSizeErr) {
+      setError(quizSizeErr);
       return;
     }
     if (answerMode === 'file' && !answerFile) {
       setError('Vui lòng chọn file đáp án đi kèm.');
       return;
     }
-    if (answerMode === 'file' && answerFile && answerFile.size > MAX_UPLOAD_BYTES) {
-      setError(`Tệp đáp án "${answerFile.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB.`);
-      return;
+    if (answerMode === 'file' && answerFile) {
+      const answerSizeErr = validateDocumentFileSize(answerFile);
+      if (answerSizeErr) {
+        setError(answerSizeErr);
+        return;
+      }
     }
     if (answerMode === 'text' && !answerKeyText.trim()) {
       setError('Vui lòng nhập hoặc dán bảng đáp án đi kèm (VD: 1A, 2C, 3B...).');
@@ -76,12 +179,27 @@ export default function ImportQuizPage() {
     }
 
     setImporting(true);
+    setUploadProgress(null);
     try {
       const formData = new FormData();
-      formData.append('quizFile', quizFile);
+      if (shouldUseChunkedUpload(quizFile)) {
+        const done = await uploadFileInChunks(quizFile, {
+          onProgress: (info) => setUploadProgress(info)
+        });
+        formData.append('quizUploadToken', done.uploadToken);
+      } else {
+        formData.append('quizFile', quizFile);
+      }
       formData.append('answerMode', answerMode);
       if (answerMode === 'file' && answerFile) {
-        formData.append('answerFile', answerFile);
+        if (shouldUseChunkedUpload(answerFile)) {
+          const doneAns = await uploadFileInChunks(answerFile, {
+            onProgress: (info) => setUploadProgress(info)
+          });
+          formData.append('answerUploadToken', doneAns.uploadToken);
+        } else {
+          formData.append('answerFile', answerFile);
+        }
       }
       if (answerMode === 'text' && answerKeyText.trim()) {
         formData.append('answerKeyText', answerKeyText.trim());
@@ -94,9 +212,15 @@ export default function ImportQuizPage() {
       const res = await api.upload('/api/quizzes/import', formData);
       navigate(`/quizzes/${res.quiz.id}/edit`);
     } catch (err) {
-      setError(err.message || 'Không thể nhập bộ đề. Vui lòng kiểm tra lại file và đáp án đi kèm.');
+      if (isSystemBusyError(err) || isWalletError(err)) {
+        lastRetryFnRef.current = () => handleImportSubmit({ preventDefault: () => {} });
+        setErrorPopup({ open: true, ...buildPopupErrorPayload(err, 'Hệ thống đang bận') });
+      } else {
+        setError(err.message || 'Không thể nhập bộ đề. Vui lòng kiểm tra lại file và đáp án đi kèm.');
+      }
     } finally {
       setImporting(false);
+      setUploadProgress(null);
     }
   };
 
@@ -109,8 +233,9 @@ export default function ImportQuizPage() {
       setError('Vui lòng chọn file bộ đề có sẵn cần xáo trộn.');
       return;
     }
-    if (shuffleFile.size > MAX_UPLOAD_BYTES) {
-      setError(`Tệp "${shuffleFile.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB. Vui lòng chọn tệp nhỏ hơn.`);
+    const shuffleSizeErr = validateDocumentFileSize(shuffleFile);
+    if (shuffleSizeErr) {
+      setError(shuffleSizeErr);
       return;
     }
 
@@ -118,9 +243,17 @@ export default function ImportQuizPage() {
     const safeStart = Math.max(1, Number(startCode) || 101);
 
     setShuffling(true);
+    setUploadProgress(null);
     try {
       const formData = new FormData();
-      formData.append('examFile', shuffleFile);
+      if (shouldUseChunkedUpload(shuffleFile)) {
+        const done = await uploadFileInChunks(shuffleFile, {
+          onProgress: (info) => setUploadProgress(info)
+        });
+        formData.append('examUploadToken', done.uploadToken);
+      } else {
+        formData.append('examFile', shuffleFile);
+      }
       formData.append('variantCount', String(safeCount));
       formData.append('startCode', String(safeStart));
       if (shuffleAnswerKey.trim()) {
@@ -162,6 +295,7 @@ export default function ImportQuizPage() {
       setError(err.message || 'Không thể xáo trộn file bộ đề này.');
     } finally {
       setShuffling(false);
+      setUploadProgress(null);
     }
   };
 
@@ -183,7 +317,7 @@ export default function ImportQuizPage() {
         </div>
 
         {/* Mode Switcher Tabs */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
           <button
             type="button"
             onClick={() => {
@@ -197,7 +331,22 @@ export default function ImportQuizPage() {
             }`}
           >
             <FileUp className="w-4 h-4" />
-            Nhập vào App để mở phòng thi
+            Nhập file vào App
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('image_exam');
+              setError('');
+            }}
+            className={`py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
+              activeTab === 'image_exam'
+                ? 'bg-gradient-to-r from-[#0F2429] to-[#008080] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ImageIcon className="w-4 h-4 text-[#EF8823]" />
+            Ảnh chụp Đề thi → Web &amp; .docx
           </button>
           <button
             type="button"
@@ -212,7 +361,7 @@ export default function ImportQuizPage() {
             }`}
           >
             <Shuffle className="w-4 h-4" />
-            Xáo đề từ file mẫu → Tải .zip
+            Xáo đề từ file mẫu → .zip
           </button>
         </div>
 
@@ -258,15 +407,32 @@ export default function ImportQuizPage() {
                   </div>
                   <div className="space-y-1.5 max-w-md">
                     <div className="text-base sm:text-lg font-black ai-shimmer-text">
-                      Đang đọc file, đối chiếu đáp án &amp; render bộ đề vào app...
+                      {uploadProgress
+                        ? uploadProgress.phase === 'uploading'
+                          ? `Đang tải tệp lớn (${uploadProgress.percent}%) — mảnh ${uploadProgress.chunkIndex}/${uploadProgress.totalChunks}...`
+                          : uploadProgress.phase === 'assembling'
+                            ? 'Đang ghép nối tệp trên máy chủ...'
+                            : 'Đang đọc file, đối chiếu đáp án & render bộ đề vào app...'
+                        : 'Đang đọc file, đối chiếu đáp án & render bộ đề vào app...'}
                     </div>
                     <p className="text-xs text-slate-500">
-                      Hệ thống tự động gán ID chống gian lận cho từng đáp án và chuẩn bị trình chỉnh sửa.
+                      {uploadProgress
+                        ? `${formatFileSize(uploadProgress.loadedBytes)} / ${formatFileSize(uploadProgress.totalBytes)}`
+                        : 'Hệ thống tự động gán ID chống gian lận cho từng đáp án và chuẩn bị trình chỉnh sửa.'}
                     </p>
                   </div>
-                  <div className="w-60 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                    <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-85" />
-                  </div>
+                  {uploadProgress ? (
+                    <div className="w-64 h-2 rounded-full bg-[#DCE7E7] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#008080] to-[#0D9488] transition-[width] duration-200"
+                        style={{ width: `${uploadProgress.percent}%` }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-60 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
+                      <div className="h-full w-full bg-gradient-to-r from-[#008080] via-[#0D9488] to-[#2DD4BF] opacity-85" />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -285,7 +451,7 @@ export default function ImportQuizPage() {
                   onDrop={(e) => {
                     e.preventDefault();
                     const f = e.dataTransfer.files?.[0];
-                    if (f) setQuizFile(f);
+                    if (f) pickSingleFile(f, setQuizFile, quizInputRef);
                   }}
                   className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition ${
                     quizFile
@@ -296,8 +462,8 @@ export default function ImportQuizPage() {
                   <input
                     ref={quizInputRef}
                     type="file"
-                    accept=".docx,.pdf,.xlsx,.xls,.csv,.pptx,.txt,.md"
-                    onChange={(e) => setQuizFile(e.target.files?.[0] || null)}
+                    accept=".docx,.pdf,.xlsx,.xls,.csv,.pptx,.txt,.md,.jpg,.jpeg,.png,.webp"
+                    onChange={(e) => pickSingleFile(e.target.files?.[0] || null, setQuizFile, quizInputRef)}
                     className="hidden"
                   />
                   {quizFile ? (
@@ -328,7 +494,7 @@ export default function ImportQuizPage() {
                         Kéo thả hoặc bấm để chọn file Bộ đề
                       </div>
                       <div className="text-xs text-slate-500">
-                        Hỗ trợ Word (.docx), PDF (.pdf), Excel (.xlsx), PowerPoint (.pptx), Text (.txt/.md) — tối đa 100MB/tệp
+                        Hỗ trợ Word (.docx), PDF (.pdf), Excel (.xlsx), PowerPoint (.pptx), Text (.txt/.md) — tối đa {MAX_DOCUMENT_UPLOAD_MB}MB/tệp
                       </div>
                     </div>
                   )}
@@ -414,19 +580,19 @@ export default function ImportQuizPage() {
                     <input
                       ref={answerInputRef}
                       type="file"
-                      accept=".docx,.pdf,.xlsx,.xls,.csv,.pptx,.txt,.md"
-                      onChange={(e) => setAnswerFile(e.target.files?.[0] || null)}
+                      accept=".docx,.pdf,.xlsx,.xls,.csv,.pptx,.txt,.md,.jpg,.jpeg,.png,.webp"
+                      onChange={(e) => pickSingleFile(e.target.files?.[0] || null, setAnswerFile, answerInputRef)}
                       className="hidden"
                     />
                     {answerFile ? (
                       <div className="inline-flex items-center gap-2 text-xs font-extrabold text-emerald-800">
                         <KeyRound className="w-4 h-4" />
-                        File đáp án: {answerFile.name}
+                        File đáp án: {answerFile.name} ({formatFileSize(answerFile.size)})
                       </div>
                     ) : (
                       <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-800">
                         <KeyRound className="w-4 h-4" />
-                        Bấm để chọn file Đáp án (.docx, .pdf, .xlsx, .txt)
+                        Bấm để chọn file Đáp án (.docx, .pdf, .xlsx, .txt — tối đa {MAX_DOCUMENT_UPLOAD_MB}MB/tệp)
                       </div>
                     )}
                   </div>
@@ -537,7 +703,7 @@ export default function ImportQuizPage() {
                 onDrop={(e) => {
                   e.preventDefault();
                   const f = e.dataTransfer.files?.[0];
-                  if (f) setShuffleFile(f);
+                  if (f) pickSingleFile(f, setShuffleFile, shuffleFileRef);
                 }}
                 className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition ${
                   shuffleFile
@@ -549,7 +715,7 @@ export default function ImportQuizPage() {
                   ref={shuffleFileRef}
                   type="file"
                   accept=".docx,.pdf,.xlsx,.xls,.txt,.md"
-                  onChange={(e) => setShuffleFile(e.target.files?.[0] || null)}
+                  onChange={(e) => pickSingleFile(e.target.files?.[0] || null, setShuffleFile, shuffleFileRef)}
                   className="hidden"
                 />
                 {shuffleFile ? (
@@ -580,7 +746,7 @@ export default function ImportQuizPage() {
                       Kéo thả hoặc bấm để chọn file Bộ đề mẫu (.docx)
                     </div>
                     <div className="text-xs text-slate-500">
-                      Tự nhận diện Mã đề trên đầu trang, câu hỏi và 4 đáp án A, B, C, D — tối đa 100MB/tệp
+                      Tự nhận diện Mã đề trên đầu trang, câu hỏi và 4 đáp án A, B, C, D — tối đa {MAX_DOCUMENT_UPLOAD_MB}MB/tệp
                     </div>
                   </div>
                 )}
@@ -643,7 +809,157 @@ export default function ImportQuizPage() {
             </button>
           </form>
         )}
+
+        {/* ==================== TAB 2: DIGITIZE IMAGE EXAM -> WEB & DOCX ==================== */}
+        {activeTab === 'image_exam' && (
+          digitizedAst ? (
+            <ImageExamReviewSheet
+              ast={digitizedAst}
+              onChangeAst={setDigitizedAst}
+              onSaveToLibrary={handleSaveDigitizedQuiz}
+              savingQuiz={savingImageQuiz}
+              onBack={() => setDigitizedAst(null)}
+            />
+          ) : (
+            <form
+              onSubmit={handleParseImageExam}
+              className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6"
+            >
+              <div className="rounded-2xl bg-sky-50 border border-sky-200 p-4 text-xs sm:text-sm text-sky-900 space-y-1">
+                <div className="font-extrabold">
+                  Số hóa Đề thi từ ảnh chụp giữ nguyên bố cục (Web App + .docx Word OMML &amp; SVG vector)
+                </div>
+                <p className="text-xs text-sky-800">
+                  Hỗ trợ tối đa <strong>100 trang ảnh</strong> (.jpg, .jpeg, .png, .webp). AI giữ nguyên Header 2 cột, chia 1–2 cột, lưới đáp án, công thức LaTeX/OMML, bảng biểu và tự dựng lại hình vẽ/đồ thị bằng SVG vector sắc nét. Nếu ảnh là đề trắng, AI sẽ tự giải gợi ý; bạn cũng có thể tải kèm file đáp án ở đây hoặc ở bước xác nhận sau.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-extrabold text-slate-700">
+                  Tên bộ đề (tùy chọn — để trống AI sẽ tự đọc từ tiêu đề ảnh đề thi)
+                </label>
+                <input
+                  type="text"
+                  value={imgExamTitle}
+                  onChange={(e) => setImgExamTitle(e.target.value)}
+                  placeholder="VD: Đề kiểm tra cuối HK1 Toán 12 — Mã đề 101"
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#008080]"
+                />
+              </div>
+
+              {/* Bước 1: Chọn & Sắp xếp ảnh chụp đề thi */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-full bg-[#008080] text-white text-xs font-black flex items-center justify-center">
+                    1
+                  </span>
+                  <h2 className="font-extrabold text-slate-900 text-sm">
+                    Tải lên ảnh chụp các trang đề thi (tối đa 100 trang)
+                  </h2>
+                </div>
+                <ImagePagePreparer
+                  items={examImagePages}
+                  onChange={setExamImagePages}
+                  disabled={parsingImageExam}
+                  title="Sắp xếp thứ tự trang & xoay đúng chiều trước khi AI đọc"
+                  subtitle="Kéo thả đổi thứ tự trang, bấm xoay trái/phải 90°, hoặc nhấn Ctrl+V dán ảnh chụp."
+                />
+              </div>
+
+              {/* Bước 2: Upload file đáp án của bộ đề (tùy chọn) */}
+              <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center">
+                    2
+                  </span>
+                  <h2 className="font-extrabold text-emerald-950 text-sm">
+                    Upload đáp án của bộ đề (tùy chọn — hỗ trợ Word, TXT, PDF, Excel, JPG, PNG, WEBP)
+                  </h2>
+                </div>
+                <p className="text-xs text-emerald-800">
+                  Nếu bạn có file đáp án / hướng dẫn chấm riêng, hãy tải lên ở đây (hoặc tải bổ sung ở màn hình Xác nhận). AI sẽ tự động nhận diện và cập nhật lên bản Web App để bạn rà soát lần cuối.
+                </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <input
+                      ref={imgAnswerInputRef}
+                      type="file"
+                      multiple
+                      accept=".docx,.pdf,.xlsx,.xls,.csv,.txt,.md,.jpg,.jpeg,.png,.webp"
+                      onChange={(e) => setImgAnswerFiles(Array.from(e.target.files || []))}
+                      className="block w-full text-xs text-slate-600 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer"
+                    />
+                    {imgAnswerFiles.length > 0 && (
+                      <div className="text-[11px] font-bold text-emerald-800">
+                        Đã chọn {imgAnswerFiles.length} file đáp án:{' '}
+                        {imgAnswerFiles.map((f) => f.name).join(', ')}
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={imgAnswerKeyText}
+                    onChange={(e) => setImgAnswerKeyText(e.target.value)}
+                    placeholder="Hoặc dán nhanh bảng đáp án (VD: 1A, 2C, 3B, 4D...)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={parsingImageExam || examImagePages.length === 0}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+              >
+                {parsingImageExam ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    AI đang số hóa {examImagePages.length} trang đề thi &amp; dựng bố cục...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-5 h-5 text-[#EF8823]" />
+                    Số hóa {examImagePages.length || ''} trang ảnh đề thi → Xem trước &amp; Xác nhận
+                  </>
+                )}
+              </button>
+            </form>
+          )
+        )}
       </main>
+      <WalletTopupModal
+        open={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+        onPaidSuccess={() => {
+          window.dispatchEvent(new Event('wallet:updated'));
+          setWalletModalOpen(false);
+        }}
+      />
+
+      <ExamErrorModal
+        open={errorPopup.open}
+        title={errorPopup.title}
+        message={errorPopup.message}
+        walletNote={errorPopup.walletNote}
+        isWallet={errorPopup.isWallet}
+        countdownSec={errorPopup.countdownSec}
+        onOpenWallet={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          setWalletModalOpen(true);
+        }}
+        onRetry={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          if (typeof lastRetryFnRef.current === 'function') {
+            lastRetryFnRef.current();
+          }
+        }}
+        onCancel={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          setError('');
+        }}
+      />
     </AppShell>
   );
 }

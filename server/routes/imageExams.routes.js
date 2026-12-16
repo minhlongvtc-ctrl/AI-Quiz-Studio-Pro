@@ -1,0 +1,378 @@
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { requireAuth } = require('../middleware/auth');
+const {
+  uploadManyMedia,
+  isImageExtension,
+  hasValidFileSignature,
+  formatUploadError
+} = require('../middleware/upload');
+const { decodeUtf8Filename } = require('../services/chunkUploadService');
+const { parseDocumentFile } = require('../services/documentParser');
+const {
+  parseExamImagesToAst,
+  reconcileAnswersWithExamAst
+} = require('../services/imageVisionService');
+const { exportImageExamAstToDocx } = require('../services/imageExamDocxExporter');
+const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
+
+const router = express.Router();
+
+function computeAnswerStats(ast) {
+  const qs = (ast?.blocks || []).filter((b) => b.type === 'question');
+  let uploadedKeyCount = 0;
+  let inlineCount = 0;
+  let aiInferredCount = 0;
+  let userVerifiedCount = 0;
+  qs.forEach((q) => {
+    if (q.answerSource === 'uploaded_key') uploadedKeyCount += 1;
+    else if (q.answerSource === 'inline') inlineCount += 1;
+    else if (q.answerSource === 'user_verified') userVerifiedCount += 1;
+    else aiInferredCount += 1;
+  });
+  return {
+    totalQuestions: qs.length,
+    uploadedKeyCount,
+    inlineCount,
+    aiInferredCount,
+    userVerifiedCount
+  };
+}
+
+/**
+ * Trích xuất văn bản / danh sách ảnh từ các file đáp án người dùng tải lên
+ * (hỗ trợ .docx, .pdf, .xlsx, .xls, .csv, .txt, .md, .jpg, .jpeg, .png, .webp)
+ */
+async function extractAnswerSources(answerFiles = []) {
+  const textParts = [];
+  const imageFiles = [];
+
+  for (const f of answerFiles) {
+    const origName = decodeUtf8Filename(f.originalname || 'answer');
+    const ext = path.extname(origName).toLowerCase();
+    if (!hasValidFileSignature(f.path, ext)) {
+      throw new Error(`File đáp án "${origName}" không khớp định dạng thực tế.`);
+    }
+    if (isImageExtension(ext)) {
+      imageFiles.push({ ...f, originalname: origName });
+    } else {
+      const parsed = await parseDocumentFile(f.path, origName);
+      textParts.push(`--- FILE ĐÁP ÁN: ${origName} ---\n${parsed.extractedMarkdown}`);
+    }
+  }
+
+  return {
+    answerMarkdown: textParts.join('\n\n'),
+    answerImageFiles: imageFiles
+  };
+}
+
+/**
+ * POST /api/image-exams/parse
+ * Nhận 1..100 trang ảnh đề thi (+ tùy chọn file đáp án: Word/PDF/Excel/TXT/Ảnh hoặc text dán)
+ * -> AI Vision dựng lại DocumentLayoutAST giữ nguyên bố cục + SVG vector + đối chiếu đáp án
+ */
+router.post('/parse', requireAuth, (req, res) => {
+  req.setTimeout(360000);
+  res.setTimeout(360000);
+
+  uploadManyMedia.fields([
+    { name: 'examImages', maxCount: 100 },
+    { name: 'answerFiles', maxCount: 10 }
+  ])(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên ảnh đề thi.');
+      return res.status(status).json({ error: message });
+    }
+
+    const examImages = req.files?.examImages || [];
+    const answerFiles = req.files?.answerFiles || [];
+    const cleanup = () => {
+      for (const f of [...examImages, ...answerFiles]) {
+        if (f?.path) fs.unlink(f.path, () => {});
+      }
+    };
+
+    try {
+      if (examImages.length === 0) {
+        return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 ảnh chụp đề thi (.jpg, .jpeg, .png, .webp).' });
+      }
+
+      for (const f of examImages) {
+        const origName = decodeUtf8Filename(f.originalname || 'exam.jpg');
+        const ext = path.extname(origName).toLowerCase();
+        if (!isImageExtension(ext) || !hasValidFileSignature(f.path, ext)) {
+          return res.status(400).json({
+            error: `Tệp "${origName}" không phải là định dạng ảnh hợp lệ (.jpg, .jpeg, .png, .webp).`
+          });
+        }
+      }
+
+      const customTitle = String(req.body?.title || '').trim();
+      const answerKeyText = String(req.body?.answerKeyText || '').trim();
+
+      const parsedRes = await runWithTelemetryContext(
+        { userId: req.user.id, featureAgent: 'image_exam_digitize', metadata: { pageCount: examImages.length } },
+        () => parseExamImagesToAst(examImages, { customTitle })
+      );
+
+      let finalAst = parsedRes.ast;
+      let totalTokens = parsedRes.tokensUsed || 0;
+      let matchedCount = 0;
+      let missingQuestionIds = [];
+
+      if (answerFiles.length > 0 || answerKeyText) {
+        const { answerMarkdown, answerImageFiles } = await extractAnswerSources(answerFiles);
+        const recRes = await runWithTelemetryContext(
+          { userId: req.user.id, featureAgent: 'image_exam_reconcile_answers', metadata: { answerFileCount: answerFiles.length } },
+          () =>
+            reconcileAnswersWithExamAst({
+              ast: finalAst,
+              answerMarkdown,
+              answerImageFiles,
+              answerKeyText
+            })
+        );
+        finalAst = recRes.ast;
+        totalTokens += recRes.tokensUsed || 0;
+        matchedCount = recRes.matchedCount;
+        missingQuestionIds = recRes.missingQuestionIds;
+      }
+
+      return res.json({
+        ok: true,
+        ast: finalAst,
+        answerStats: computeAnswerStats(finalAst),
+        matchedCount,
+        missingQuestionIds,
+        tokensUsed: totalTokens
+      });
+    } catch (err) {
+      console.error('Parse image exam error:', err);
+      return res.status(err.statusCode || 503).json({
+        error: err.message || 'Không thể số hóa ảnh đề thi lúc này. Vui lòng thử lại.',
+        code: err.code || 'AI_BUSY'
+      });
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+/**
+ * POST /api/image-exams/apply-answers
+ * Upload bổ sung file đáp án (Word/PDF/Excel/TXT/Ảnh) hoặc dán bảng đáp án ngay tại màn hình Review
+ * -> AI tự động nhận diện và điều chỉnh trên bản Web App cho người dùng xác nhận lần cuối
+ */
+router.post('/apply-answers', requireAuth, (req, res) => {
+  req.setTimeout(180000);
+  res.setTimeout(180000);
+
+  uploadManyMedia.fields([{ name: 'answerFiles', maxCount: 10 }])(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên file đáp án.');
+      return res.status(status).json({ error: message });
+    }
+
+    const answerFiles = req.files?.answerFiles || [];
+    const cleanup = () => {
+      for (const f of answerFiles) {
+        if (f?.path) fs.unlink(f.path, () => {});
+      }
+    };
+
+    try {
+      const rawAst = req.body?.astJson;
+      if (!rawAst) {
+        return res.status(400).json({ error: 'Thiếu dữ liệu đề thi hiện tại (astJson).' });
+      }
+      const ast = typeof rawAst === 'string' ? JSON.parse(rawAst) : rawAst;
+      const answerKeyText = String(req.body?.answerKeyText || '').trim();
+
+      if (answerFiles.length === 0 && !answerKeyText) {
+        return res.status(400).json({
+          error: 'Vui lòng tải lên ít nhất 1 file đáp án (.docx, .pdf, .xlsx, .txt, .jpg, .png...) hoặc dán bảng đáp án.'
+        });
+      }
+
+      const { answerMarkdown, answerImageFiles } = await extractAnswerSources(answerFiles);
+      const recRes = await runWithTelemetryContext(
+        { userId: req.user.id, featureAgent: 'image_exam_reconcile_answers', metadata: { answerFileCount: answerFiles.length } },
+        () =>
+          reconcileAnswersWithExamAst({
+            ast,
+            answerMarkdown,
+            answerImageFiles,
+            answerKeyText
+          })
+      );
+
+      return res.json({
+        ok: true,
+        ast: recRes.ast,
+        answerStats: computeAnswerStats(recRes.ast),
+        matchedCount: recRes.matchedCount,
+        missingQuestionIds: recRes.missingQuestionIds,
+        tokensUsed: recRes.tokensUsed || 0
+      });
+    } catch (err) {
+      console.error('Apply image exam answers error:', err);
+      return res.status(err.statusCode || 503).json({
+        error: err.message || 'Không thể đối chiếu file đáp án lúc này. Vui lòng thử lại.',
+        code: err.code || 'AI_BUSY'
+      });
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+/**
+ * POST /api/image-exams/export-docx
+ * Xuất file .docx giữ nguyên bố cục, công thức OMML và hình vẽ SVG→PNG từ AST đã xác nhận
+ */
+router.post('/export-docx', requireAuth, async (req, res) => {
+  try {
+    const ast = req.body?.ast;
+    const includeAnswers = req.body?.includeAnswers !== false;
+    if (!ast || !Array.isArray(ast.blocks)) {
+      return res.status(400).json({ error: 'Thiếu dữ liệu đề thi hợp lệ để xuất file Word.' });
+    }
+
+    const docxBuffer = await exportImageExamAstToDocx(ast, { includeAnswers });
+    const safeTitle = String(ast.title || 'De_Thi_So_Hoa')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 60) || 'De_Thi_So_Hoa';
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeTitle}${includeAnswers ? '_KemDapAn' : ''}.docx"`
+    );
+    res.setHeader('Content-Length', docxBuffer.length);
+    return res.send(docxBuffer);
+  } catch (err) {
+    console.error('Export image exam docx error:', err);
+    return res.status(500).json({ error: err.message || 'Không thể xuất file .docx từ đề thi.' });
+  }
+});
+
+/**
+ * POST /api/image-exams/save-quiz
+ * Lưu đề thi số hóa từ ảnh (sau khi người dùng xác nhận lần cuối) vào thư viện quiz_sets + questions
+ */
+router.post('/save-quiz', requireAuth, (req, res) => {
+  try {
+    const ast = req.body?.ast;
+    const roomTheme = req.body?.roomTheme === 'cute-alism' ? 'cute-alism' : 'default';
+    if (!ast || !Array.isArray(ast.blocks)) {
+      return res.status(400).json({ error: 'Thiếu dữ liệu đề thi cần lưu.' });
+    }
+
+    const questionBlocks = ast.blocks.filter((b) => b.type === 'question');
+    if (questionBlocks.length === 0) {
+      return res.status(400).json({ error: 'Đề thi chưa có câu hỏi nào để lưu vào thư viện.' });
+    }
+
+    const quizId = newId('quiz');
+    const now = new Date().toISOString();
+    const title = String(req.body?.title || ast.title || 'Đề thi số hóa từ ảnh').trim();
+
+    const mappedQuestions = questionBlocks.map((qb, idx) => {
+      const rawOpts = Array.isArray(qb.options) && qb.options.length >= 2
+        ? qb.options.map((o) => String(o.contentMarkdown || '').trim() || '(Trống)')
+        : ['Đáp án đúng', 'Phương án khác'];
+
+      let correctIndex = 0;
+      if (qb.questionType === 'multiple_choice' && Array.isArray(qb.options) && qb.options.length > 0) {
+        const ansStr = String(qb.correctAnswer || '').trim().toUpperCase();
+        const foundIdx = qb.options.findIndex(
+          (o) => String(o.label || '').trim().toUpperCase() === ansStr
+        );
+        if (foundIdx >= 0) {
+          correctIndex = foundIdx;
+        } else if (/^[A-F]$/.test(ansStr)) {
+          correctIndex = Math.min(rawOpts.length - 1, ansStr.charCodeAt(0) - 65);
+        }
+      }
+
+      return {
+        section: qb.questionType === 'essay' ? 'Tự luận' : qb.questionType === 'true_false' ? 'Đúng / Sai' : 'Trắc nghiệm',
+        sourceRef: qb.questionNumber || `Câu ${idx + 1}`,
+        difficulty: 'medium',
+        timeLimitSec: qb.questionType === 'essay' ? 60 : 25,
+        revealDurationSec: 5,
+        question: qb.stemMarkdown || `(Câu ${idx + 1})`,
+        options: rawOpts,
+        correctIndex,
+        explanation:
+          qb.explanationMarkdown ||
+          (qb.correctAnswer ? `Đáp án: ${Array.isArray(qb.correctAnswer) ? qb.correctAnswer.join(', ') : qb.correctAnswer}` : '')
+      };
+    });
+
+    const estSec = computeEstimatedDuration(mappedQuestions);
+
+    db.prepare(
+      `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, 'imported', ?, ?, ?, 'ready', 0, ?, ?)`
+    ).run(
+      quizId,
+      req.user.id,
+      title,
+      `Đề thi số hóa giữ nguyên bố cục từ ${ast.pageCount || 1} trang ảnh chụp`,
+      roomTheme,
+      mappedQuestions.length,
+      estSec,
+      now,
+      now
+    );
+
+    const insertQ = db.prepare(
+      `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    mappedQuestions.forEach((q, idx) => {
+      const qId = newId('q');
+      const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
+      insertQ.run(
+        qId,
+        quizId,
+        idx,
+        q.section,
+        q.sourceRef,
+        q.difficulty,
+        q.timeLimitSec,
+        q.revealDurationSec,
+        q.question,
+        JSON.stringify(normalizedOpts),
+        q.correctIndex,
+        q.explanation
+      );
+    });
+
+    return res.status(201).json({
+      ok: true,
+      quiz: {
+        id: quizId,
+        title,
+        totalQuestions: mappedQuestions.length
+      }
+    });
+  } catch (err) {
+    console.error('Save image exam quiz error:', err);
+    return res.status(500).json({ error: err.message || 'Không thể lưu đề thi vào thư viện.' });
+  }
+});
+
+module.exports = router;

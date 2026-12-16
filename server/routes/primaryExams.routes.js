@@ -8,6 +8,7 @@ const { validateMathExam } = require('../primary/mathValidator');
 const {
   parseMathPromptSpec,
   skinMathWordProblems,
+  applyMathPromptCustomizations,
   generateVietnameseBatch,
   rerollVietnameseBlock
 } = require('../primary/promptParser');
@@ -163,7 +164,19 @@ router.post('/generate', requireAuth, async (req, res) => {
           academicYear: parsed.spec.academicYear || academicYear
         });
 
-        if ((enableSkinning || parsed.spec.enableSkinning) && parsed.spec.theme) {
+        if (prompt) {
+          const customized = await runWithTelemetryContext(
+            { userId: req.user.id, featureAgent: 'primary_skinning', metadata: { subject, grade: finalGrade } },
+            () => applyMathPromptCustomizations(rawBatch, prompt, { ...parsed.spec, grade: finalGrade })
+          );
+          tokensUsed += customized.tokensUsed;
+          if (customized.skinnedCount > 0 || customized.customizedMcqCount > 0) {
+            const parts = [];
+            if (customized.skinnedCount > 0) parts.push(`${customized.skinnedCount} bài toán lời văn`);
+            if (customized.customizedMcqCount > 0) parts.push(`${customized.customizedMcqCount} câu trắc nghiệm`);
+            notes.push(`AI đã áp dụng yêu cầu prompt vào ${parts.join(' và ')}.`);
+          }
+        } else if (enableSkinning && parsed.spec.theme) {
           const skinned = await runWithTelemetryContext(
             { userId: req.user.id, featureAgent: 'primary_skinning', metadata: { subject, grade: finalGrade } },
             () => skinMathWordProblems(rawBatch, parsed.spec.theme)

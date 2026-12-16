@@ -28,7 +28,12 @@ export default function RichStemText({ text, className = '' }) {
       }
       const token = match[0];
       const displayMode = token.startsWith('$$');
-      const expr = displayMode ? token.slice(2, -2).trim() : token.slice(1, -1).trim();
+      const rawExpr = displayMode ? token.slice(2, -2).trim() : token.slice(1, -1).trim();
+      // Mục 5.1 & 5.2 TieuChuanDeThiTHPT.md: mũi tên vectơ trên đầu + phân số \dfrac rõ nét
+      const expr = rawExpr
+        .replace(/\\underrightarrow\{([^{}]+)\}/g, '\\overrightarrow{$1}')
+        .replace(/\\vec\{([A-Za-z0-9']{2,})\}/g, '\\overrightarrow{$1}')
+        .replace(/\\frac(?=\{)/g, '\\dfrac');
       let html = '';
       try {
         html = katex.renderToString(expr, {
@@ -58,7 +63,24 @@ export default function RichStemText({ text, className = '' }) {
     <span className={className}>
       {parts.map((part, idx) => {
         if (part.type === 'text') {
-          return <React.Fragment key={idx}>{part.value}</React.Fragment>;
+          const clean = String(part.value || '').replace(
+            /\\n(?!(?:eq|u\b|abla|ot|eg|atural|ewline|less|gtr|i\b|mid|parallel|sim|subset|supset|vdash|warrow))/g,
+            '\n'
+          );
+          if (!clean.includes('\n')) {
+            return <React.Fragment key={idx}>{clean}</React.Fragment>;
+          }
+          const lines = clean.split('\n');
+          return (
+            <React.Fragment key={idx}>
+              {lines.map((ln, li) => (
+                <React.Fragment key={li}>
+                  {li > 0 && <br />}
+                  {ln}
+                </React.Fragment>
+              ))}
+            </React.Fragment>
+          );
         }
         if (!part.html) {
           return (

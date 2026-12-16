@@ -705,11 +705,15 @@ export default function PrimaryExamStudioPage() {
                 <textarea
                   rows={3}
                   value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPrompt(nextVal);
+                    setEnableSkinning(Boolean(nextVal.trim()));
+                  }}
                   placeholder={
                     subject === 'math'
-                      ? 'Để trống để sinh tức thì đề chuẩn Thông tư 27 & 89/2026, hoặc nhập chủ đề lời văn (VD: ngày Tết, thể thao)...'
-                      : 'Nhập chủ đề bài đọc chuẩn Thông tư 27 & 89/2026 (VD: tình cảm gia đình, thiên nhiên mùa xuân)...'
+                      ? 'Để trống để sinh tức thì đề chuẩn Thông tư 27 & 89/2026, hoặc nhập yêu cầu riêng (VD: chủ đề ngày Tết, tăng bài toán tìm quy luật, bài thực tế)...'
+                      : 'Nhập chủ đề bài đọc & yêu cầu riêng chuẩn Thông tư 27 & 89/2026 (VD: tình cảm gia đình, thiên nhiên mùa xuân)...'
                   }
                   className="w-full p-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:border-[#008080]"
                 />
@@ -720,7 +724,10 @@ export default function PrimaryExamStudioPage() {
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => setPrompt(chip)}
+                      onClick={() => {
+                        setPrompt(chip);
+                        setEnableSkinning(true);
+                      }}
                       className="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-sky-100 hover:text-sky-900 text-slate-600 font-medium transition cursor-pointer text-left"
                     >
                       + {chip}

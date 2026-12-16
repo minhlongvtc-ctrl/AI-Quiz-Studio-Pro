@@ -12,16 +12,28 @@ function getActiveProvider() {
 }
 
 /**
- * Chọn ngẫu nhiên nhà cung cấp AI khả dụng cho mỗi lượt gọi (load-balancing ngầm dưới backend)
- * Nếu chỉ cấu hình 1 kênh thì luôn dùng kênh đó; nếu có cả Gemini và OpenAI thì chia ngẫu nhiên 50/50.
+ * Trả về thứ tự nhà cung cấp AI ưu tiên theo cấu hình runtime (`getActiveProvider()`),
+ * tự động fallback sang nhà cung cấp còn lại nếu cả hai đều có API key.
  */
-function pickRandomConfiguredProvider() {
+function getPreferredProviderOrder(preferredOverride = null) {
   const configured = [];
   if (env.GEMINI_API_KEY) configured.push('gemini');
   if (env.OPENAI_API_KEY) configured.push('openai');
-  if (configured.length === 0) return 'gemini';
-  if (configured.length === 1) return configured[0];
-  return configured[Math.floor(Math.random() * configured.length)];
+  if (configured.length === 0) return ['gemini'];
+  if (configured.length === 1) return configured;
+
+  const target = String(preferredOverride || runtimePrimaryProvider || 'gemini')
+    .trim()
+    .toLowerCase();
+  if (target === 'openai') return ['openai', 'gemini'];
+  return ['gemini', 'openai'];
+}
+
+/**
+ * Chọn nhà cung cấp AI ưu tiên hiện tại (tương thích ngược với các caller cũ).
+ */
+function pickRandomConfiguredProvider() {
+  return getPreferredProviderOrder()[0];
 }
 
 function setActiveProvider(nextProvider) {
@@ -83,6 +95,8 @@ function extractJsonFromText(rawText) {
 async function callOpenAIChat({
   systemInstruction,
   prompt,
+  userContent,
+  images = [],
   temperature = 0.45,
   jsonMode = true,
   apiKeyOverride,
@@ -94,6 +108,14 @@ async function callOpenAIChat({
     const err = new Error(
       'Chưa cấu hình OPENAI_API_KEY trong file .env (hỗ trợ GitHub Models Free, OpenRouter Free hoặc OpenAI API).'
     );
+    err.statusCode = 400;
+    err.retryable = false;
+    throw err;
+  }
+
+  const finalPrompt = String(prompt !== undefined ? prompt : userContent || '').trim();
+  if (!finalPrompt) {
+    const err = new Error('Nội dung prompt gửi tới OpenAI/OpenRouter bị rỗng.');
     err.statusCode = 400;
     err.retryable = false;
     throw err;
@@ -114,25 +136,65 @@ async function callOpenAIChat({
     headers['X-Title'] = 'AI Quiz Studio';
   }
 
-  const payload = {
-    model,
-    temperature,
-    messages: [
-      ...(systemInstruction ? [{ role: 'system', content: systemInstruction }] : []),
-      { role: 'user', content: prompt }
-    ]
+  const buildPayload = (useResponseFormat) => {
+    const userMessageContent =
+      Array.isArray(images) && images.length > 0
+        ? [
+            { type: 'text', text: finalPrompt },
+            ...images.map((img) => ({
+              type: 'image_url',
+              image_url: {
+                url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`
+              }
+            }))
+          ]
+        : finalPrompt;
+
+    const p = {
+      model,
+      temperature,
+      messages: [
+        ...(systemInstruction ? [{ role: 'system', content: String(systemInstruction) }] : []),
+        { role: 'user', content: userMessageContent }
+      ]
+    };
+    if (useResponseFormat) {
+      p.response_format = { type: 'json_object' };
+    }
+    return p;
   };
 
-  if (jsonMode) {
-    payload.response_format = { type: 'json_object' };
-  }
-
   const startedAt = Date.now();
-  const res = await fetch(endpoint, {
+  let res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload)
+    body: JSON.stringify(buildPayload(Boolean(jsonMode)))
   });
+
+  // Một số model free trên OpenRouter không hỗ trợ response_format: json_object -> tự thử lại không gắn response_format
+  if (!res.ok && jsonMode && res.status === 400) {
+    const firstErrText = await res.text().catch(() => '');
+    if (/response_format|json_object|unsupported/i.test(firstErrText)) {
+      console.warn(`[aiProviderRuntime] Model ${model} không hỗ trợ response_format, tự thử lại chế độ JSON thuần...`);
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildPayload(false))
+      });
+    } else {
+      recordAiUsage({
+        provider: 'openai',
+        model,
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: `HTTP ${res.status}: ${firstErrText.slice(0, 180)}`
+      });
+      const err = new Error(`OpenAI HTTP ${res.status}: ${firstErrText.slice(0, 220)}`);
+      err.status = res.status;
+      err.statusCode = res.status;
+      throw err;
+    }
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -178,12 +240,13 @@ async function callOpenAIChat({
     throw parseErr;
   }
 
-  return { data: parsed, tokensUsed, usage, modelUsed: `openai:${model}` };
+  return { data: parsed, text: rawText, tokensUsed, usage, modelUsed: `openai:${model}` };
 }
 
 module.exports = {
   ALLOWED_PROVIDERS,
   getActiveProvider,
+  getPreferredProviderOrder,
   pickRandomConfiguredProvider,
   setActiveProvider,
   getProviderStatus,

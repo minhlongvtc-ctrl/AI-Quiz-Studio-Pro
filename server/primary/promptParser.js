@@ -1,6 +1,6 @@
 const { GoogleGenAI } = require('@google/genai');
 const env = require('../config/env');
-const { pickRandomConfiguredProvider, callOpenAIChat } = require('../services/aiProviderRuntime');
+const { getPreferredProviderOrder, callOpenAIChat } = require('../services/aiProviderRuntime');
 const { extractGeminiUsage, recordAiUsage } = require('../services/tokenTelemetryService');
 const { getCurriculumProfile } = require('./curriculumMatrix');
 const { VIET_ILLUS_IDS } = require('./vectorRenderer');
@@ -170,7 +170,8 @@ async function callAiWithResilience({
   temperature = 0.45,
   preferredProvider = null
 }) {
-  const activeProv = (preferredProvider || pickRandomConfiguredProvider() || 'gemini').toLowerCase();
+  const providerOrder = getPreferredProviderOrder(preferredProvider);
+  const activeProv = providerOrder[0] || 'gemini';
   const hasGemini = Boolean(env.GEMINI_API_KEY);
   const hasOpenAI = Boolean(env.OPENAI_API_KEY);
 
@@ -354,24 +355,21 @@ async function callAiWithResilience({
     }
   }
 
-  // Tạo thông báo thân thiện, tách rõ lỗi quá tải/mạng khỏi lỗi JSON
-  let userMessage = 'Hệ thống AI tạm thời chưa phản hồi. Vui lòng bấm Thử lại sau vài giây.';
-  if (lastClass.kind === 'overloaded') {
-    userMessage = 'Hệ thống AI đang có lượng truy cập cao nên tạm quá tải. Vui lòng thử lại sau vài giây.';
-  } else if (lastClass.kind === 'rate_limit') {
-    userMessage = 'Hệ thống AI đang tạm giới hạn lượt xử lý. Vui lòng đợi vài giây rồi bấm Thử lại.';
-  } else if (lastClass.kind === 'network') {
-    userMessage = 'Kết nối tới máy chủ AI tạm thời bị gián đoạn. Vui lòng kiểm tra mạng và bấm Thử lại.';
+  // Tạo thông báo thân thiện, không lộ chi tiết kỹ thuật/model ra frontend
+  let userMessage = 'Hệ thống đang bận, vui lòng thử lại sau ít phút.';
+  let code = 'AI_BUSY';
+  let retryAfterSec = 60;
+  if (lastClass.kind === 'network') {
+    userMessage = 'Kết nối tới máy chủ tạm thời bị gián đoạn. Vui lòng kiểm tra mạng và thử lại sau ít phút.';
   } else if (lastClass.kind === 'json_parse') {
-    userMessage = 'Dữ liệu đề thi AI tạo ra chưa hoàn chỉnh định dạng. Vui lòng bấm Thử lại.';
-  } else if (lastClass.kind === 'auth') {
-    userMessage = 'Khóa kết nối AI trên máy chủ không hợp lệ hoặc đã hết hạn.';
+    userMessage = 'Hệ thống đang bận, vui lòng thử lại sau ít phút.';
   }
 
   const finalErr = new Error(userMessage);
   finalErr.statusCode = lastClass.statusCode || 503;
-  finalErr.retryable = lastClass.retryable;
-  finalErr.code = `AI_${String(lastClass.kind || 'ERROR').toUpperCase()}`;
+  finalErr.retryable = true;
+  finalErr.code = code;
+  finalErr.retryAfterSec = retryAfterSec;
   finalErr.causeMessage = lastErr?.message || '';
   throw finalErr;
 }
@@ -390,9 +388,10 @@ async function parseMathPromptSpec(prompt, defaults = {}) {
     term: defaults.term || 'ck1',
     count: Math.min(10, Math.max(1, Number(defaults.count) || 1)),
     theme: '',
+    focusNotes: cleanPrompt,
     schoolName: defaults.schoolName || '',
     academicYear: defaults.academicYear || '2026 – 2027',
-    enableSkinning: false
+    enableSkinning: Boolean(cleanPrompt)
   };
 
   if (!cleanPrompt) {
@@ -415,28 +414,32 @@ Trả về JSON đúng các trường:
   "term": "gk1" | "ck1" | "gk2" | "ck2" (giữ mặc định nếu không nêu rõ),
   "count": 1..10 (giữ mặc định nếu không nêu rõ số đề),
   "theme": "chủ đề bối cảnh bài toán có lời văn nếu giáo viên yêu cầu (vd: ngày Tết, nông trại, thể thao, môi trường), nếu không có thì để chuỗi rỗng",
+  "focusNotes": "tóm tắt các yêu cầu chuyên môn / dạng bài / độ khó cụ thể trong prompt (vd: tăng bài toán tìm quy luật, tập trung phép nhân, nhiều bài thực tế), nếu không có để chuỗi rỗng",
   "schoolName": "tên trường nếu có trong prompt, không thì chuỗi rỗng",
   "academicYear": "năm học nếu có, không thì giữ nguyên",
-  "enableSkinning": true nếu theme không rỗng, ngược lại false
+  "enableSkinning": true nếu có theme hoặc yêu cầu tùy biến nội dung, ngược lại false
 }`
     });
 
     const termAllowed = ['gk1', 'ck1', 'gk2', 'ck2'];
+    const parsedTheme = String(data.theme || '').trim();
+    const parsedFocus = String(data.focusNotes || '').trim() || cleanPrompt;
     return {
       spec: {
         grade: Math.min(5, Math.max(1, Number(data.grade) || base.grade)),
         term: termAllowed.includes(data.term) ? data.term : base.term,
         count: Math.min(10, Math.max(1, Number(data.count) || base.count)),
-        theme: String(data.theme || '').trim(),
+        theme: parsedTheme,
+        focusNotes: parsedFocus,
         schoolName: String(data.schoolName || base.schoolName || '').trim(),
         academicYear: String(data.academicYear || base.academicYear || '2026 – 2027').trim(),
-        enableSkinning: Boolean(data.enableSkinning && String(data.theme || '').trim())
+        enableSkinning: Boolean(data.enableSkinning || parsedTheme || cleanPrompt)
       },
       tokensUsed,
       usedAi: true
     };
   } catch (_err) {
-    // Fallback an toàn về 0 token nếu AI lỗi mạng
+    // Fallback an toàn nhưng vẫn GIỮ NGUYÊN cleanPrompt để bước tùy biến AI phía sau thực thi
     return { spec: base, tokensUsed: 0, usedAi: false };
   }
 }
@@ -505,6 +508,160 @@ Trả về JSON:
 }
 
 /**
+ * BƯỚC 3 NÂNG CAO CHO MÔN TOÁN: Thực thi trực tiếp Prompt yêu cầu của giáo viên bằng AI
+ * - Cá nhân hóa bối cảnh tất cả bài toán có lời văn theo chủ đề/yêu cầu (bảo toàn 100% số liệu & đáp số)
+ * - Tùy biến tới 2 câu trắc nghiệm không dùng hình vẽ (text-only) mỗi đề theo đúng dạng bài/yêu cầu chuyên môn trong prompt
+ *   (VD: tăng bài toán tìm quy luật, bài thực tế, câu hỏi vận dụng, phép tính đặc thù...) nhưng vẫn đảm bảo chuẩn lớp 1–5 & đúng đáp án.
+ */
+async function applyMathPromptCustomizations(exams, userPrompt, spec = {}) {
+  const cleanPrompt = String(userPrompt || '').trim();
+  const cleanTheme = String(spec?.theme || '').trim();
+  if (!cleanPrompt || !Array.isArray(exams) || exams.length === 0) {
+    return { exams, tokensUsed: 0, skinnedCount: 0, customizedMcqCount: 0 };
+  }
+
+  const grade = Number(spec?.grade || exams[0]?.grade || 1);
+  const wordTargets = [];
+  const mcqTargets = [];
+
+  exams.forEach((ex, exIdx) => {
+    const essays = ex.sections?.[1]?.items || [];
+    essays.forEach((es, esIdx) => {
+      const origText = es.prompt || es.problemText;
+      if (es.type === 'math_word_problem' && origText) {
+        wordTargets.push({ id: wordTargets.length, exIdx, esIdx, original: origText });
+      }
+    });
+
+    const mcqs = ex.sections?.[0]?.items || [];
+    // Chọn tối đa 2 câu trắc nghiệm không có hình vẽ (visual) ở cuối phần trắc nghiệm để AI tùy biến sát prompt
+    const textOnlyIndices = [];
+    mcqs.forEach((q, qIdx) => {
+      const hasOptionVisual = Array.isArray(q.options) && q.options.some((o) => o && typeof o === 'object' && o.visual);
+      if (!q.visual && !hasOptionVisual && typeof q.question === 'string' && q.question.trim()) {
+        textOnlyIndices.push(qIdx);
+      }
+    });
+    const pickedMcqIndices = textOnlyIndices.slice(-2);
+    pickedMcqIndices.forEach((qIdx) => {
+      const q = mcqs[qIdx];
+      mcqTargets.push({
+        id: mcqTargets.length,
+        exIdx,
+        qIdx,
+        optionCount: Array.isArray(q.options) ? q.options.length : 4,
+        level: q.level || 2,
+        strand: q.strand || 'Số và phép tính',
+        question: q.question,
+        options: (q.options || []).map((o) => (typeof o === 'object' ? String(o.text ?? '') : String(o ?? ''))),
+        correctIndex: q.correctIndex
+      });
+    });
+  });
+
+  if (wordTargets.length === 0 && mcqTargets.length === 0) {
+    return { exams, tokensUsed: 0, skinnedCount: 0, customizedMcqCount: 0 };
+  }
+
+  try {
+    const { data, tokensUsed } = await callAiWithResilience({
+      thinkingLevel: 'MEDIUM',
+      temperature: 0.45,
+      systemInstruction: `Bạn là chuyên gia biên soạn đề Toán Tiểu học Lớp ${grade} chuẩn CTGDPT 2018 & Thông tư 27.
+Nhiệm vụ của bạn là THỰC THI TRỰC TIẾP yêu cầu Prompt của giáo viên lên các câu hỏi được cung cấp, đồng thời đảm bảo độ chính xác toán học 100%.
+QUY TẮC BẮT BUỘC:
+1. Với danh sách "wordProblems": viết lại bối cảnh câu chuyện theo đúng chủ đề/yêu cầu trong Prompt giáo viên, nhưng BẮT BUỘC GIỮ NGUYÊN 100% MỌI CON SỐ, ĐƠN VỊ VÀ PHÉP TÍNH GỐC để đáp số không thay đổi.
+2. Với danh sách "mcqs": tùy biến hoặc viết mới câu hỏi trắc nghiệm sao cho phản ánh rõ nhất yêu cầu trong Prompt giáo viên (VD: dạng bài tìm quy luật, bối cảnh chủ đề yêu cầu, phép tính trọng tâm, tình huống thực tế phù hợp Lớp ${grade}). Giữ đúng số lượng phương án (optionCount), các phương án KHÔNG được trùng nhau, và kiểm tra tính toán thật kỹ để "correctIndex" (0-based) chính xác tuyệt đối 100%.
+3. Chỉ trả về JSON hợp lệ theo schema yêu cầu.`,
+      prompt: `=== YÊU CẦU BẮT BUỘC CỦA GIÁO VIÊN (PROMPT) ===
+"${cleanPrompt}"
+${cleanTheme ? `Chủ đề nổi bật: "${cleanTheme}"` : ''}
+Khối lớp: Toán Lớp ${grade}.
+
+DANH SÁCH BÀI TOÁN LỜI VĂN CẦN VIẾT LẠI BỐI CẢNH (GIỮ NGUYÊN 100% SỐ LIỆU):
+${JSON.stringify(wordTargets.map((t) => ({ id: t.id, text: t.original })), null, 2)}
+
+DANH SÁCH CÂU TRẮC NGHIỆM CÓ THỂ TÙY BIẾN THEO PROMPT:
+${JSON.stringify(
+  mcqTargets.map((m) => ({
+    id: m.id,
+    optionCount: m.optionCount,
+    level: m.level,
+    strand: m.strand,
+    currentQuestion: m.question
+  })),
+  null,
+  2
+)}
+
+TRẢ VỀ JSON ĐÚNG SCHEMA:
+{
+  "wordProblems": [
+    { "id": 0, "text": "Đề bài lời văn đã viết lại đúng chủ đề, giữ nguyên 100% con số gốc" }
+  ],
+  "mcqs": [
+    {
+      "id": 0,
+      "question": "Nội dung câu hỏi trắc nghiệm bám sát prompt giáo viên?",
+      "options": ["Đáp án 1", "Đáp án 2", "Đáp án 3", "Đáp án 4"],
+      "correctIndex": 0,
+      "explanation": "Giải thích ngắn gọn, chính xác"
+    }
+  ]
+}`
+    });
+
+    let skinnedCount = 0;
+    const rewrittenWords = Array.isArray(data?.wordProblems) ? data.wordProblems : [];
+    rewrittenWords.forEach((row) => {
+      const target = wordTargets[Number(row?.id)];
+      if (!target) return;
+      const candidate = String(row?.text || '').trim();
+      if (validateSkinnedTextNumbers(target.original, candidate)) {
+        const targetItem = exams[target.exIdx].sections[1].items[target.esIdx];
+        if (targetItem.prompt !== undefined) targetItem.prompt = candidate;
+        else targetItem.problemText = candidate;
+        skinnedCount += 1;
+      }
+    });
+
+    let customizedMcqCount = 0;
+    const rewrittenMcqs = Array.isArray(data?.mcqs) ? data.mcqs : [];
+    rewrittenMcqs.forEach((row) => {
+      const target = mcqTargets[Number(row?.id)];
+      if (!target) return;
+      const nextQ = String(row?.question || '').trim();
+      const rawOpts = Array.isArray(row?.options) ? row.options.map((o) => String(o || '').trim()).filter(Boolean) : [];
+      const uniqueOpts = Array.from(new Set(rawOpts.map((o) => o.toLowerCase())));
+      const nextCorrect = Number(row?.correctIndex);
+
+      if (
+        nextQ.length >= 8 &&
+        rawOpts.length === target.optionCount &&
+        uniqueOpts.length === target.optionCount &&
+        Number.isInteger(nextCorrect) &&
+        nextCorrect >= 0 &&
+        nextCorrect < rawOpts.length
+      ) {
+        const mcqItem = exams[target.exIdx].sections[0].items[target.qIdx];
+        mcqItem.question = nextQ;
+        mcqItem.options = rawOpts;
+        mcqItem.correctIndex = nextCorrect;
+        if (row?.explanation && String(row.explanation).trim()) {
+          mcqItem.explanation = String(row.explanation).trim();
+        }
+        customizedMcqCount += 1;
+      }
+    });
+
+    return { exams, tokensUsed, skinnedCount, customizedMcqCount };
+  } catch (err) {
+    console.warn('[applyMathPromptCustomizations] Fallback to base math exams:', err?.message || err);
+    return { exams, tokensUsed: 0, skinnedCount: 0, customizedMcqCount: 0 };
+  }
+}
+
+/**
  * Xây dựng prompt Shared-Passage Micro-JSON cho môn Tiếng Việt theo đúng chuẩn CTGDPT 2018 & TT27 (Lớp 1–5)
  */
 function buildVietnamesePrompt({ grade, term, batchCount, startNumber, userPrompt }) {
@@ -558,7 +715,7 @@ function buildVietnamesePrompt({ grade, term, batchCount, startNumber, userPromp
   }
 
   const userNote = userPrompt
-    ? `\nYêu cầu bổ sung của giáo viên: "${userPrompt}"`
+    ? `\n=== YÊU CẦU BẮT BUỘC CỦA GIÁO VIÊN (ƯU TIÊN SỐ 1 — PHẢI THỰC THI ĐẦY ĐỦ) ===\n"${userPrompt}"\n(Bài đọc, hệ thống câu hỏi đọc hiểu, bài tập luyện từ và câu, chính tả và đề tập làm văn PHẢI bám sát tuyệt đối chủ đề, thể loại và yêu cầu riêng của giáo viên ở trên!)\n`
     : '\nChọn các chủ đề đa dạng, trong sáng (gia đình, mái trường, thiên nhiên, loài vật, lòng nhân ái), KHÔNG trùng lặp giữa các đề.';
 
   return `Hãy tạo ĐÚNG ${batchCount} đề kiểm tra Tiếng Việt lớp ${grade} (${profile.termLabel}) đánh số từ Đề ${startNumber} đến Đề ${startNumber + batchCount - 1}.
@@ -659,7 +816,7 @@ async function generateVietnameseBatch({
   let lastChunkErr = null;
 
   const systemInstruction =
-    'Bạn là chuyên gia biên soạn đề kiểm tra môn Tiếng Việt bậc Tiểu học theo CTGDPT 2018 và Thông tư 27/2020/TT-BGDĐT (sửa đổi theo TT 89/2026). Ngôn ngữ trong sáng, chuẩn chính tả tiếng Việt tuyệt đối. Chỉ trả về JSON.';
+    'Bạn là chuyên gia biên soạn đề kiểm tra môn Tiếng Việt bậc Tiểu học theo CTGDPT 2018 và Thông tư 27/2020/TT-BGDĐT (sửa đổi theo TT 89/2026). Ngôn ngữ trong sáng, chuẩn chính tả tiếng Việt tuyệt đối. Khi có mục "YÊU CẦU BẮT BUỘC CỦA GIÁO VIÊN", BẮT BUỘC ưu tiên thực thi đầy đủ mọi yêu cầu về chủ đề bài đọc, thể loại, trọng tâm kiến thức và đề viết. Chỉ trả về JSON.';
 
   // Chạy concurrency tối đa 2 chunk đồng thời kèm giãn cách nhẹ 300ms
   for (let i = 0; i < chunks.length; i += 2) {
@@ -812,6 +969,7 @@ module.exports = {
   classifyAiError,
   parseMathPromptSpec,
   skinMathWordProblems,
+  applyMathPromptCustomizations,
   generateVietnameseBatch,
   rerollVietnameseBlock
 };

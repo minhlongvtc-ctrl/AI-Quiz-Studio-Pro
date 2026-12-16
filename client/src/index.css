@@ -301,3 +301,8 @@
     box-shadow: none !important;
   }
 }
+
+/* Quy chuẩn Mục 5.2 TieuChuanDeThiTHPT.md: Tỉ lệ công thức KaTeX cân đối 110% với chữ 12pt */
+.katex {
+  font-size: 1.1em !important;
+}

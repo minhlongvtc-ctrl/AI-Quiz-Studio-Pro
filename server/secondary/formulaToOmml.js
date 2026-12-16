@@ -27,8 +27,12 @@ function ensureOmmlNamespace(ommlXml) {
  * Chuyển 1 biểu thức LaTeX / \ce{...} sang ImportedXmlComponent (<m:oMath>)
  */
 function latexToOmmlComponent(expr, displayMode = false) {
-  const clean = String(expr || '').trim();
+  let clean = String(expr || '').trim();
   if (!clean) return null;
+  // Quy chuẩn Mục 5.1 & 5.2 TieuChuanDeThiTHPT.md: mũi tên vectơ trên đầu + phân số rõ nét
+  clean = clean
+    .replace(/\\underrightarrow\{([^{}]+)\}/g, '\\overrightarrow{$1}')
+    .replace(/\\vec\{([A-Za-z0-9']{2,})\}/g, '\\overrightarrow{$1}');
 
   try {
     const rawMathml = temml.renderToString(clean, {

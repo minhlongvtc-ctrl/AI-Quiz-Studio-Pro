@@ -4,6 +4,7 @@ const { z } = require('zod');
 const { db, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const { upload, hasValidFileSignature, formatUploadError } = require('../middleware/upload');
+const { consumeCompletedUpload } = require('../services/chunkUploadService');
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
 const { parseDocumentFile } = require('../services/documentParser');
 const aiService = require('../services/aiService');
@@ -66,12 +67,15 @@ router.post('/shuffle-file', requireAuth, (req, res) => {
       const { status, message } = formatUploadError(uploadErr, 'Lỗi tải lên file bộ đề.');
       return res.status(status).json({ error: message });
     }
-    const examFile = req.file;
+    let examFile = req.file;
     const cleanup = () => {
       if (examFile?.path) fs.unlink(examFile.path, () => {});
     };
 
     try {
+      if (!examFile && req.body?.examUploadToken) {
+        examFile = consumeCompletedUpload(req.body.examUploadToken, req.user.id);
+      }
       if (!examFile) {
         return res.status(400).json({
           error: 'Vui lòng chọn file bộ đề cần xáo (.docx, .pdf, .xlsx, .txt).'
@@ -142,8 +146,8 @@ router.post('/import', requireAuth, (req, res) => {
       return res.status(status).json({ error: message });
     }
 
-    const quizFile = req.files?.quizFile?.[0];
-    const answerFile = req.files?.answerFile?.[0];
+    let quizFile = req.files?.quizFile?.[0];
+    let answerFile = req.files?.answerFile?.[0];
     const answerMode = String(req.body?.answerMode || 'inline').trim();
     const answerKeyText = String(req.body?.answerKeyText || '').trim();
     const customTitle = String(req.body?.title || '').trim();
@@ -155,6 +159,12 @@ router.post('/import', requireAuth, (req, res) => {
     };
 
     try {
+      if (!quizFile && req.body?.quizUploadToken) {
+        quizFile = consumeCompletedUpload(req.body.quizUploadToken, req.user.id);
+      }
+      if (!answerFile && req.body?.answerUploadToken) {
+        answerFile = consumeCompletedUpload(req.body.answerUploadToken, req.user.id);
+      }
       if (!quizFile) {
         return res.status(400).json({
           error: 'Vui lòng tải lên file bộ đề (.docx, .pdf, .xlsx, .pptx, .txt, .md).'
@@ -273,9 +283,13 @@ router.post('/import', requireAuth, (req, res) => {
       });
     } catch (err) {
       console.error('Import quiz error:', err);
-      return res
-        .status(err.statusCode || 500)
-        .json({ error: err.message || 'Không thể đọc và render bộ đề tải lên.' });
+      const isBusy = err.code === 'AI_BUSY' || err.statusCode === 429 || err.statusCode === 503;
+      return res.status(err.statusCode || 500).json({
+        error: isBusy ? 'Hệ thống đang bận, vui lòng thử lại sau ít phút.' : err.message || 'Không thể đọc và render bộ đề tải lên.',
+        code: isBusy ? 'AI_BUSY' : err.code || 'IMPORT_ERROR',
+        retryAfterSec: isBusy ? err.retryAfterSec || 60 : 0,
+        walletNote: 'Tác vụ chưa hoàn tất — số dư ví của bạn không bị trừ.'
+      });
     } finally {
       cleanup();
     }

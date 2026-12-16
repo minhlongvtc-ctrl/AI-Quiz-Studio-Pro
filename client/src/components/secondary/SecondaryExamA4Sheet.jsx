@@ -22,6 +22,10 @@ export default function SecondaryExamA4Sheet({
   const exam = examSet.exams[examIndex];
   const matrix = examSet.matrix || {};
   const spec = examSet.specification || {};
+  const continuousNumbering = (exam.essay?.length || 0) === 0;
+  const mcqLen = exam.mcq4?.length || 0;
+  const tfLen = exam.tf4?.length || 0;
+  const examNo = String(Number(exam.examNumber) || examIndex + 1).padStart(2, '0');
 
   const renderTable = (table) => {
     if (!table || !Array.isArray(table.headers) || !Array.isArray(table.rows)) return null;
@@ -109,134 +113,226 @@ export default function SecondaryExamA4Sheet({
         </button>
       </div>
 
-      {/* A4 Printable Sheet */}
+      {/* A4 Printable Sheet (Mục 5.2: Times New Roman 12pt / 16px, giãn dòng 1.35) */}
       <div
-        className="secondary-print-area mx-auto w-full max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-6 text-[13.5px] leading-[1.6] text-slate-900 shadow-[var(--shadow-panel)] sm:p-10 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+        className="secondary-print-area mx-auto w-full max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-6 text-[16px] leading-[1.35] text-slate-900 shadow-[var(--shadow-panel)] sm:p-10 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
         style={{ fontFamily: "'Times New Roman', Times, serif" }}
       >
         {/* VIEW 1: ĐỀ HỌC SINH */}
         {view === 'exam' && (
           <div className="space-y-4">
-            {/* Header 2 cột chuẩn hành chính */}
+            {/* Header 2 cột chuẩn hành chính (Mục 1 TieuChuanDeThiTHPT.md) */}
             <div className="grid grid-cols-12 gap-3 border-b-2 border-slate-900 pb-3 text-center">
               <div className="col-span-5 space-y-0.5">
-                <div className="text-xs font-bold uppercase">{departmentLabel}</div>
-                <div className="text-xs font-bold uppercase">
+                <div className="text-[13px] font-bold uppercase">{departmentLabel}</div>
+                <div className="text-[13px] font-bold uppercase">
                   {examSet.schoolName || defaultSchoolLabel}
                 </div>
-                <div className="pt-1 text-xs font-bold">
+                <div className="text-[12px] italic">(Đề gồm có 3 trang)</div>
+                <div className="pt-0.5 text-[13px] font-bold">
                   Mã đề: <span className="border border-slate-800 px-1.5 py-0.5">{exam.examCode || `10${exam.examNumber}`}</span>
                 </div>
               </div>
               <div className="col-span-7 space-y-0.5">
-                <div className="text-sm font-bold uppercase">{examSet.termLabel}</div>
-                <div className="text-sm font-bold uppercase">
-                  MÔN: {examSet.subjectName} — LỚP {examSet.grade}
+                <div className="text-[14px] font-bold uppercase">ĐỀ SỐ {examNo}</div>
+                <div className="text-[14px] font-bold uppercase">{examSet.termLabel}</div>
+                <div className="text-[13px] font-bold uppercase">NĂM HỌC {examSet.academicYear}</div>
+                <div className="text-[14px] font-bold uppercase">
+                  Môn: {examSet.subjectName} – Lớp {examSet.grade}
                 </div>
-                <div className="text-xs italic">
-                  Năm học: {examSet.academicYear} | Thời gian làm bài: {examSet.durationMinutes} phút
+                <div className="text-[13px] italic">
+                  Thời gian làm bài: {examSet.durationMinutes} phút, không kể thời gian phát đề
                 </div>
               </div>
             </div>
 
-            {/* Khung thông tin học sinh */}
-            <table className="w-full border-collapse border border-slate-800 text-xs">
-              <tbody>
-                <tr>
-                  <td className="w-[70%] border border-slate-800 p-2.5 align-top">
-                    <div>Họ và tên học sinh: ..................................................................... Lớp: ...........</div>
-                    <div className="mt-1">Số báo danh: ....................... Phòng thi: ...........</div>
-                  </td>
-                  <td className="w-[30%] border border-slate-800 p-2.5 text-center align-top font-bold">
-                    {examSet.assessmentType === 'comment' ? 'Đánh giá (Đ / CĐ)' : 'Điểm số'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            {/* Dòng thông tin thí sinh chuẩn */}
+            <div className="flex flex-wrap justify-between gap-2 text-[14px]">
+              <span>Họ, tên học sinh: ....................................................................................</span>
+              <span>Lớp: .........................</span>
+            </div>
 
-            {/* Phần I: MCQ */}
-            {exam.mcq4?.length > 0 && (
-              <section className="space-y-2.5 pt-1">
+            {/* Phần I: MCQ (Mục 5.3 & 5.4: BBT giữa dẫn đề & câu hỏi; Hình vẽ 2 cột 65%/33% không caption) */}
+            {mcqLen > 0 && (
+              <section className="space-y-3 pt-1">
                 <h3 className="font-bold">
-                  PHẦN I. Trắc nghiệm nhiều phương án lựa chọn (
-                  {Math.round(exam.mcq4.reduce((s, q) => s + q.points, 0) * 100) / 100} điểm).
-                  <span className="font-normal italic"> Chọn chữ cái đứng trước phương án đúng.</span>
+                  PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (
+                  {String(Math.round(exam.mcq4.reduce((s, q) => s + q.points, 0) * 100) / 100).replace('.', ',')} điểm).
+                  <span className="font-normal italic">
+                    {' '}Thí sinh trả lời từ câu 1 đến câu {mcqLen}. Mỗi câu hỏi thí sinh chỉ chọn một phương án.
+                  </span>
                 </h3>
-                {exam.mcq4.map((q, idx) => (
-                  <div key={q.id || idx} className="break-inside-avoid space-y-1.5">
-                    <div>
-                      <span className="font-bold">Câu {idx + 1}. </span>
-                      <RichStemText text={q.stem} />
-                      {renderRerollBtn('mcq4', idx)}
-                    </div>
-                    <SecondaryDiagramSvg diagram={q.diagram} />
-                    {renderTable(q.table)}
-                    <div className="grid grid-cols-1 gap-x-6 gap-y-1 pl-4 sm:grid-cols-2">
-                      {q.options.map((opt, oi) => (
-                        <div key={oi}>
-                          <span className="font-bold">{LETTERS[oi]}. </span>
-                          <RichStemText
-                            text={String(opt ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim()}
-                          />
+                {exam.mcq4.map((q, idx) => {
+                  const isBbt = q.diagram?.type === 'variation_table';
+                  const hasSideDiagram = Boolean(q.diagram && !isBbt);
+                  const cleanedOpts = q.options.map((opt) =>
+                    String(opt ?? '').trim().replace(/^(?:\(?[A-Da-d]\s*[.):]\s*)+/, '').trim()
+                  );
+                  const optGridCols = hasSideDiagram
+                    ? 'grid-cols-1'
+                    : Math.max(...cleanedOpts.map((o) => o.length), 0) <= 28
+                      ? 'grid-cols-2 sm:grid-cols-4'
+                      : 'grid-cols-1 sm:grid-cols-2';
+
+                  if (hasSideDiagram) {
+                    return (
+                      <div key={q.id || idx} className="break-inside-avoid grid grid-cols-1 gap-3 sm:grid-cols-12 items-start">
+                        <div className="sm:col-span-8 space-y-1.5">
+                          <div>
+                            <span className="font-bold">Câu {idx + 1}. </span>
+                            <RichStemText text={q.stem} />
+                            {renderRerollBtn('mcq4', idx)}
+                          </div>
+                          {renderTable(q.table)}
+                          <div className={`grid ${optGridCols} gap-x-4 gap-y-1 pl-3`}>
+                            {cleanedOpts.map((opt, oi) => (
+                              <div key={oi}>
+                                <span className="font-bold">{LETTERS[oi]}. </span>
+                                <RichStemText text={opt} />
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                      ))}
+                        <div className="sm:col-span-4">
+                          <SecondaryDiagramSvg diagram={q.diagram} hideCaption />
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={q.id || idx} className="break-inside-avoid space-y-1.5">
+                      <div>
+                        <span className="font-bold">Câu {idx + 1}. </span>
+                        <RichStemText text={q.stem} />
+                        {renderRerollBtn('mcq4', idx)}
+                      </div>
+                      {isBbt && <SecondaryDiagramSvg diagram={q.diagram} hideCaption />}
+                      {q.stemAfterVisual && (
+                        <div>
+                          <RichStemText text={q.stemAfterVisual} />
+                        </div>
+                      )}
+                      {renderTable(q.table)}
+                      <div className={`grid ${optGridCols} gap-x-4 gap-y-1 pl-3`}>
+                        {cleanedOpts.map((opt, oi) => (
+                          <div key={oi}>
+                            <span className="font-bold">{LETTERS[oi]}. </span>
+                            <RichStemText text={opt} />
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </section>
             )}
 
-            {/* Phần II: TF4 */}
-            {exam.tf4?.length > 0 && (
+            {/* Phần II: TF4 (KHÔNG ghi điểm số vào từng câu) */}
+            {tfLen > 0 && (
               <section className="space-y-3 pt-2">
                 <h3 className="font-bold">
-                  PHẦN II. Trắc nghiệm Đúng – Sai (
-                  {Math.round(exam.tf4.reduce((s, q) => s + q.points, 0) * 100) / 100} điểm).
-                  <span className="font-normal italic"> Trong mỗi ý a), b), c), d), học sinh chọn Đúng hoặc Sai.</span>
+                  PHẦN II. Câu trắc nghiệm đúng sai (
+                  {String(Math.round(exam.tf4.reduce((s, q) => s + q.points, 0) * 100) / 100).replace('.', ',')} điểm).
+                  <span className="font-normal italic">
+                    {' '}Thí sinh trả lời từ câu {continuousNumbering ? mcqLen + 1 : 1} đến câu{' '}
+                    {continuousNumbering ? mcqLen + tfLen : tfLen}. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.
+                  </span>
                 </h3>
-                {exam.tf4.map((q, idx) => (
-                  <div key={q.id || idx} className="break-inside-avoid space-y-1.5">
-                    <div>
-                      <span className="font-bold">Câu {idx + 1} ({q.points} điểm). </span>
-                      <RichStemText text={q.stem} />
-                      {renderRerollBtn('tf4', idx)}
-                    </div>
-                    <SecondaryDiagramSvg diagram={q.diagram} />
-                    {renderTable(q.table)}
-                    <div className="space-y-1 pl-4">
-                      {q.statements.map((st) => (
-                        <div key={st.label}>
-                          <span className="font-bold">{st.label}) </span>
-                          <RichStemText text={st.text} />
+                {exam.tf4.map((q, idx) => {
+                  const qNo = continuousNumbering ? mcqLen + idx + 1 : idx + 1;
+                  const isBbt = q.diagram?.type === 'variation_table';
+                  const hasSideDiagram = Boolean(q.diagram && !isBbt);
+                  const contentBlock = (
+                    <div className="space-y-1.5">
+                      <div>
+                        <span className="font-bold">Câu {qNo}. </span>
+                        <RichStemText text={q.stem} />
+                        {renderRerollBtn('tf4', idx)}
+                      </div>
+                      {isBbt && <SecondaryDiagramSvg diagram={q.diagram} hideCaption />}
+                      {q.stemAfterVisual && (
+                        <div>
+                          <RichStemText text={q.stemAfterVisual} />
                         </div>
-                      ))}
+                      )}
+                      {renderTable(q.table)}
+                      <div className="space-y-1 pl-4">
+                        {q.statements.map((st) => (
+                          <div key={st.label}>
+                            <span className="font-bold">{st.label}) </span>
+                            <RichStemText text={st.text} />
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                  if (hasSideDiagram) {
+                    return (
+                      <div key={q.id || idx} className="break-inside-avoid grid grid-cols-1 gap-3 sm:grid-cols-12 items-start">
+                        <div className="sm:col-span-8">{contentBlock}</div>
+                        <div className="sm:col-span-4">
+                          <SecondaryDiagramSvg diagram={q.diagram} hideCaption />
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={q.id || idx} className="break-inside-avoid">
+                      {contentBlock}
+                    </div>
+                  );
+                })}
               </section>
             )}
 
-            {/* Phần III: Trả lời ngắn */}
+            {/* Phần III: Trả lời ngắn (KHÔNG ghi điểm số vào từng câu; hình vẽ bên phải 65%/33%) */}
             {exam.short_answer?.length > 0 && (
               <section className="space-y-2.5 pt-2">
                 <h3 className="font-bold">
-                  PHẦN III. Trắc nghiệm trả lời ngắn (
-                  {Math.round(exam.short_answer.reduce((s, q) => s + q.points, 0) * 100) / 100} điểm).
+                  PHẦN III. Câu trắc nghiệm trả lời ngắn (
+                  {String(Math.round(exam.short_answer.reduce((s, q) => s + q.points, 0) * 100) / 100).replace('.', ',')} điểm).
+                  <span className="font-normal italic">
+                    {' '}Thí sinh trả lời từ câu {continuousNumbering ? mcqLen + tfLen + 1 : 1} đến câu{' '}
+                    {continuousNumbering ? mcqLen + tfLen + exam.short_answer.length : exam.short_answer.length}.
+                  </span>
                 </h3>
-                {exam.short_answer.map((q, idx) => (
-                  <div key={q.id || idx} className="break-inside-avoid space-y-1">
-                    <div>
-                      <span className="font-bold">Câu {idx + 1} ({q.points} điểm). </span>
-                      <RichStemText text={q.stem} />
-                      {renderRerollBtn('short_answer', idx)}
+                {exam.short_answer.map((q, idx) => {
+                  const qNo = continuousNumbering ? mcqLen + tfLen + idx + 1 : idx + 1;
+                  const isBbt = q.diagram?.type === 'variation_table';
+                  const hasSideDiagram = Boolean(q.diagram && !isBbt);
+                  const contentBlock = (
+                    <div className="space-y-1">
+                      <div>
+                        <span className="font-bold">Câu {qNo}. </span>
+                        <RichStemText text={q.stem} />
+                        {renderRerollBtn('short_answer', idx)}
+                      </div>
+                      {isBbt && <SecondaryDiagramSvg diagram={q.diagram} hideCaption />}
+                      {q.stemAfterVisual && (
+                        <div>
+                          <RichStemText text={q.stemAfterVisual} />
+                        </div>
+                      )}
+                      {renderTable(q.table)}
                     </div>
-                    <SecondaryDiagramSvg diagram={q.diagram} />
-                    {renderTable(q.table)}
-                    <div className="pl-4 italic text-slate-600">
-                      Trả lời: .................................................................
+                  );
+                  if (hasSideDiagram) {
+                    return (
+                      <div key={q.id || idx} className="break-inside-avoid grid grid-cols-1 gap-3 sm:grid-cols-12 items-start">
+                        <div className="sm:col-span-8">{contentBlock}</div>
+                        <div className="sm:col-span-4">
+                          <SecondaryDiagramSvg diagram={q.diagram} hideCaption />
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={q.id || idx} className="break-inside-avoid">
+                      {contentBlock}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </section>
             )}
 
@@ -299,33 +395,42 @@ export default function SecondaryExamA4Sheet({
               </section>
             )}
 
-            <div className="pt-4 text-center text-xs font-bold tracking-widest">--- HẾT ---</div>
+            <div className="pt-4 text-center space-y-0.5">
+              <div className="text-sm font-bold tracking-widest">———— HẾT ————</div>
+              <div className="text-xs italic text-slate-700">Thí sinh không được sử dụng tài liệu.</div>
+              <div className="text-xs italic text-slate-700">Giám thị không giải thích gì thêm.</div>
+            </div>
           </div>
         )}
 
-        {/* VIEW 2: ĐÁP ÁN & HƯỚNG DẪN CHẤM */}
+        {/* VIEW 2: ĐÁP ÁN & HƯỚNG DẪN GIẢI (Mục 6 TieuChuanDeThiTHPT.md) */}
         {view === 'answers' && (
           <div className="space-y-4">
             <h2 className="text-center text-base font-bold uppercase">
-              HƯỚNG DẪN CHẤM &amp; ĐÁP ÁN CHI TIẾT — MÃ ĐỀ {exam.examCode || `10${exam.examNumber}`}
+              ĐÁP ÁN VÀ HƯỚNG DẪN GIẢI — ĐỀ SỐ {examNo} (MÃ ĐỀ {exam.examCode || `10${exam.examNumber}`})
             </h2>
 
-            {exam.mcq4?.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="font-bold">I. Trắc nghiệm nhiều phương án lựa chọn (0,25đ/câu)</h3>
+            <h3 className="text-sm font-bold uppercase">A. ĐÁP ÁN</h3>
+
+            {mcqLen > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-sm font-bold">
+                  PHẦN I. Trắc nghiệm nhiều phương án lựa chọn{' '}
+                  <span className="font-normal italic text-xs">(Mỗi câu trả lời đúng thí sinh được 0,25 điểm.)</span>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse border border-slate-400 text-center text-xs">
                     <thead>
                       <tr className="bg-slate-100">
                         {exam.mcq4.map((_, i) => (
-                          <th key={i} className="border border-slate-400 px-2 py-1">C{i + 1}</th>
+                          <th key={i} className="border border-slate-400 px-1.5 py-1">Câu {i + 1}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
                       <tr>
                         {exam.mcq4.map((q, i) => (
-                          <td key={i} className="border border-slate-400 px-2 py-1 font-bold text-[#1C79C0]">
+                          <td key={i} className="border border-slate-400 px-1.5 py-1 font-bold text-[#1C79C0]">
                             {LETTERS[q.correctIndex] || 'A'}
                           </td>
                         ))}
@@ -336,47 +441,113 @@ export default function SecondaryExamA4Sheet({
               </div>
             )}
 
-            {exam.tf4?.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="font-bold">
-                  II. Trắc nghiệm Đúng – Sai{' '}
+            {tfLen > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-sm font-bold">
+                  PHẦN II. Trắc nghiệm đúng sai{' '}
                   <span className="text-xs font-normal italic">
-                    (CV 7991: Đúng 1 ý = 0,1đ · 2 ý = 0,25đ · 3 ý = 0,5đ · 4 ý = 1,0đ)
+                    (Đúng 1 ý: 0,1 điểm; Đúng 2 ý: 0,25 điểm; Đúng 3 ý: 0,5 điểm; Đúng 4 ý: 1,0 điểm.)
                   </span>
-                </h3>
-                {exam.tf4.map((q, idx) => (
-                  <div key={q.id || idx} className="rounded-lg border border-slate-200 p-2.5 text-xs">
-                    <div className="font-bold">
-                      Câu {idx + 1}:{' '}
-                      {q.statements.map((s) => `${s.label}) ${s.isTrue ? 'Đúng' : 'Sai'}`).join('  |  ')}
-                    </div>
-                    {q.explanation && (
-                      <div className="mt-1 italic text-slate-600">
-                        <RichStemText text={q.explanation} />
-                      </div>
-                    )}
-                  </div>
-                ))}
+                </div>
+                <table className="w-full border-collapse border border-slate-400 text-center text-xs">
+                  <thead>
+                    <tr className="bg-slate-100">
+                      <th className="border border-slate-400 px-2 py-1">Câu</th>
+                      <th className="border border-slate-400 px-2 py-1">Ý a)</th>
+                      <th className="border border-slate-400 px-2 py-1">Ý b)</th>
+                      <th className="border border-slate-400 px-2 py-1">Ý c)</th>
+                      <th className="border border-slate-400 px-2 py-1">Ý d)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exam.tf4.map((q, idx) => {
+                      const qNo = continuousNumbering ? mcqLen + idx + 1 : idx + 1;
+                      return (
+                        <tr key={q.id || idx}>
+                          <td className="border border-slate-400 px-2 py-1 font-bold">Câu {qNo}</td>
+                          {q.statements.map((s) => (
+                            <td key={s.label} className={`border border-slate-400 px-2 py-1 ${s.isTrue ? 'font-bold text-emerald-700' : 'text-slate-600'}`}>
+                              {s.isTrue ? 'Đúng' : 'Sai'}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
 
             {exam.short_answer?.length > 0 && (
               <div className="space-y-1.5">
-                <h3 className="font-bold">III. Trắc nghiệm trả lời ngắn</h3>
-                {exam.short_answer.map((q, idx) => (
-                  <div key={q.id || idx} className="text-xs">
-                    <span className="font-bold">Câu {idx + 1} ({q.points}đ): </span>
-                    <span className="font-bold text-emerald-700">
-                      <RichStemText text={`${q.correctAnswer}${q.unit ? ` ${q.unit}` : ''}`} />
-                    </span>
-                    {q.explanation && (
-                      <span className="text-slate-600">
-                        {' — '}
-                        <RichStemText text={q.explanation} />
-                      </span>
-                    )}
+                <div className="text-sm font-bold">
+                  PHẦN III. Trắc nghiệm trả lời ngắn{' '}
+                  <span className="font-normal italic text-xs">(Mỗi câu trả lời đúng thí sinh được 0,5 điểm.)</span>
+                </div>
+                <table className="w-full max-w-md border-collapse border border-slate-400 text-center text-xs">
+                  <thead>
+                    <tr className="bg-slate-100">
+                      <th className="w-28 border border-slate-400 px-2 py-1">Câu</th>
+                      <th className="border border-slate-400 px-2 py-1">Đáp án</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exam.short_answer.map((q, idx) => {
+                      const qNo = continuousNumbering ? mcqLen + tfLen + idx + 1 : idx + 1;
+                      return (
+                        <tr key={q.id || idx}>
+                          <td className="border border-slate-400 px-2 py-1 font-bold">Câu {qNo}</td>
+                          <td className="border border-slate-400 px-2 py-1 font-bold text-emerald-700">
+                            <RichStemText text={`${q.correctAnswer}${q.unit ? ` ${q.unit}` : ''}`} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <h3 className="pt-2 text-sm font-bold uppercase">B. HƯỚNG DẪN GIẢI</h3>
+            {mcqLen > 0 && (
+              <div className="space-y-1 text-sm">
+                <div className="font-bold">Phần I.</div>
+                {exam.mcq4.map((q, idx) => (
+                  <div key={q.id || idx}>
+                    <span className="font-bold">Câu {idx + 1}. </span>
+                    <RichStemText text={q.explanation || ''} />{' '}
+                    <span className="font-bold">Chọn {LETTERS[q.correctIndex] || 'A'}.</span>
                   </div>
                 ))}
+              </div>
+            )}
+            {tfLen > 0 && (
+              <div className="space-y-1.5 text-sm">
+                <div className="font-bold">Phần II.</div>
+                {exam.tf4.map((q, idx) => {
+                  const qNo = continuousNumbering ? mcqLen + idx + 1 : idx + 1;
+                  return (
+                    <div key={q.id || idx}>
+                      <span className="font-bold">Câu {qNo}. </span>
+                      <RichStemText text={q.explanation || q.statements.map((s) => `${s.label}) ${s.isTrue ? 'Đúng' : 'Sai'}.`).join(' ')} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {exam.short_answer?.length > 0 && (
+              <div className="space-y-1.5 text-sm">
+                <div className="font-bold">Phần III.</div>
+                {exam.short_answer.map((q, idx) => {
+                  const qNo = continuousNumbering ? mcqLen + tfLen + idx + 1 : idx + 1;
+                  return (
+                    <div key={q.id || idx}>
+                      <span className="font-bold">Câu {qNo}. </span>
+                      <RichStemText text={q.explanation || ''} />{' '}
+                      <span className="font-bold">Đáp án: {q.correctAnswer}.</span>
+                    </div>
+                  );
+                })}
               </div>
             )}
 

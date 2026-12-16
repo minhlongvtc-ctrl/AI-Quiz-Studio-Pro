@@ -408,6 +408,25 @@ function buildTokenSavingMarkdownSummary(originalName, unitLabel, sections) {
 
 async function parseDocumentFile(filePath, originalName) {
   const ext = path.extname(originalName || filePath).toLowerCase();
+
+  if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+    const { parseDocumentImagesToMarkdown } = require('./imageVisionService');
+    const imgParsed = await parseDocumentImagesToMarkdown(
+      [{ path: filePath, originalname: originalName }],
+      { titleHint: originalName.replace(/\.[^.]+$/, '') }
+    );
+    return {
+      fileType: ext.replace('.', ''),
+      unitLabel: imgParsed.unitLabel,
+      unitCount: imgParsed.unitCount,
+      extractedMarkdown: `# ${originalName}\n\n${imgParsed.extractedMarkdown}`,
+      summaryMarkdown: imgParsed.summaryMarkdown,
+      outline: imgParsed.outline,
+      charCount: imgParsed.charCount,
+      aiSummarized: true
+    };
+  }
+
   const buffer = fs.readFileSync(filePath);
 
   let parsed;

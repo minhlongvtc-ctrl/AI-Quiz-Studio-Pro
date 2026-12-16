@@ -11,10 +11,21 @@ import {
   Eye,
   X,
   Loader2,
-  ChevronRight
+  ChevronRight,
+  Image as ImageIcon
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
-import { api, formatDuration, GOAL_META } from '../lib/api';
+import ExamErrorModal from '../components/ExamErrorModal';
+import WalletTopupModal from '../components/WalletTopupModal';
+import ImagePagePreparer, { materializeRotatedImageFile } from '../components/ImagePagePreparer';
+import { api, getCsrfToken, formatDuration, GOAL_META } from '../lib/api';
+import {
+  MAX_DOCUMENT_UPLOAD_MB,
+  formatFileSize,
+  validateDocumentFileSize
+} from '../lib/uploadLimits';
+import { shouldUseChunkedUpload, uploadFileInChunks } from '../lib/chunkedUpload';
+import { buildPopupErrorPayload, isSystemBusyError, isWalletError } from '../lib/errorHelper';
 
 const QUICK_PROMPTS = [
   'Tạo bộ đề cho buổi workshop sinh viên, tập trung kiến thức thực tế & số liệu nổi bật, không khí hào hứng.',
@@ -29,6 +40,11 @@ export default function StudioPage() {
   const [documents, setDocuments] = useState([]);
   const [selectedDocIds, setSelectedDocIds] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [uploadMode, setUploadMode] = useState('files'); // 'files' | 'images'
+  const [imagePages, setImagePages] = useState([]);
+  const [imageDocTitle, setImageDocTitle] = useState('');
+  const [uploadingImages, setUploadingImages] = useState(false);
 
   const [prompt, setPrompt] = useState('');
   const [proposing, setProposing] = useState(false);
@@ -43,6 +59,16 @@ export default function StudioPage() {
   const [aiSummarizedIds, setAiSummarizedIds] = useState({});
   const [error, setError] = useState('');
   const [studioStep, setStudioStep] = useState(1);
+  const [errorPopup, setErrorPopup] = useState({
+    open: false,
+    title: '',
+    message: '',
+    walletNote: '',
+    isWallet: false,
+    countdownSec: 0
+  });
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const lastRetryFnRef = useRef(null);
 
   useEffect(() => {
     const init = async () => {
@@ -81,32 +107,60 @@ export default function StudioPage() {
 
   const handleFilesSelected = async (fileList) => {
     if (!fileList || fileList.length === 0) return;
-    const MAX_UPLOAD_MB = 100;
-    const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
     const filesArr = Array.from(fileList);
-    const oversized = filesArr.find((f) => f.size > MAX_UPLOAD_BYTES);
-    if (oversized) {
-      setError(`Tệp "${oversized.name}" vượt quá dung lượng tối đa ${MAX_UPLOAD_MB}MB. Vui lòng chọn tệp nhỏ hơn.`);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
+    for (const f of filesArr) {
+      const sizeErr = validateDocumentFileSize(f);
+      if (sizeErr) {
+        setError(sizeErr);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
+      }
     }
     setUploading(true);
+    setUploadProgress(null);
     setError('');
     try {
-      const formData = new FormData();
-      for (const f of filesArr) {
-        formData.append('files', f);
+      const smallFiles = filesArr.filter((f) => !shouldUseChunkedUpload(f));
+      const largeFiles = filesArr.filter((f) => shouldUseChunkedUpload(f));
+      const added = [];
+      const uploadErrors = [];
+
+      // 1. Tệp nhỏ (<= 8MB): tải trực tiếp 1 bước cho nhanh
+      if (smallFiles.length > 0) {
+        const formData = new FormData();
+        for (const f of smallFiles) {
+          formData.append('files', f);
+        }
+        const res = await api.upload('/api/documents/upload', formData);
+        if (res.documents?.length) added.push(...res.documents);
+        if (res.errors?.length) uploadErrors.push(...res.errors);
       }
-      const res = await api.upload('/api/documents/upload', formData);
-      const added = res.documents || [];
+
+      // 2. Tệp lớn (> 8MB tới 100MB): tự động chia mảnh 5MB kèm thanh tiến trình %
+      if (largeFiles.length > 0) {
+        const uploadTokens = [];
+        for (const lf of largeFiles) {
+          const completed = await uploadFileInChunks(lf, {
+            onProgress: (info) => setUploadProgress(info)
+          });
+          uploadTokens.push(completed.uploadToken);
+        }
+        setUploadProgress((prev) =>
+          prev ? { ...prev, phase: 'processing', percent: 100 } : null
+        );
+        const res = await api.post('/api/documents/from-uploads', { uploadTokens });
+        if (res.documents?.length) added.push(...res.documents);
+        if (res.errors?.length) uploadErrors.push(...res.errors);
+      }
+
       setDocuments((prev) => {
         const existingIds = new Set(prev.map((d) => d.id));
         const uniqueAdded = added.filter((d) => !existingIds.has(d.id));
         return [...uniqueAdded, ...prev];
       });
       setSelectedDocIds((prev) => Array.from(new Set([...prev, ...added.map((d) => d.id)])));
-      if (res.errors?.length) {
-        setError(`Một số file không đọc được: ${res.errors.map((e) => `${e.file}: ${e.error}`).join('; ')}`);
+      if (uploadErrors.length) {
+        setError(`Một số file không đọc được: ${uploadErrors.map((e) => `${e.file}: ${e.error}`).join('; ')}`);
       }
       // Tự động chạy tạo Markdown tối ưu bằng Gemini ở nền CHỈ cho các file chưa có cache AI
       added.forEach((doc) => {
@@ -120,7 +174,51 @@ export default function StudioPage() {
       setError(err.message || 'Lỗi tải lên tệp tin.');
     } finally {
       setUploading(false);
+      setUploadProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleUploadImageDocument = async () => {
+    if (imagePages.length === 0) {
+      setError('Vui lòng chọn ít nhất 1 ảnh chụp tài liệu.');
+      return;
+    }
+    setUploadingImages(true);
+    setError('');
+    try {
+      const formData = new FormData();
+      if (imageDocTitle.trim()) formData.append('title', imageDocTitle.trim());
+      for (const item of imagePages) {
+        const preparedFile = await materializeRotatedImageFile(item);
+        formData.append('images', preparedFile);
+      }
+
+      const res = await fetch('/api/documents/upload-images', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-CSRF-Token': getCsrfToken() },
+        body: formData
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Không thể đọc ảnh tài liệu lúc này.');
+
+      if (data.document) {
+        setDocuments((prev) => {
+          const rest = prev.filter((d) => d.id !== data.document.id);
+          return [data.document, ...rest];
+        });
+        setSelectedDocIds((prev) => Array.from(new Set([data.document.id, ...prev])));
+        setAiSummarizedIds((prev) => ({ ...prev, [data.document.id]: true }));
+        imagePages.forEach((it) => it.previewUrl && URL.revokeObjectURL(it.previewUrl));
+        setImagePages([]);
+        setImageDocTitle('');
+        setUploadMode('files');
+      }
+    } catch (err) {
+      setError(err.message || 'Lỗi đọc ảnh tài liệu thành Markdown.');
+    } finally {
+      setUploadingImages(false);
     }
   };
 
@@ -151,8 +249,7 @@ export default function StudioPage() {
     }
   };
 
-  const handlePropose = async (e) => {
-    e.preventDefault();
+  const runPropose = async () => {
     if (selectedDocIds.length === 0) {
       setError('Vui lòng tải lên và chọn ít nhất 1 tài liệu trước khi phân tích.');
       return;
@@ -173,10 +270,20 @@ export default function StudioPage() {
         setOverrideCount(String(rec.questionCount));
       }
     } catch (err) {
-      setError(err.message || 'Lỗi khi hệ thống AI đề xuất bộ đề.');
+      if (isSystemBusyError(err) || isWalletError(err)) {
+        lastRetryFnRef.current = runPropose;
+        setErrorPopup({ open: true, ...buildPopupErrorPayload(err, 'Hệ thống đang bận') });
+      } else {
+        setError(err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.');
+      }
     } finally {
       setProposing(false);
     }
+  };
+
+  const handlePropose = async (e) => {
+    e?.preventDefault?.();
+    await runPropose();
   };
 
   const handleGenerateQuiz = async () => {
@@ -188,11 +295,17 @@ export default function StudioPage() {
         proposalId: proposalData.proposalId,
         selectedKey,
         questionCount: overrideCount ? Number(overrideCount) : undefined,
+        prompt: prompt.trim() || undefined,
         extraPrompt: extraPrompt || undefined
       });
       navigate(`/quizzes/${res.quiz.id}/edit`);
     } catch (err) {
-      setError(err.message || 'Không thể sinh bộ đề chi tiết.');
+      if (isSystemBusyError(err) || isWalletError(err)) {
+        lastRetryFnRef.current = handleGenerateQuiz;
+        setErrorPopup({ open: true, ...buildPopupErrorPayload(err, 'Hệ thống đang bận') });
+      } else {
+        setError(err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.');
+      }
     } finally {
       setGenerating(false);
     }
@@ -264,7 +377,71 @@ export default function StudioPage() {
               </span>
             </div>
 
-            {/* Dropzone */}
+            {/* Chuyển đổi nhanh File tài liệu ↔ Ảnh chụp tài liệu */}
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100">
+              <button
+                type="button"
+                onClick={() => setUploadMode('files')}
+                className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  uploadMode === 'files'
+                    ? 'bg-white text-[#0F2429] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5 text-[#008080]" />
+                File tài liệu
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadMode('images')}
+                className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  uploadMode === 'images'
+                    ? 'bg-white text-[#0F2429] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-[#EF8823]" />
+                Ảnh chụp (→ Markdown)
+              </button>
+            </div>
+
+            {uploadMode === 'images' ? (
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                <input
+                  type="text"
+                  value={imageDocTitle}
+                  onChange={(e) => setImageDocTitle(e.target.value)}
+                  placeholder="Tên tài liệu (tùy chọn, VD: Chương 3 Vật lí 11)..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#008080]"
+                />
+                <ImagePagePreparer
+                  items={imagePages}
+                  onChange={setImagePages}
+                  disabled={uploadingImages}
+                  title="Chọn ảnh chụp trang sách / tài liệu"
+                  subtitle="Tối đa 100 trang (.jpg, .jpeg, .png, .webp). Kéo thả đổi thứ tự, xoay 90° hoặc Ctrl+V."
+                />
+                <button
+                  type="button"
+                  disabled={uploadingImages || imagePages.length === 0}
+                  onClick={handleUploadImageDocument}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {uploadingImages ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      AI đang đọc {imagePages.length} trang ảnh &amp; tóm tắt Markdown...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4 text-[#EF8823]" />
+                      Đọc {imagePages.length || ''} trang ảnh &amp; tạo Markdown
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+            /* Dropzone */
             <div
               onClick={() => fileInputRef.current?.click()}
               onDragOver={(e) => e.preventDefault()}
@@ -278,7 +455,7 @@ export default function StudioPage() {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pptx,.pdf,.docx,.xlsx,.xls,.csv,.md,.txt"
+                accept=".pptx,.pdf,.docx,.xlsx,.xls,.csv,.md,.txt,.jpg,.jpeg,.png,.webp"
                 onChange={(e) => handleFilesSelected(e.target.files)}
                 className="hidden"
               />
@@ -291,11 +468,31 @@ export default function StudioPage() {
                     </div>
                   </div>
                   <div className="text-sm font-black ai-shimmer-text">
-                    Đang tải lên &amp; trích xuất cấu trúc tài liệu...
+                    {uploadProgress
+                      ? uploadProgress.phase === 'uploading'
+                        ? `Đang tải lên (${uploadProgress.percent}%) — mảnh ${uploadProgress.chunkIndex}/${uploadProgress.totalChunks}...`
+                        : uploadProgress.phase === 'assembling'
+                          ? 'Đang ghép nối tệp lớn trên máy chủ...'
+                          : 'Đang trích xuất cấu trúc tài liệu...'
+                      : 'Đang tải lên & trích xuất cấu trúc tài liệu...'}
                   </div>
-                  <div className="w-44 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                    <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-80" />
-                  </div>
+                  {uploadProgress ? (
+                    <div className="w-full max-w-xs space-y-1.5">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#DCE7E7]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#008080] to-[#0D9488] transition-[width] duration-200"
+                          style={{ width: `${uploadProgress.percent}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] font-semibold text-[#475E64]">
+                        {formatFileSize(uploadProgress.loadedBytes)} / {formatFileSize(uploadProgress.totalBytes)}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="w-44 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
+                      <div className="h-full w-full bg-gradient-to-r from-[#008080] via-[#0D9488] to-[#2DD4BF] opacity-80" />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -304,11 +501,12 @@ export default function StudioPage() {
                     Kéo thả hoặc bấm để chọn tệp
                   </div>
                   <div className="text-xs text-slate-500">
-                    Hỗ trợ PowerPoint (.pptx), PDF (.pdf), Word (.docx), Excel (.xlsx) — tối đa 100MB/tệp
+                    Hỗ trợ PowerPoint (.pptx), PDF (.pdf), Word (.docx), Excel (.xlsx), Ảnh (.jpg, .png, .webp) — tối đa {MAX_DOCUMENT_UPLOAD_MB}MB/tệp
                   </div>
                 </>
               )}
             </div>
+            )}
 
             {/* Document List */}
             <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
@@ -508,7 +706,7 @@ export default function StudioPage() {
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1.5 max-w-3xl">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-7 h-7 rounded-full bg-[#00B050] text-white text-xs font-black flex items-center justify-center">
+                  <span className="w-7 h-7 rounded-full bg-[#008080] text-white text-xs font-black flex items-center justify-center">
                     3
                   </span>
                   <h2 className="text-xl font-black text-slate-900">
@@ -517,9 +715,6 @@ export default function StudioPage() {
                 </div>
                 <p className="text-sm text-slate-600 pl-9">{proposalData.documentOverview}</p>
               </div>
-              <span className="px-3 py-1 rounded-full bg-slate-100 text-xs font-bold text-slate-600">
-                Model: {proposalData.modelUsed}
-              </span>
             </div>
 
             {/* Proposal Cards */}
@@ -718,6 +913,37 @@ export default function StudioPage() {
           </div>
         </div>
       )}
+      <WalletTopupModal
+        open={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+        onPaidSuccess={() => {
+          window.dispatchEvent(new Event('wallet:updated'));
+          setWalletModalOpen(false);
+        }}
+      />
+
+      <ExamErrorModal
+        open={errorPopup.open}
+        title={errorPopup.title}
+        message={errorPopup.message}
+        walletNote={errorPopup.walletNote}
+        isWallet={errorPopup.isWallet}
+        countdownSec={errorPopup.countdownSec}
+        onOpenWallet={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          setWalletModalOpen(true);
+        }}
+        onRetry={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          if (typeof lastRetryFnRef.current === 'function') {
+            lastRetryFnRef.current();
+          }
+        }}
+        onCancel={() => {
+          setErrorPopup((prev) => ({ ...prev, open: false }));
+          setError('');
+        }}
+      />
     </AppShell>
   );
 }
