@@ -129,11 +129,11 @@ export default function Navbar() {
   const linkClass = (path, mobile = false) => {
     const active = isActive(location, path);
     return [
-      'ui-motion inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] font-semibold',
+      'ui-motion inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px]',
       mobile ? 'w-full px-3.5 py-3 text-sm' : 'px-3 py-2 text-[13px]',
       active
-        ? 'bg-[#008080] text-white shadow-xs'
-        : 'text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]'
+        ? 'bg-[#008080] text-white font-semibold shadow-xs'
+        : 'text-[#475E64] font-medium hover:bg-[#F0F9F8] hover:text-[#0F2429]'
     ].join(' ');
   };
 
@@ -152,10 +152,10 @@ export default function Navbar() {
             className="h-9 w-9 shrink-0 rounded-[10px] object-contain ring-1 ring-[#DCE7E7] transition-transform group-hover:scale-105"
           />
           <span className="leading-tight">
-            <span className="block text-[15px] font-extrabold tracking-tight text-[#0F2429]">
+            <span className="block font-heading text-[15px] font-semibold tracking-tight text-[#0F2429]">
               AI Quiz <span className="text-[#008080]">Studio Pro</span>
             </span>
-            <span className="hidden text-[11px] font-medium text-[#647A80] 2xl:block">
+            <span className="hidden text-[11px] font-normal text-[#647A80] 2xl:block">
               AI Exam Proposal &amp; Live Arena
             </span>
           </span>
@@ -171,7 +171,7 @@ export default function Navbar() {
                 className={linkClass(path)}
                 aria-current={isActive(location, path) ? 'page' : undefined}
               >
-                <Icon className="h-4 w-4 shrink-0" />
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                 <span>{label}</span>
               </Link>
             ))}
@@ -183,13 +183,13 @@ export default function Navbar() {
                 aria-haspopup="menu"
                 aria-expanded={schoolMenuOpen}
                 onClick={() => setSchoolMenuOpen((v) => !v)}
-                className={`ui-motion inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 py-2 text-[13px] font-semibold ${
+                className={`ui-motion inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 py-2 text-[13px] ${
                   isSchoolStudioActive || schoolMenuOpen
-                    ? 'bg-[#008080] text-white shadow-xs'
-                    : 'text-[#475E64] hover:bg-[#F0F9F8] hover:text-[#0F2429]'
+                    ? 'bg-[#008080] text-white font-semibold shadow-xs'
+                    : 'text-[#475E64] font-medium hover:bg-[#F0F9F8] hover:text-[#0F2429]'
                 }`}
               >
-                <BookOpen className="h-4 w-4 shrink-0" />
+                <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                 <span>Soạn đề</span>
                 <ChevronDown className={`h-3.5 w-3.5 transition-transform ${schoolMenuOpen ? 'rotate-180' : ''}`} />
               </button>
@@ -276,18 +276,18 @@ export default function Navbar() {
                 type="button"
                 onClick={() => setShowWalletModal(true)}
                 title="Mở Ví & Nạp tiền qua VietQR / SePay"
-                className="ui-motion inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#C6E2E0] bg-[#F0F9F8] px-3 text-xs font-bold text-[#064E4E] hover:border-[#008080]/45 hover:bg-[#E6F4F3]"
+                className="balance-badge tabular-num ui-motion inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#C6E2E0] bg-[#F0F9F8] px-3 text-xs font-semibold text-[#064E4E] hover:border-[#008080]/45 hover:bg-[#E6F4F3]"
               >
-                <Wallet className="h-4 w-4 shrink-0 text-[#008080]" />
+                <Wallet className="h-4 w-4 shrink-0 text-[#008080]" strokeWidth={1.75} />
                 <span>{Number(walletBalance || 0).toLocaleString('vi-VN')}đ</span>
               </button>
 
               <Link
                 to="/account?tab=library"
-                className={`ui-motion hidden min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-xs font-bold lg:inline-flex ${
+                className={`ui-motion hidden min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-xs lg:inline-flex ${
                   isActive(location, '/account')
-                    ? 'border-[#008080] bg-[#008080] text-white shadow-xs'
-                    : 'border-[#DCE7E7] bg-white text-[#0F2429] hover:border-[#008080]/45 hover:bg-[#F0F9F8]'
+                    ? 'border-[#008080] bg-[#008080] text-white font-semibold shadow-xs'
+                    : 'border-[#DCE7E7] bg-white text-[#0F2429] font-medium hover:border-[#008080]/45 hover:bg-[#F0F9F8]'
                 }`}
                 aria-current={isActive(location, '/account') ? 'page' : undefined}
                 title="Tài khoản & Thư viện của tôi (file .docx 24h)"

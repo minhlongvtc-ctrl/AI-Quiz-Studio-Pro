@@ -157,7 +157,7 @@ export default function VietnameseExamA4Sheet({
       {/* TAB 1: ĐỀ HỌC SINH A4 */}
       {activeTab === 'student' && (
         <div
-          className="bg-white rounded-2xl border border-slate-300 shadow-md p-6 sm:p-10 text-slate-900 max-w-[820px] mx-auto"
+          className="exam-paper exam-print-preview bg-white rounded-2xl border border-slate-300 shadow-md p-6 sm:p-10 text-slate-900 max-w-[820px] mx-auto"
           style={{ fontFamily: '"Times New Roman", Times, serif' }}
         >
           {/* Header 2 cột */}

@@ -336,10 +336,10 @@ export default function AccountPage() {
                             <FileText className="w-5 h-5" />
                           </div>
                           <div className="min-w-0 space-y-1">
-                            <h3 className="text-base font-black text-slate-900 break-words">
+                            <h3 className="text-base font-semibold text-slate-900 break-words">
                               {file.title}
                             </h3>
-                            <div className="text-xs font-mono text-slate-500 truncate">
+                            <div className="text-xs text-slate-500 truncate">
                               {file.fileName}
                             </div>
                             <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] font-bold">
@@ -400,7 +400,7 @@ export default function AccountPage() {
                               <Clock className="w-3 h-3" />
                               {visual.label}
                             </span>
-                            <span className={`font-black font-mono text-sm ${visual.textClass}`}>
+                            <span className={`font-semibold tabular-num text-sm ${visual.textClass}`}>
                               Còn {formatCountdown(file.remainingMs)}
                             </span>
                           </div>

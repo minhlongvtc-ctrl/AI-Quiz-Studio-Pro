@@ -115,7 +115,7 @@ export default function SecondaryExamA4Sheet({
 
       {/* A4 Printable Sheet (Mục 5.2: Times New Roman 12pt / 16px, giãn dòng 1.35) */}
       <div
-        className="secondary-print-area mx-auto w-full max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-6 text-[16px] leading-[1.35] text-slate-900 shadow-[var(--shadow-panel)] sm:p-10 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+        className="exam-paper exam-print-preview secondary-print-area mx-auto w-full max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-6 text-[16px] leading-[1.35] text-slate-900 shadow-[var(--shadow-panel)] sm:p-10 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
         style={{ fontFamily: "'Times New Roman', Times, serif" }}
       >
         {/* VIEW 1: ĐỀ HỌC SINH */}

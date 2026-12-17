@@ -439,7 +439,7 @@ export default function HomeLandingPage() {
                     placeholder="Có mã phòng? Nhập nhanh (VD: K7M9P2)"
                     maxLength={10}
                     aria-label="Nhập mã phòng thi nhanh"
-                    className="w-full bg-transparent py-1.5 text-xs font-mono font-bold uppercase text-[#0F2429] placeholder:font-sans placeholder:font-medium placeholder:normal-case placeholder:text-[#647A80] focus:outline-none sm:text-sm"
+                    className="w-full bg-transparent py-1.5 text-xs tabular-num font-semibold tracking-wide uppercase text-[#0F2429] placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[#647A80] focus:outline-none sm:text-sm"
                   />
                 </div>
                 <button

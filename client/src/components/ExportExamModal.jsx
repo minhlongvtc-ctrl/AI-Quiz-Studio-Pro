@@ -293,11 +293,11 @@ export default function ExportExamModal({ quiz, onClose }) {
                   max={30}
                   value={variantCount}
                   onChange={(e) => setVariantCount(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm font-black text-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]"
+                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm tabular-num font-semibold text-[#008080] focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-extrabold text-[#0F2429] mb-1">
+                <label className="block text-[13.5px] font-medium text-slate-700 mb-1">
                   Mã đề bắt đầu (VD: 101, 201...)
                 </label>
                 <input
@@ -307,12 +307,12 @@ export default function ExportExamModal({ quiz, onClose }) {
                   max={9900}
                   value={startCode}
                   onChange={(e) => setStartCode(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
+                  className="w-full px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-sm tabular-num font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008080]"
                 />
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeAnswerKey}

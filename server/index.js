@@ -23,6 +23,7 @@ const adminSecurityRoutes = require('./routes/adminSecurity.routes');
 const adminRoutes = require('./routes/admin.routes');
 const imageExamsRoutes = require('./routes/imageExams.routes');
 const createAnimationSettingsRouter = require('./routes/animationSettings.routes');
+const createTypographySettingsRouter = require('./routes/typographySettings.routes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -86,6 +87,7 @@ app.use('/api/secondary-exams', secondaryExamsRoutes);
 app.use('/api/highschool-exams', highschoolExamsRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api', createAnimationSettingsRouter(db, requireAdmin));
+app.use('/api', createTypographySettingsRouter(db, requireAdmin));
 app.use('/api/admin/security', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/image-exams', imageExamsRoutes);

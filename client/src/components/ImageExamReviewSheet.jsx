@@ -364,7 +364,7 @@ export default function ImageExamReviewSheet({
       </div>
 
       {/* A4 Web Preview & Interactive Confirm Sheet */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-md p-6 sm:p-10 mx-auto max-w-[920px] font-serif text-slate-900">
+      <div className="exam-paper exam-print-preview bg-white rounded-3xl border border-slate-200 shadow-md p-6 sm:p-10 mx-auto max-w-[920px] font-serif text-slate-900">
         {/* Header 2 cột kiểu Việt Nam */}
         {ast.header && (
           <div className="mb-5 pb-4 border-b border-slate-200">
@@ -598,10 +598,10 @@ export default function ImageExamReviewSheet({
                         onChange={(e) =>
                           updateBlock(block.id, (q) => ({ ...q, stemMarkdown: e.target.value }))
                         }
-                        className="w-full p-2 rounded-xl border border-slate-300 font-mono text-xs"
+                        className="w-full p-2 rounded-xl border border-slate-300 text-xs font-normal"
                       />
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="font-bold text-slate-600">Đáp án đúng:</label>
+                        <label className="font-medium text-slate-600">Đáp án đúng:</label>
                         <input
                           type="text"
                           value={Array.isArray(block.correctAnswer) ? block.correctAnswer.join(', ') : String(block.correctAnswer || '')}
@@ -613,9 +613,9 @@ export default function ImageExamReviewSheet({
                               aiInferred: false
                             }))
                           }
-                          className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold w-36"
+                          className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-medium tabular-num w-36"
                         />
-                        <label className="font-bold text-slate-600">Bố cục đáp án:</label>
+                        <label className="font-medium text-slate-600">Bố cục đáp án:</label>
                         <select
                           value={block.optionsLayout || 'grid_2x2'}
                           onChange={(e) =>

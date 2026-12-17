@@ -132,7 +132,7 @@ export default function MathExamA4Sheet({
       {/* TAB 1: A4 STUDENT EXAM */}
       {activeTab === 'student' && (
         <div
-          className="bg-white rounded-2xl border border-slate-300 shadow-md p-6 sm:p-10 text-slate-900 max-w-[820px] mx-auto"
+          className="exam-paper exam-print-preview bg-white rounded-2xl border border-slate-300 shadow-md p-6 sm:p-10 text-slate-900 max-w-[820px] mx-auto"
           style={{ fontFamily: '"Times New Roman", Times, serif' }}
         >
           {/* Header 2 cột */}

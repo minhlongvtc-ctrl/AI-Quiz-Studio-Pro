@@ -1,5 +1,6 @@
 :root {
-  --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: var(--font-app-body, "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  --font-heading: var(--font-app-heading, "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 
   /* Core Teal (Xanh cổ vịt #008080) & Refined Neutral System */
   --color-ink: #0f2429;

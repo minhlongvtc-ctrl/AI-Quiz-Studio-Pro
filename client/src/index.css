@@ -1,6 +1,12 @@
 @import "tailwindcss";
+@import "./styles/typography.css";
 @import "./styles/tokens.css";
 @import "./styles/motion.css";
+
+@theme inline {
+  --font-sans: var(--font-app-body);
+  --font-heading: var(--font-app-heading);
+}
 
 @layer base {
   html {
@@ -8,7 +14,7 @@
   }
 
   body {
-    font-family: var(--font-sans);
+    font-family: var(--font-app-body);
     color: var(--color-ink);
     background: var(--color-canvas);
     text-rendering: optimizeLegibility;

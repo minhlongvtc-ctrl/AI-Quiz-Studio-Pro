@@ -131,7 +131,7 @@ export default function ExamErrorModal({
                   <Clock className="h-3.5 w-3.5 text-[#008080]" />
                   {isCoolingDown ? 'Tự động sẵn sàng thử lại sau:' : 'Đã sẵn sàng thử lại!'}
                 </span>
-                <span className="font-mono text-sm font-extrabold text-[#008080]">
+                <span className="tabular-num text-sm font-semibold text-[#008080]">
                   {isCoolingDown ? `${secondsLeft}s` : '0s'}
                 </span>
               </div>
