@@ -1,6 +1,6 @@
 const express = require('express');
 const { z } = require('zod');
-const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { query, queryOne, queryAll, withTransaction, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/security');
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
@@ -135,24 +135,36 @@ router.get('/meta', (_req, res) => {
 /**
  * GET /api/highschool-exams — Danh sách bộ đề THPT đã lưu (Tenant-isolated)
  */
-router.get('/', requireAuth, (req, res) => {
-  const rows = db
-    .prepare('SELECT * FROM highschool_exam_sets WHERE user_id = ? ORDER BY updated_at DESC')
-    .all(req.user.id);
-  return sendPrivateWithEtag(req, res, { ok: true, sets: rows.map(formatSetSummary) }, 20);
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const rows = await queryAll(
+      'SELECT * FROM highschool_exam_sets WHERE user_id = $1 ORDER BY updated_at DESC',
+      [req.user.id]
+    );
+    return sendPrivateWithEtag(req, res, { ok: true, sets: rows.map(formatSetSummary) }, 20);
+  } catch (err) {
+    console.error('List highschool exams error:', err);
+    return res.status(500).json({ error: 'Không thể tải danh sách bộ đề THPT.', requestId: req.requestId });
+  }
 });
 
 /**
  * GET /api/highschool-exams/:id — Chi tiết 1 bộ đề THPT (Tenant-isolated)
  */
-router.get('/:id', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
+router.get('/:id', requireAuth, async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
+    }
+    return sendPrivateWithEtag(req, res, { ok: true, set: formatSetDetail(row) }, 20);
+  } catch (err) {
+    console.error('Get highschool exam error:', err);
+    return res.status(500).json({ error: 'Không thể tải chi tiết bộ đề THPT.', requestId: req.requestId });
   }
-  return sendPrivateWithEtag(req, res, { ok: true, set: formatSetDetail(row) }, 20);
 });
 
 /**
@@ -176,34 +188,39 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
   const { matrix, specification } = buildHighSchoolMatrixAndSpec(policy);
 
   let usedFreeTrial = false;
-  if (input.count === 1) {
-    const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
-    usedFreeTrial = trialRes.consumed;
-  }
-  const requiredCost = billing.calculateExamPackCost(input.count, { useFreeTrial: usedFreeTrial });
   let chargedAmount = 0;
-
-  if (requiredCost > 0) {
-    try {
-      billing.chargeWalletAtomic(req.user.id, requiredCost, {
-        referenceType: 'highschool_exam_generate',
-        referenceId: '',
-        note: `Tạo bộ ${input.count} đề THPT ${policy.shortName} Lớp ${policy.grade}`
-      });
-      chargedAmount = requiredCost;
-    } catch (billErr) {
-      if (billErr.code === 'INSUFFICIENT_BALANCE') {
-        return res.status(402).json({
-          error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để tạo bộ ${input.count} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-          code: 'INSUFFICIENT_BALANCE',
-          requiredAmount: requiredCost,
-          currentBalance: billErr.currentBalance,
-          shortfall: billErr.shortfall,
-          requestId: req.requestId
-        });
-      }
-      return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
+  try {
+    if (input.count === 1) {
+      const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
+      usedFreeTrial = trialRes.consumed;
     }
+    const requiredCost = billing.calculateExamPackCost(input.count, { useFreeTrial: usedFreeTrial });
+
+    if (requiredCost > 0) {
+      try {
+        await billing.chargeWalletAtomic(req.user.id, requiredCost, {
+          referenceType: 'highschool_exam_generate',
+          referenceId: '',
+          note: `Tạo bộ ${input.count} đề THPT ${policy.shortName} Lớp ${policy.grade}`
+        });
+        chargedAmount = requiredCost;
+      } catch (billErr) {
+        if (billErr.code === 'INSUFFICIENT_BALANCE') {
+          return res.status(402).json({
+            error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để tạo bộ ${input.count} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+            code: 'INSUFFICIENT_BALANCE',
+            requiredAmount: requiredCost,
+            currentBalance: billErr.currentBalance,
+            shortfall: billErr.shortfall,
+            requestId: req.requestId
+          });
+        }
+        return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
+      }
+    }
+  } catch (preErr) {
+    console.error(`[${req.requestId}] HighSchool pre-billing error:`, preErr.message);
+    return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
   }
 
   try {
@@ -222,38 +239,41 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
     const now = new Date().toISOString();
     const title = `Đề ${policy.shortName} Lớp ${policy.grade} — ${policy.termLabel} (${genRes.exams.length} đề)`;
 
-    db.prepare(
+    await query(
       `INSERT INTO highschool_exam_sets (
         id, user_id, subject, grade, term, exam_mode, orientation, duration_minutes,
         school_name, academic_year, title, prompt_used,
         matrix_json, spec_json, exams_json, exam_count, tokens_used,
         schema_version, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-    ).run(
-      id,
-      req.user.id,
-      policy.subject,
-      policy.grade,
-      policy.term,
-      policy.examMode,
-      policy.orientation,
-      policy.durationMinutes,
-      input.schoolName,
-      input.academicYear,
-      title,
-      input.prompt,
-      JSON.stringify(matrix),
-      JSON.stringify(specification),
-      JSON.stringify(genRes.exams),
-      genRes.exams.length,
-      genRes.tokensUsed,
-      now,
-      now
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1, $18, $19)`,
+      [
+        id,
+        req.user.id,
+        policy.subject,
+        policy.grade,
+        policy.term,
+        policy.examMode,
+        policy.orientation,
+        policy.durationMinutes,
+        input.schoolName,
+        input.academicYear,
+        title,
+        input.prompt,
+        JSON.stringify(matrix),
+        JSON.stringify(specification),
+        JSON.stringify(genRes.exams),
+        genRes.exams.length,
+        genRes.tokensUsed,
+        now,
+        now
+      ]
     );
 
-    const savedRow = db
-      .prepare('SELECT * FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-      .get(id, req.user.id);
+    const [savedRow, freeTrials, walletBalance] = await Promise.all([
+      queryOne('SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2', [id, req.user.id]),
+      billing.getUserFreeTrialInfo(req.user.id),
+      billing.getUserWalletBalance(req.user.id)
+    ]);
 
     return res.status(201).json({
       ok: true,
@@ -261,20 +281,20 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
       warnings: genRes.warnings || [],
       chargedAmount,
       usedFreeTrial,
-      freeTrials: billing.getUserFreeTrialInfo(req.user.id),
-      walletBalance: billing.getUserWalletBalance(req.user.id)
+      freeTrials,
+      walletBalance
     });
   } catch (err) {
     if (usedFreeTrial) {
       try {
-        billing.restoreFreeTrialAtomic(req.user.id);
+        await billing.restoreFreeTrialAtomic(req.user.id);
       } catch {
         // ignore
       }
     }
     if (chargedAmount > 0) {
       try {
-        billing.refundWalletAtomic(req.user.id, chargedAmount, {
+        await billing.refundWalletAtomic(req.user.id, chargedAmount, {
           referenceType: 'highschool_exam_refund',
           referenceId: '',
           note: `Hoàn tiền tự động 100% do lỗi sinh đề THPT ${policy.shortName} Lớp ${policy.grade}`
@@ -296,9 +316,16 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
  * POST /api/highschool-exams/:id/reroll-question — Đổi riêng 1 câu hỏi THPT (1.000đ/lượt)
  */
 router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
+  let row;
+  try {
+    row = await queryOne(
+      'SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+  } catch (err) {
+    console.error(`[${req.requestId}] HighSchool reroll load error:`, err.message);
+    return res.status(500).json({ error: 'Không thể tải bộ đề THPT.', requestId: req.requestId });
+  }
   if (!row) {
     return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
   }
@@ -320,7 +347,7 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
   let chargedAmount = 0;
   if (rerollCost > 0) {
     try {
-      billing.chargeWalletAtomic(req.user.id, rerollCost, {
+      await billing.chargeWalletAtomic(req.user.id, rerollCost, {
         referenceType: 'highschool_reroll',
         referenceId: row.id,
         note: `Đổi 1 câu THPT ${row.subject} Lớp ${row.grade} (${section} #${questionIndex + 1})`
@@ -367,25 +394,27 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
     exams[examIndex] = validation.exam;
 
     const now = new Date().toISOString();
-    db.prepare(
-      'UPDATE highschool_exam_sets SET exams_json = ?, tokens_used = tokens_used + ?, updated_at = ? WHERE id = ? AND user_id = ?'
-    ).run(JSON.stringify(exams), rerollRes.tokensUsed, now, row.id, req.user.id);
+    await query(
+      'UPDATE highschool_exam_sets SET exams_json = $1, tokens_used = COALESCE(tokens_used, 0) + $2, updated_at = $3 WHERE id = $4 AND user_id = $5',
+      [JSON.stringify(exams), rerollRes.tokensUsed, now, row.id, req.user.id]
+    );
 
-    const updated = db
-      .prepare('SELECT * FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-      .get(row.id, req.user.id);
+    const [updated, walletBalance] = await Promise.all([
+      queryOne('SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2', [row.id, req.user.id]),
+      billing.getUserWalletBalance(req.user.id)
+    ]);
 
     return res.json({
       ok: true,
       set: formatSetDetail(updated),
       warnings: validation.warnings || [],
       chargedAmount,
-      walletBalance: billing.getUserWalletBalance(req.user.id)
+      walletBalance
     });
   } catch (err) {
     if (chargedAmount > 0) {
       try {
-        billing.refundWalletAtomic(req.user.id, chargedAmount, {
+        await billing.refundWalletAtomic(req.user.id, chargedAmount, {
           referenceType: 'highschool_reroll_refund',
           referenceId: row.id,
           note: `Hoàn tiền tự động 100% do lỗi đổi câu THPT ${row.subject} Lớp ${row.grade}`
@@ -406,19 +435,20 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
  * POST /api/highschool-exams/:id/export — Xuất file .docx / .zip chuẩn A4 THPT (Word OMML native)
  */
 router.post('/:id/export', requireAuth, exportRateLimit, async (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
-  }
-
-  const parsed = ExportBodySchema.safeParse(req.body || {});
-  if (!parsed.success) {
-    return res.status(400).json({ error: 'Tuỳ chọn xuất file không hợp lệ.', requestId: req.requestId });
-  }
-
   try {
+    const row = await queryOne(
+      'SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
+    }
+
+    const parsed = ExportBodySchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Tuỳ chọn xuất file không hợp lệ.', requestId: req.requestId });
+    }
+
     const detail = formatSetDetail(row);
     const { includeAnswers, includeMatrix, examIndex } = parsed.data;
     const examsToExport =
@@ -467,97 +497,111 @@ router.post('/:id/export', requireAuth, exportRateLimit, async (req, res) => {
 /**
  * POST /api/highschool-exams/:id/convert-to-quiz — Chuyển Phần I (MCQ) sang Phòng thi QR chống gian lận
  */
-router.post('/:id/convert-to-quiz', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
-  }
-
-  const detail = formatSetDetail(row);
-  const examIdx = Math.max(0, Math.min(detail.exams.length - 1, Number(req.body?.examIndex) || 0));
-  const exam = detail.exams[examIdx];
-  const mcqs = exam?.mcq4 || [];
-
-  if (mcqs.length === 0) {
-    return res.status(400).json({
-      error: 'Đề này không có câu Trắc nghiệm nhiều lựa chọn (Phần I) để chuyển sang phòng thi QR.',
-      requestId: req.requestId
-    });
-  }
-
-  const quizId = newId('quiz');
-  const now = new Date().toISOString();
-  const questions = mcqs.map((q, idx) => ({
-    id: newId('q'),
-    orderIndex: idx,
-    section: q.topic || detail.subjectName,
-    difficulty: q.level === 'apply' ? 'hard' : q.level === 'understand' ? 'medium' : 'easy',
-    timeLimitSec: q.level === 'apply' ? 45 : q.level === 'understand' ? 30 : 20,
-    revealDurationSec: 5,
-    questionText: q.stem,
-    options: normalizeQuestionOptions(q.options, q.correctIndex),
-    correctIndex: q.correctIndex,
-    explanation: q.explanation || ''
-  }));
-
-  const estSec = computeEstimatedDuration(questions);
-
-  db.prepare(
-    `INSERT INTO quiz_sets (
-      id, user_id, title, description, goal_type, total_questions,
-      estimated_duration_sec, status, is_template, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'assessment', ?, ?, 'ready', 0, ?, ?)`
-  ).run(
-    quizId,
-    req.user.id,
-    `${detail.title} — Mã đề ${exam.examCode || 101 + examIdx} (Thi QR)`,
-    `Chuyển đổi từ Đề THPT ${detail.subjectName} Lớp ${detail.grade} (${detail.regulations.join(', ')})`,
-    questions.length,
-    estSec,
-    now,
-    now
-  );
-
-  const insertQ = db.prepare(
-    `INSERT INTO questions (
-      id, quiz_set_id, order_index, section, source_ref, difficulty,
-      time_limit_sec, reveal_duration_sec, question_text, options_json,
-      correct_index, explanation
-    ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  for (const q of questions) {
-    insertQ.run(
-      q.id,
-      quizId,
-      q.orderIndex,
-      q.section,
-      q.difficulty,
-      q.timeLimitSec,
-      q.revealDurationSec,
-      q.questionText,
-      JSON.stringify(q.options),
-      q.correctIndex,
-      q.explanation
+router.post('/:id/convert-to-quiz', requireAuth, async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
     );
-  }
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT này.', requestId: req.requestId });
+    }
 
-  return res.status(201).json({ ok: true, quizId, totalQuestions: questions.length });
+    const detail = formatSetDetail(row);
+    const examIdx = Math.max(0, Math.min(detail.exams.length - 1, Number(req.body?.examIndex) || 0));
+    const exam = detail.exams[examIdx];
+    const mcqs = exam?.mcq4 || [];
+
+    if (mcqs.length === 0) {
+      return res.status(400).json({
+        error: 'Đề này không có câu Trắc nghiệm nhiều lựa chọn (Phần I) để chuyển sang phòng thi QR.',
+        requestId: req.requestId
+      });
+    }
+
+    const quizId = newId('quiz');
+    const now = new Date().toISOString();
+    const questions = mcqs.map((q, idx) => ({
+      id: newId('q'),
+      orderIndex: idx,
+      section: q.topic || detail.subjectName,
+      difficulty: q.level === 'apply' ? 'hard' : q.level === 'understand' ? 'medium' : 'easy',
+      timeLimitSec: q.level === 'apply' ? 45 : q.level === 'understand' ? 30 : 20,
+      revealDurationSec: 5,
+      questionText: q.stem,
+      options: normalizeQuestionOptions(q.options, q.correctIndex),
+      correctIndex: q.correctIndex,
+      explanation: q.explanation || ''
+    }));
+
+    const estSec = computeEstimatedDuration(questions);
+
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO quiz_sets (
+          id, user_id, title, description, goal_type, total_questions,
+          estimated_duration_sec, status, is_template, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, 'assessment', $5, $6, 'ready', 0, $7, $8)`,
+        [
+          quizId,
+          req.user.id,
+          `${detail.title} — Mã đề ${exam.examCode || 101 + examIdx} (Thi QR)`,
+          `Chuyển đổi từ Đề THPT ${detail.subjectName} Lớp ${detail.grade} (${detail.regulations.join(', ')})`,
+          questions.length,
+          estSec,
+          now,
+          now
+        ]
+      );
+
+      for (const q of questions) {
+        await tx.query(
+          `INSERT INTO questions (
+            id, quiz_set_id, order_index, section, source_ref, difficulty,
+            time_limit_sec, reveal_duration_sec, question_text, options_json,
+            correct_index, explanation
+          ) VALUES ($1, $2, $3, $4, '', $5, $6, $7, $8, $9, $10, $11)`,
+          [
+            q.id,
+            quizId,
+            q.orderIndex,
+            q.section,
+            q.difficulty,
+            q.timeLimitSec,
+            q.revealDurationSec,
+            q.questionText,
+            JSON.stringify(q.options),
+            q.correctIndex,
+            q.explanation
+          ]
+        );
+      }
+    });
+
+    return res.status(201).json({ ok: true, quizId, totalQuestions: questions.length });
+  } catch (err) {
+    console.error(`[${req.requestId}] HighSchool convert-to-quiz error:`, err.message);
+    return res.status(500).json({ error: 'Không thể chuyển sang phòng thi QR.', requestId: req.requestId });
+  }
 });
 
 /**
  * DELETE /api/highschool-exams/:id — Xóa bộ đề THPT (Tenant-isolated)
  */
-router.delete('/:id', requireAuth, (req, res) => {
-  const result = db
-    .prepare('DELETE FROM highschool_exam_sets WHERE id = ? AND user_id = ?')
-    .run(req.params.id, req.user.id);
-  if (result.changes === 0) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT để xóa.', requestId: req.requestId });
+router.delete('/:id', requireAuth, async (req, res) => {
+  try {
+    const result = await query(
+      'DELETE FROM highschool_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề THPT để xóa.', requestId: req.requestId });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error(`[${req.requestId}] HighSchool delete error:`, err.message);
+    return res.status(500).json({ error: 'Không thể xóa bộ đề THPT.', requestId: req.requestId });
   }
-  return res.json({ ok: true });
 });
 
 module.exports = router;

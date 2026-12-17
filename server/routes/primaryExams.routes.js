@@ -1,5 +1,5 @@
 const express = require('express');
-const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { query, queryOne, queryAll, withTransaction, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const { sendPrivateWithEtag } = require('../middleware/privateCache');
 const { getCurriculumProfile } = require('../primary/curriculumMatrix');
@@ -64,22 +64,34 @@ function formatSetDetail(row) {
 /**
  * GET /api/primary-exams — Danh sách bộ đề Tiểu học đã lưu của giáo viên
  */
-router.get('/', requireAuth, (req, res) => {
-  const rows = db
-    .prepare('SELECT * FROM primary_exam_sets WHERE user_id = ? ORDER BY updated_at DESC')
-    .all(req.user.id);
-  return sendPrivateWithEtag(req, res, { ok: true, sets: rows.map(formatSetSummary) }, 20);
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const rows = await queryAll(
+      'SELECT * FROM primary_exam_sets WHERE user_id = $1 ORDER BY updated_at DESC',
+      [req.user.id]
+    );
+    return sendPrivateWithEtag(req, res, { ok: true, sets: rows.map(formatSetSummary) }, 20);
+  } catch (err) {
+    console.error('List primary exams error:', err);
+    return res.status(500).json({ error: 'Không thể tải danh sách bộ đề Tiểu học.' });
+  }
 });
 
 /**
  * GET /api/primary-exams/:id — Chi tiết 1 bộ đề Tiểu học
  */
-router.get('/:id', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học này.' });
-  return sendPrivateWithEtag(req, res, { ok: true, set: formatSetDetail(row) }, 20);
+router.get('/:id', requireAuth, async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT * FROM primary_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học này.' });
+    return sendPrivateWithEtag(req, res, { ok: true, set: formatSetDetail(row) }, 20);
+  } catch (err) {
+    console.error('Get primary exam error:', err);
+    return res.status(500).json({ error: 'Không thể tải chi tiết bộ đề Tiểu học.' });
+  }
 });
 
 /**
@@ -104,7 +116,7 @@ router.post('/generate', requireAuth, async (req, res) => {
     // - 2–10 đề: 5.000đ/đề, tối đa 50.000đ
     let usedFreeTrial = false;
     if (rawCount === 1) {
-      const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+      const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
       usedFreeTrial = trialRes.consumed;
     }
     const requiredCost = billing.calculateExamPackCost(rawCount, { useFreeTrial: usedFreeTrial });
@@ -112,7 +124,7 @@ router.post('/generate', requireAuth, async (req, res) => {
 
     if (requiredCost > 0) {
       try {
-        billing.chargeWalletAtomic(req.user.id, requiredCost, {
+        await billing.chargeWalletAtomic(req.user.id, requiredCost, {
           referenceType: 'primary_exam_generate',
           referenceId: '',
           note: `Tạo bộ ${rawCount} đề ${subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán'} Lớp ${rawGrade}`
@@ -209,17 +221,21 @@ router.post('/generate', requireAuth, async (req, res) => {
       // AI lỗi hoàn toàn -> Tự động hoàn 100% số tiền đã khấu trừ hoặc hoàn lượt dùng thử!
       if (usedFreeTrial) {
         try {
-          billing.restoreFreeTrialAtomic(req.user.id);
+          await billing.restoreFreeTrialAtomic(req.user.id);
         } catch {
           // ignore
         }
       }
       if (chargedAmount > 0) {
-        billing.refundWalletAtomic(req.user.id, chargedAmount, {
-          referenceType: 'primary_exam_generate',
-          referenceId: '',
-          note: `Hoàn tiền tự động 100% do lỗi tạo bộ ${rawCount} đề`
-        });
+        try {
+          await billing.refundWalletAtomic(req.user.id, chargedAmount, {
+            referenceType: 'primary_exam_generate',
+            referenceId: '',
+            note: `Hoàn tiền tự động 100% do lỗi tạo bộ ${rawCount} đề`
+          });
+        } catch {
+          // ignore
+        }
       }
       throw genErr;
     }
@@ -229,7 +245,7 @@ router.post('/generate', requireAuth, async (req, res) => {
       const actualCost = billing.calculateExamPackCost(exams.length);
       const refundDiff = Math.max(0, chargedAmount - actualCost);
       if (refundDiff > 0) {
-        billing.refundWalletAtomic(req.user.id, refundDiff, {
+        await billing.refundWalletAtomic(req.user.id, refundDiff, {
           referenceType: 'primary_exam_generate',
           referenceId: '',
           note: `Hoàn chênh lệch (tạo thành công ${exams.length}/${rawCount} đề)`
@@ -251,42 +267,47 @@ router.post('/generate', requireAuth, async (req, res) => {
     const finalAcademicYear = String(exams[0]?.meta?.academicYear || academicYear || '2026 – 2027').trim();
     const finalDuration = Number(exams[0]?.meta?.durationMinutes || profile.durationMinutes) || 40;
 
-    db.prepare(
+    await query(
       `INSERT INTO primary_exam_sets (
         id, user_id, subject, grade, term, exam_term_code, schema_version,
         title, exam_term, academic_year, duration_minutes, school_name,
         exam_count, exams_json, prompt_used, tokens_used, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      setId,
-      req.user.id,
-      subject,
-      finalGrade,
-      finalTerm,
-      finalTerm,
-      2,
-      title,
-      profile.termLabel,
-      finalAcademicYear,
-      finalDuration,
-      finalSchoolName,
-      exams.length,
-      JSON.stringify(exams),
-      prompt,
-      tokensUsed,
-      now,
-      now
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+      [
+        setId,
+        req.user.id,
+        subject,
+        finalGrade,
+        finalTerm,
+        finalTerm,
+        2,
+        title,
+        profile.termLabel,
+        finalAcademicYear,
+        finalDuration,
+        finalSchoolName,
+        exams.length,
+        JSON.stringify(exams),
+        prompt,
+        tokensUsed,
+        now,
+        now
+      ]
     );
 
-    const saved = db.prepare('SELECT * FROM primary_exam_sets WHERE id = ?').get(setId);
+    const [saved, freeTrials, walletBalance] = await Promise.all([
+      queryOne('SELECT * FROM primary_exam_sets WHERE id = $1', [setId]),
+      billing.getUserFreeTrialInfo(req.user.id),
+      billing.getUserWalletBalance(req.user.id)
+    ]);
     return res.status(201).json({
       ok: true,
       set: formatSetDetail(saved),
       tokensUsed,
       chargedAmount,
       usedFreeTrial,
-      freeTrials: billing.getUserFreeTrialInfo(req.user.id),
-      walletBalance: billing.getUserWalletBalance(req.user.id),
+      freeTrials,
+      walletBalance,
       notes
     });
   } catch (err) {
@@ -302,31 +323,38 @@ router.post('/generate', requireAuth, async (req, res) => {
 /**
  * PUT /api/primary-exams/:id — Lưu chỉnh sửa trực tiếp từ Live A4 Preview
  */
-router.put('/:id', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+router.put('/:id', requireAuth, async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT * FROM primary_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
 
-  const nextTitle = String(req.body?.title || row.title).trim();
-  let nextExams = Array.isArray(req.body?.exams) ? req.body.exams : null;
-  if (!nextExams) {
-    return res.status(400).json({ error: 'Thiếu danh sách exams cần lưu.' });
+    const nextTitle = String(req.body?.title || row.title).trim();
+    let nextExams = Array.isArray(req.body?.exams) ? req.body.exams : null;
+    if (!nextExams) {
+      return res.status(400).json({ error: 'Thiếu danh sách exams cần lưu.' });
+    }
+
+    if (row.subject === 'math') {
+      nextExams = nextExams.map((ex) => validateMathExam(ex).exam);
+    }
+
+    const now = new Date().toISOString();
+    await query(
+      `UPDATE primary_exam_sets
+       SET title = $1, exam_count = $2, exams_json = $3, updated_at = $4
+       WHERE id = $5 AND user_id = $6`,
+      [nextTitle, nextExams.length, JSON.stringify(nextExams), now, row.id, req.user.id]
+    );
+
+    const updated = await queryOne('SELECT * FROM primary_exam_sets WHERE id = $1', [row.id]);
+    return res.json({ ok: true, set: formatSetDetail(updated) });
+  } catch (err) {
+    console.error('Update primary exam error:', err);
+    return res.status(500).json({ error: 'Không thể lưu chỉnh sửa bộ đề Tiểu học.' });
   }
-
-  if (row.subject === 'math') {
-    nextExams = nextExams.map((ex) => validateMathExam(ex).exam);
-  }
-
-  const now = new Date().toISOString();
-  db.prepare(
-    `UPDATE primary_exam_sets
-     SET title = ?, exam_count = ?, exams_json = ?, updated_at = ?
-     WHERE id = ? AND user_id = ?`
-  ).run(nextTitle, nextExams.length, JSON.stringify(nextExams), now, row.id, req.user.id);
-
-  const updated = db.prepare('SELECT * FROM primary_exam_sets WHERE id = ?').get(row.id);
-  return res.json({ ok: true, set: formatSetDetail(updated) });
 });
 
 /**
@@ -338,9 +366,10 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
   req.setTimeout(120000);
   res.setTimeout(120000);
   try {
-    const row = db
-      .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
+    const row = await queryOne(
+      'SELECT * FROM primary_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
     if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
 
     const exams = JSON.parse(row.exams_json || '[]');
@@ -360,7 +389,7 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
     let chargedAmount = 0;
     if (rerollCost > 0) {
       try {
-        billing.chargeWalletAtomic(req.user.id, rerollCost, {
+        await billing.chargeWalletAtomic(req.user.id, rerollCost, {
           referenceType: 'primary_reroll',
           referenceId: row.id,
           note:
@@ -404,7 +433,7 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
     } catch (rerollErr) {
       if (chargedAmount > 0) {
         try {
-          billing.refundWalletAtomic(req.user.id, chargedAmount, {
+          await billing.refundWalletAtomic(req.user.id, chargedAmount, {
             referenceType: 'primary_reroll_refund',
             referenceId: row.id,
             note: `Hoàn tiền tự động 100% do lỗi đổi nội dung ${row.subject}`
@@ -417,19 +446,23 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
     }
 
     const now = new Date().toISOString();
-    db.prepare(
+    await query(
       `UPDATE primary_exam_sets
-       SET exams_json = ?, tokens_used = COALESCE(tokens_used, 0) + ?, updated_at = ?
-       WHERE id = ? AND user_id = ?`
-    ).run(JSON.stringify(exams), tokensAdded, now, row.id, req.user.id);
+       SET exams_json = $1, tokens_used = COALESCE(tokens_used, 0) + $2, updated_at = $3
+       WHERE id = $4 AND user_id = $5`,
+      [JSON.stringify(exams), tokensAdded, now, row.id, req.user.id]
+    );
 
-    const updated = db.prepare('SELECT * FROM primary_exam_sets WHERE id = ?').get(row.id);
+    const [updated, walletBalance] = await Promise.all([
+      queryOne('SELECT * FROM primary_exam_sets WHERE id = $1', [row.id]),
+      billing.getUserWalletBalance(req.user.id)
+    ]);
     return res.json({
       ok: true,
       set: formatSetDetail(updated),
       tokensAdded,
       chargedAmount,
-      walletBalance: billing.getUserWalletBalance(req.user.id)
+      walletBalance
     });
   } catch (err) {
     console.error('Primary reroll error:', err);
@@ -446,9 +479,10 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
  */
 router.post('/:id/export-zip', requireAuth, async (req, res) => {
   try {
-    const row = db
-      .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
+    const row = await queryOne(
+      'SELECT * FROM primary_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
     if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
 
     const exams = JSON.parse(row.exams_json || '[]');
@@ -479,11 +513,12 @@ router.post('/:id/export-zip', requireAuth, async (req, res) => {
 /**
  * POST /api/primary-exams/:id/to-live-quiz — Chuyển 1-click phần Trắc nghiệm của 1 đề sang Live Quiz (Cute-alism QR!)
  */
-router.post('/:id/to-live-quiz', requireAuth, (req, res) => {
+router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
   try {
-    const row = db
-      .prepare('SELECT * FROM primary_exam_sets WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
+    const row = await queryOne(
+      'SELECT * FROM primary_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
     if (!row) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
 
     const exams = JSON.parse(row.exams_json || '[]');
@@ -544,44 +579,46 @@ router.post('/:id/to-live-quiz', requireAuth, (req, res) => {
     const estSec = computeEstimatedDuration(mapped);
     const now = new Date().toISOString();
 
-    db.prepare(
-      `INSERT INTO quiz_sets (
-        id, user_id, title, description, goal_type, room_theme,
-        total_questions, estimated_duration_sec, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'assessment', ?, ?, ?, 'ready', ?, ?)`
-    ).run(
-      quizId,
-      req.user.id,
-      quizTitle,
-      `Chuyển đổi từ Primary Exam Studio (${row.title})`,
-      roomTheme,
-      mapped.length,
-      estSec,
-      now,
-      now
-    );
-
-    const insertQ = db.prepare(
-      `INSERT INTO questions
-        (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'mcq', ?, ?, ?)`
-    );
-
-    mapped.forEach((q) => {
-      insertQ.run(
-        q.id,
-        quizId,
-        q.orderIndex,
-        q.section,
-        q.sourceRef,
-        q.difficulty,
-        q.timeLimitSec,
-        q.revealDurationSec,
-        q.question,
-        JSON.stringify(q.options),
-        q.correctIndex,
-        q.explanation
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO quiz_sets (
+          id, user_id, title, description, goal_type, room_theme,
+          total_questions, estimated_duration_sec, status, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, 'assessment', $5, $6, $7, 'ready', $8, $9)`,
+        [
+          quizId,
+          req.user.id,
+          quizTitle,
+          `Chuyển đổi từ Primary Exam Studio (${row.title})`,
+          roomTheme,
+          mapped.length,
+          estSec,
+          now,
+          now
+        ]
       );
+
+      for (const q of mapped) {
+        await tx.query(
+          `INSERT INTO questions
+            (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', 'mcq', $10, $11, $12)`,
+          [
+            q.id,
+            quizId,
+            q.orderIndex,
+            q.section,
+            q.sourceRef,
+            q.difficulty,
+            q.timeLimitSec,
+            q.revealDurationSec,
+            q.question,
+            JSON.stringify(q.options),
+            q.correctIndex,
+            q.explanation
+          ]
+        );
+      }
     });
 
     return res.status(201).json({ ok: true, quizId, title: quizTitle, roomTheme });
@@ -594,12 +631,18 @@ router.post('/:id/to-live-quiz', requireAuth, (req, res) => {
 /**
  * DELETE /api/primary-exams/:id
  */
-router.delete('/:id', requireAuth, (req, res) => {
-  const info = db
-    .prepare('DELETE FROM primary_exam_sets WHERE id = ? AND user_id = ?')
-    .run(req.params.id, req.user.id);
-  if (!info.changes) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
-  return res.json({ ok: true });
+router.delete('/:id', requireAuth, async (req, res) => {
+  try {
+    const info = await query(
+      'DELETE FROM primary_exam_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!info.rowCount) return res.status(404).json({ error: 'Không tìm thấy bộ đề Tiểu học.' });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Delete primary exam error:', err);
+    return res.status(500).json({ error: 'Không thể xóa bộ đề Tiểu học.' });
+  }
 });
 
 module.exports = router;

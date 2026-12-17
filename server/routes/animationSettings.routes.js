@@ -1,4 +1,5 @@
 const express = require('express');
+const defaultDb = require('../db/database');
 
 const SETTING_KEY = 'global_animation';
 const sseClients = new Set();
@@ -89,37 +90,42 @@ function broadcastConfig(config) {
   }
 }
 
-function createAnimationSettingsRouter(db, requireAdmin) {
+function createAnimationSettingsRouter(dbApi, requireAdmin) {
   const router = express.Router();
+  const dbRef = dbApi && typeof dbApi.query === 'function' ? dbApi : defaultDb;
+  const runQuery = dbRef.query.bind(dbRef);
+  const runQueryOne =
+    typeof dbRef.queryOne === 'function'
+      ? dbRef.queryOne.bind(dbRef)
+      : async (sql, params) => {
+          const r = await runQuery(sql, params);
+          return r.rows[0] || null;
+        };
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS app_ui_settings (
-      setting_key TEXT PRIMARY KEY,
-      value_json  TEXT NOT NULL,
-      version     INTEGER NOT NULL DEFAULT 1,
-      updated_by  TEXT DEFAULT 'admin',
-      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
-
-  // Seed cấu hình mặc định nếu bảng trống
-  const existingSeed = db
-    .prepare('SELECT setting_key FROM app_ui_settings WHERE setting_key = ?')
-    .get(SETTING_KEY);
-  if (!existingSeed) {
-    db.prepare(
+  async function ensureSeed() {
+    await runQuery(
       `INSERT INTO app_ui_settings (setting_key, value_json, version, updated_by, updated_at)
-       VALUES (?, ?, ?, 'system', datetime('now'))`
-    ).run(SETTING_KEY, JSON.stringify(DEFAULT_CONFIG), DEFAULT_CONFIG.version);
+       VALUES ($1, $2::jsonb, $3, 'system', NOW())
+       ON CONFLICT (setting_key) DO NOTHING`,
+      [SETTING_KEY, JSON.stringify(DEFAULT_CONFIG), DEFAULT_CONFIG.version]
+    );
   }
 
-  function readConfig() {
-    const row = db
-      .prepare('SELECT value_json, version FROM app_ui_settings WHERE setting_key = ?')
-      .get(SETTING_KEY);
-    if (!row) return { ...DEFAULT_CONFIG, contextLabels: { ...DEFAULT_CONFIG.contextLabels } };
+  async function readConfig() {
+    const row = await runQueryOne(
+      'SELECT value_json, version FROM app_ui_settings WHERE setting_key = $1',
+      [SETTING_KEY]
+    );
+    if (!row) {
+      await ensureSeed().catch(() => {});
+      return {
+        ...DEFAULT_CONFIG,
+        customColors: { ...DEFAULT_CONFIG.customColors },
+        contextLabels: { ...DEFAULT_CONFIG.contextLabels }
+      };
+    }
     try {
-      const parsed = JSON.parse(row.value_json);
+      const parsed = typeof row.value_json === 'string' ? JSON.parse(row.value_json) : row.value_json || {};
       return {
         ...DEFAULT_CONFIG,
         ...parsed,
@@ -128,30 +134,45 @@ function createAnimationSettingsRouter(db, requireAdmin) {
         version: Number(row.version) || Number(parsed.version) || 1
       };
     } catch {
-      return { ...DEFAULT_CONFIG, contextLabels: { ...DEFAULT_CONFIG.contextLabels } };
+      return {
+        ...DEFAULT_CONFIG,
+        customColors: { ...DEFAULT_CONFIG.customColors },
+        contextLabels: { ...DEFAULT_CONFIG.contextLabels }
+      };
     }
   }
 
-  function writeConfig(config, updatedBy = 'admin') {
-    db.prepare(`
-      INSERT INTO app_ui_settings (setting_key, value_json, version, updated_by, updated_at)
-      VALUES (?, ?, ?, ?, datetime('now'))
-      ON CONFLICT(setting_key) DO UPDATE SET
-        value_json = excluded.value_json,
-        version = excluded.version,
-        updated_by = excluded.updated_by,
-        updated_at = datetime('now')
-    `).run(SETTING_KEY, JSON.stringify(config), config.version, updatedBy);
+  async function writeConfig(config, updatedBy = 'admin') {
+    await runQuery(
+      `INSERT INTO app_ui_settings (setting_key, value_json, version, updated_by, updated_at)
+       VALUES ($1, $2::jsonb, $3, $4, NOW())
+       ON CONFLICT (setting_key) DO UPDATE SET
+         value_json = EXCLUDED.value_json,
+         version = EXCLUDED.version,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = NOW()`,
+      [SETTING_KEY, JSON.stringify(config), config.version, updatedBy]
+    );
   }
 
   // 1. Public GET current config
-  router.get('/settings/animation', (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(readConfig());
+  router.get('/settings/animation', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const config = await readConfig();
+      return res.json(config);
+    } catch (err) {
+      console.error('[GET /settings/animation]', err);
+      return res.json({
+        ...DEFAULT_CONFIG,
+        customColors: { ...DEFAULT_CONFIG.customColors },
+        contextLabels: { ...DEFAULT_CONFIG.contextLabels }
+      });
+    }
   });
 
   // 2. Public SSE stream for instant frontend updates (< 100ms)
-  router.get('/settings/animation/stream', (req, res) => {
+  router.get('/settings/animation/stream', async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -160,8 +181,13 @@ function createAnimationSettingsRouter(db, requireAdmin) {
       res.flushHeaders();
     }
 
-    const current = readConfig();
-    res.write(`event: animation_updated\ndata: ${JSON.stringify(current)}\n\n`);
+    try {
+      const current = await readConfig();
+      res.write(`event: animation_updated\ndata: ${JSON.stringify(current)}\n\n`);
+    } catch {
+      res.write(`event: animation_updated\ndata: ${JSON.stringify(DEFAULT_CONFIG)}\n\n`);
+    }
+
     sseClients.add(res);
 
     const heartbeat = setInterval(() => {
@@ -183,12 +209,12 @@ function createAnimationSettingsRouter(db, requireAdmin) {
   });
 
   // 3. Admin PUT update config (instant SSE broadcast)
-  router.put('/admin/settings/animation', requireAdmin, (req, res) => {
+  router.put('/admin/settings/animation', requireAdmin, async (req, res) => {
     try {
-      const current = readConfig();
+      const current = await readConfig();
       const nextConfig = sanitizeConfig(req.body, current.version);
       const actor = req.user?.email || req.user?.fullName || 'admin';
-      writeConfig(nextConfig, actor);
+      await writeConfig(nextConfig, actor);
       broadcastConfig(nextConfig);
       return res.json({ ok: true, config: nextConfig });
     } catch (err) {
@@ -198,9 +224,9 @@ function createAnimationSettingsRouter(db, requireAdmin) {
   });
 
   // 4. Admin POST reset to default (Cobalt Blue - Applying changes...)
-  router.post('/admin/settings/animation/reset', requireAdmin, (req, res) => {
+  router.post('/admin/settings/animation/reset', requireAdmin, async (req, res) => {
     try {
-      const current = readConfig();
+      const current = await readConfig();
       const resetConfig = {
         ...DEFAULT_CONFIG,
         customColors: { ...DEFAULT_CONFIG.customColors },
@@ -208,7 +234,7 @@ function createAnimationSettingsRouter(db, requireAdmin) {
         version: Math.max(1, Number(current.version) || 1) + 1
       };
       const actor = req.user?.email || req.user?.fullName || 'admin';
-      writeConfig(resetConfig, actor);
+      await writeConfig(resetConfig, actor);
       broadcastConfig(resetConfig);
       return res.json({ ok: true, config: resetConfig });
     } catch (err) {

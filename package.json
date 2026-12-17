@@ -9,6 +9,7 @@
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "admin:manage": "node server/scripts/manageAdmin.js",
+    "db:migrate-from-sqlite": "node server/scripts/migrateSqliteToPg.js",
     "install:all": "npm install && npm --prefix client install"
   },
   "engines": {
@@ -29,6 +30,7 @@
     "mathml2omml": "^0.5.0",
     "multer": "^2.5.0",
     "pdf-parse": "^2.4.5",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "temml": "^0.14.1",
     "xlsx": "^0.18.5",

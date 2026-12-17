@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { withTransaction, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const {
   uploadManyMedia,
@@ -128,7 +128,7 @@ router.post('/parse', requireAuth, (req, res) => {
       const pageCount = examImages.length;
       let usedFreeTrial = false;
       if (pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED) {
-        const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+        const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
         usedFreeTrial = trialRes.consumed;
       }
       const requiredCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: usedFreeTrial });
@@ -136,7 +136,7 @@ router.post('/parse', requireAuth, (req, res) => {
 
       if (requiredCost > 0) {
         try {
-          billing.chargeWalletAtomic(req.user.id, requiredCost, {
+          await billing.chargeWalletAtomic(req.user.id, requiredCost, {
             referenceType: 'image_exam_parse',
             referenceId: '',
             note: `Số hóa đề thi từ ${pageCount} trang ảnh`
@@ -192,14 +192,14 @@ router.post('/parse', requireAuth, (req, res) => {
         // AI xử lý thất bại -> tự động hoàn 100% tiền hoặc lượt dùng thử!
         if (usedFreeTrial) {
           try {
-            billing.restoreFreeTrialAtomic(req.user.id);
+            await billing.restoreFreeTrialAtomic(req.user.id);
           } catch {
             // ignore
           }
         }
         if (chargedAmount > 0) {
           try {
-            billing.refundWalletAtomic(req.user.id, chargedAmount, {
+            await billing.refundWalletAtomic(req.user.id, chargedAmount, {
               referenceType: 'image_exam_parse_refund',
               referenceId: '',
               note: `Hoàn tiền tự động 100% do lỗi số hóa ${pageCount} trang ảnh đề thi`
@@ -211,6 +211,11 @@ router.post('/parse', requireAuth, (req, res) => {
         throw aiErr;
       }
 
+      const [freeTrials, walletBalance] = await Promise.all([
+        billing.getUserFreeTrialInfo(req.user.id),
+        billing.getUserWalletBalance(req.user.id)
+      ]);
+
       return res.json({
         ok: true,
         ast: finalAst,
@@ -220,8 +225,8 @@ router.post('/parse', requireAuth, (req, res) => {
         tokensUsed: totalTokens,
         chargedAmount,
         usedFreeTrial,
-        freeTrials: billing.getUserFreeTrialInfo(req.user.id),
-        walletBalance: billing.getUserWalletBalance(req.user.id)
+        freeTrials,
+        walletBalance
       });
     } catch (err) {
       console.error('Parse image exam error:', err);
@@ -376,7 +381,7 @@ router.post('/export-docx', requireAuth, async (req, res) => {
  * POST /api/image-exams/save-quiz
  * Lưu đề thi số hóa từ ảnh (sau khi người dùng xác nhận lần cuối) vào thư viện quiz_sets + questions
  */
-router.post('/save-quiz', requireAuth, (req, res) => {
+router.post('/save-quiz', requireAuth, async (req, res) => {
   try {
     const ast = req.body?.ast;
     const roomTheme = req.body?.roomTheme === 'cute-alism' ? 'cute-alism' : 'default';
@@ -428,43 +433,46 @@ router.post('/save-quiz', requireAuth, (req, res) => {
 
     const estSec = computeEstimatedDuration(mappedQuestions);
 
-    db.prepare(
-      `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, 'imported', ?, ?, ?, 'ready', 0, ?, ?)`
-    ).run(
-      quizId,
-      req.user.id,
-      title,
-      `Đề thi số hóa giữ nguyên bố cục từ ${ast.pageCount || 1} trang ảnh chụp`,
-      roomTheme,
-      mappedQuestions.length,
-      estSec,
-      now,
-      now
-    );
-
-    const insertQ = db.prepare(
-      `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    mappedQuestions.forEach((q, idx) => {
-      const qId = newId('q');
-      const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
-      insertQ.run(
-        qId,
-        quizId,
-        idx,
-        q.section,
-        q.sourceRef,
-        q.difficulty,
-        q.timeLimitSec,
-        q.revealDurationSec,
-        q.question,
-        JSON.stringify(normalizedOpts),
-        q.correctIndex,
-        q.explanation
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+         VALUES ($1, $2, NULL, $3, $4, 'imported', $5, $6, $7, 'ready', 0, $8, $9)`,
+        [
+          quizId,
+          req.user.id,
+          title,
+          `Đề thi số hóa giữ nguyên bố cục từ ${ast.pageCount || 1} trang ảnh chụp`,
+          roomTheme,
+          mappedQuestions.length,
+          estSec,
+          now,
+          now
+        ]
       );
+
+      for (let idx = 0; idx < mappedQuestions.length; idx += 1) {
+        const q = mappedQuestions[idx];
+        const qId = newId('q');
+        const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
+        await tx.query(
+          `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            qId,
+            quizId,
+            idx,
+            q.section,
+            q.sourceRef,
+            q.difficulty,
+            q.timeLimitSec,
+            q.revealDurationSec,
+            q.question,
+            JSON.stringify(normalizedOpts),
+            q.correctIndex,
+            q.explanation
+          ]
+        );
+      }
     });
 
     return res.status(201).json({
@@ -483,7 +491,7 @@ router.post('/save-quiz', requireAuth, (req, res) => {
 
 /**
  * POST /api/image-exams/save-docx
- * Lưu file .docx đã xác nhận vào "Thư viện của tôi" (tồn tại tối đa 24 giờ, tự động xóa khi hết hạn)
+ * Lưu file .docx đã xác nhận vào "Thư viện của tôi" (PostgreSQL BYTEA, tồn tại tối đa 24 giờ, tự động xóa khi hết hạn)
  */
 router.post('/save-docx', requireAuth, async (req, res) => {
   try {
@@ -497,7 +505,7 @@ router.post('/save-docx', requireAuth, async (req, res) => {
     const questionCount = ast.blocks.filter((b) => b.type === 'question').length;
     const docxBuffer = await exportImageExamAstToDocx({ ...ast, title }, { includeAnswers });
 
-    const saved = saveTempDocxFile({
+    const saved = await saveTempDocxFile({
       userId: req.user.id,
       title,
       docxBuffer,
@@ -520,9 +528,9 @@ router.post('/save-docx', requireAuth, async (req, res) => {
  * GET /api/image-exams/saved-files
  * Lấy danh sách các file .docx còn hạn 24 giờ trong "Thư viện của tôi"
  */
-router.get('/saved-files', requireAuth, (req, res) => {
+router.get('/saved-files', requireAuth, async (req, res) => {
   try {
-    const files = listUserTempDocxFiles(req.user.id);
+    const files = await listUserTempDocxFiles(req.user.id);
     return res.json({
       ok: true,
       serverNow: new Date().toISOString(),
@@ -536,15 +544,15 @@ router.get('/saved-files', requireAuth, (req, res) => {
 
 /**
  * GET /api/image-exams/saved-files/:id/download
- * Tải trực tiếp file .docx đã lưu (còn hạn 24h)
+ * Tải trực tiếp file .docx đã lưu (còn hạn 24h) từ PostgreSQL BYTEA
  */
-router.get('/saved-files/:id/download', requireAuth, (req, res) => {
+router.get('/saved-files/:id/download', requireAuth, async (req, res) => {
   try {
-    const found = getUserTempDocxFile(req.user.id, req.params.id);
-    if (!found) {
+    const found = await getUserTempDocxFile(req.user.id, req.params.id);
+    if (!found || !found.buffer) {
       return res.status(404).json({ error: 'File đã hết hạn lưu trữ 24 giờ hoặc không tồn tại.' });
     }
-    const buf = fs.readFileSync(found.filePath);
+    const buf = found.buffer;
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -562,9 +570,9 @@ router.get('/saved-files/:id/download', requireAuth, (req, res) => {
  * DELETE /api/image-exams/saved-files/:id
  * Xóa thủ công 1 file .docx trong Thư viện của tôi
  */
-router.delete('/saved-files/:id', requireAuth, (req, res) => {
+router.delete('/saved-files/:id', requireAuth, async (req, res) => {
   try {
-    const deleted = deleteUserTempDocxFile(req.user.id, req.params.id);
+    const deleted = await deleteUserTempDocxFile(req.user.id, req.params.id);
     if (!deleted) {
       return res.status(404).json({ error: 'Không tìm thấy file cần xóa.' });
     }

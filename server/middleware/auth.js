@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
-const { db } = require('../db/database');
+const { queryOne } = require('../db/database');
 const {
   isIpAllowedForAdmin,
   verifyAdminMfaCookie,
@@ -14,7 +14,7 @@ function signToken(user) {
   return jwt.sign(
     { sub: user.id, email: user.email, fullName: user.full_name || user.fullName },
     env.JWT_SECRET,
-    { expiresIn: '7d' }
+    { algorithm: 'HS256', expiresIn: '7d' }
   );
 }
 
@@ -48,21 +48,20 @@ function extractToken(req) {
   return null;
 }
 
-function attachUser(req, res, next) {
+async function attachUser(req, res, next) {
   const token = extractToken(req);
   if (!token) {
     req.user = null;
     return next();
   }
   try {
-    const payload = jwt.verify(token, env.JWT_SECRET);
-    const row = db
-      .prepare(
-        `SELECT id, email, full_name, role, wallet_balance, free_trials_used,
-                is_locked, totp_enabled, admin_token_version, created_at
-         FROM users WHERE id = ?`
-      )
-      .get(payload.sub);
+    const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
+    const row = await queryOne(
+      `SELECT id, email, full_name, role, wallet_balance, free_trials_used,
+              is_locked, totp_enabled, admin_token_version, created_at
+       FROM users WHERE id = $1`,
+      [payload.sub]
+    );
     req.user = row
       ? {
           id: row.id,
@@ -108,7 +107,13 @@ function requireAdminBase(req, res, next) {
   }
   if (!isIpAllowedForAdmin(req)) {
     const ip = getClientIp(req);
-    logAdminSecurityEvent(req.user.id, 'admin_ip_blocked', req.user.id, `Chặn truy cập Admin từ IP không nằm trong whitelist: ${ip}`, ip);
+    logAdminSecurityEvent(
+      req.user.id,
+      'admin_ip_blocked',
+      req.user.id,
+      `Chặn truy cập Admin từ IP không nằm trong whitelist: ${ip}`,
+      ip
+    ).catch(() => {});
     return res.status(403).json({
       code: 'ADMIN_IP_NOT_ALLOWED',
       error: 'Địa chỉ IP hiện tại không được phép truy cập trang Quản trị.'

@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 const env = require('../config/env');
-const { db, newId } = require('../db/database');
+const { query, queryOne, newId } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const { verifyMediaToken } = require('../services/mediaAccess');
 
@@ -82,7 +82,7 @@ function hasValidImageSignature(buf, mimeType) {
 }
 
 router.post('/upload', requireAuth, (req, res) => {
-  imageUpload.single('image')(req, res, (err) => {
+  imageUpload.single('image')(req, res, async (err) => {
     if (err) {
       return res.status(400).json({ error: err.message || 'Lỗi tải ảnh lên.' });
     }
@@ -99,39 +99,42 @@ router.post('/upload', requireAuth, (req, res) => {
       const ext = ALLOWED_IMAGE_MIMES.get(mimeType) || '.png';
       const contentHash = crypto.createHash('sha256').update(buf).digest('hex');
 
-      // SHA-256 dedup per user
-      const existing = db
-        .prepare('SELECT * FROM media_assets WHERE user_id = ? AND content_hash = ? LIMIT 1')
-        .get(req.user.id, contentHash);
+      // SHA-256 dedup per user (lưu trực tiếp trong PostgreSQL BYTEA, không lệ thuộc ổ đĩa tạm)
+      const existing = await queryOne(
+        'SELECT id, mime_type, width, height, file_data FROM media_assets WHERE user_id = $1 AND content_hash = $2 LIMIT 1',
+        [req.user.id, contentHash]
+      );
       if (existing) {
-        const diskPath = path.join(env.MEDIA_DIR, existing.file_name);
-        if (fs.existsSync(diskPath)) {
-          return res.json({
-            ok: true,
-            cacheHit: true,
-            media: {
-              id: existing.id,
-              url: `/api/media/${existing.id}`,
-              mimeType: existing.mime_type,
-              width: existing.width,
-              height: existing.height
-            }
-          });
+        if (!existing.file_data) {
+          await query('UPDATE media_assets SET file_data = $1, file_size = $2 WHERE id = $3', [
+            buf,
+            buf.length,
+            existing.id
+          ]);
         }
+        return res.json({
+          ok: true,
+          cacheHit: true,
+          media: {
+            id: existing.id,
+            url: `/api/media/${existing.id}`,
+            mimeType: existing.mime_type,
+            width: existing.width,
+            height: existing.height
+          }
+        });
       }
 
       const id = newId('img');
       const fileName = `${id}${ext}`;
-      const diskPath = path.join(env.MEDIA_DIR, fileName);
-      fs.writeFileSync(diskPath, buf);
-
       const dims = readImageDimensions(buf, mimeType);
       const now = new Date().toISOString();
 
-      db.prepare(
-        `INSERT INTO media_assets (id, user_id, file_name, mime_type, file_size, width, height, content_hash, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, req.user.id, fileName, mimeType, buf.length, dims.width, dims.height, contentHash, now);
+      await query(
+        `INSERT INTO media_assets (id, user_id, file_name, mime_type, file_size, width, height, content_hash, file_data, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [id, req.user.id, fileName, mimeType, buf.length, dims.width, dims.height, contentHash, buf, now]
+      );
 
       return res.status(201).json({
         ok: true,
@@ -151,28 +154,45 @@ router.post('/upload', requireAuth, (req, res) => {
   });
 });
 
-// Phục vụ ảnh riêng tư (có X-Robots-Tag: noindex & Cache-Control: private + ETag)
-router.get('/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM media_assets WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).end();
-  const ownerAccess = req.user && req.user.id === row.user_id;
-  const signedAccess = verifyMediaToken(row.id, req.query.token);
-  if (!ownerAccess && !signedAccess) return res.status(404).end();
+// Phục vụ ảnh riêng tư từ PostgreSQL BYTEA (fallback ổ đĩa nếu còn bản ghi cũ)
+router.get('/:id', async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT id, user_id, file_name, mime_type, content_hash, file_data FROM media_assets WHERE id = $1',
+      [req.params.id]
+    );
+    if (!row) return res.status(404).end();
+    const ownerAccess = req.user && req.user.id === row.user_id;
+    const signedAccess = verifyMediaToken(row.id, req.query.token);
+    if (!ownerAccess && !signedAccess) return res.status(404).end();
 
-  const diskPath = path.join(env.MEDIA_DIR, row.file_name);
-  if (!fs.existsSync(diskPath)) return res.status(404).end();
+    const etag = `W/"${String(row.content_hash || row.id).slice(0, 16)}"`;
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    res.setHeader('Cache-Control', 'private, max-age=86400, must-revalidate');
+    res.setHeader('ETag', etag);
 
-  const etag = `W/"${row.content_hash.slice(0, 16)}"`;
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  res.setHeader('Cache-Control', 'private, max-age=86400, must-revalidate');
-  res.setHeader('ETag', etag);
+    if (req.get('if-none-match') === etag) {
+      return res.status(304).end();
+    }
 
-  if (req.get('if-none-match') === etag) {
-    return res.status(304).end();
+    let buf = null;
+    if (row.file_data) {
+      buf = Buffer.isBuffer(row.file_data) ? row.file_data : Buffer.from(row.file_data);
+    } else if (row.file_name) {
+      const diskPath = path.join(env.MEDIA_DIR, row.file_name);
+      if (fs.existsSync(diskPath)) {
+        buf = fs.readFileSync(diskPath);
+      }
+    }
+    if (!buf || buf.length === 0) return res.status(404).end();
+
+    res.setHeader('Content-Type', row.mime_type);
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  } catch (err) {
+    console.error('Media serve error:', err);
+    return res.status(500).end();
   }
-
-  res.setHeader('Content-Type', row.mime_type);
-  return res.sendFile(diskPath);
 });
 
 module.exports = router;

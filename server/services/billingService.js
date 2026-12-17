@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const env = require('../config/env');
-const { db, newId } = require('../db/database');
+const { query, queryOne, withTransaction, newId } = require('../db/database');
 
 const ORDER_CODE_PREFIX = 'AIQUIZ';
 const ORDER_EXPIRE_MINUTES = 20;
@@ -18,34 +18,16 @@ const PRIMARY_MATH_FREE_REROLLS_PER_EXAM = 3;
 const PRIMARY_MATH_REROLL_PRICE_VND = 500;
 
 /**
- * Chạy transaction SQLite nguyên tử (BEGIN IMMEDIATE) chống Race Condition tuyệt đối
+ * Chạy transaction PostgreSQL nguyên tử (BEGIN ... COMMIT / ROLLBACK) chống Race Condition tuyệt đối
  */
-function runAtomic(fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // ignore rollback error
-    }
-    throw err;
-  }
+async function runAtomic(fn) {
+  return withTransaction(fn);
 }
 
 /**
- * Tính phí tạo bộ đề:
- * - Gói 1 đề: miễn phí trong 3 lượt dùng thử đầu tiên của tài khoản (free_trials_used < 3);
- *   hết 3 lượt dùng thử: 5.000đ / đề.
- * - Từ 2 đến 10 đề: 5.000đ / đề, tối đa 50.000đ cho trọn gói 10 đề.
- */
-/**
  * Tính phí xử lý ảnh (Số hóa đề thi từ ảnh / OCR tài liệu ảnh -> Markdown):
  * - 1–5 trang đầu: 5.000đ (miễn phí nếu còn lượt trong 3 lượt dùng thử đầu tiên của tài khoản)
- * - Từ trang thứ 6 trở đi (tối đa 100 trang): 5.000đ + (số trang - 5) × 1.000đ (tối đa 100.000đ cho 100 trang)
+ * - Từ trang thứ 6 trở đi (tối đa 100 trang): 5.000đ + (số trang - 5) × 1.000đ
  */
 function calculateImagePagesCost(pageCount, { useFreeTrial = false } = {}) {
   const n = Math.max(1, Math.min(IMAGE_MAX_PAGES, Math.floor(Number(pageCount) || 1)));
@@ -61,45 +43,48 @@ function calculateExamPackCost(examCount, { useFreeTrial = false } = {}) {
   return Math.min(env.MAX_PACK_PRICE_VND, n * env.PRICE_PER_EXAM_VND);
 }
 
-function getUserFreeTrialInfo(userId) {
-  const row = db.prepare('SELECT free_trials_used FROM users WHERE id = ?').get(userId);
+async function getUserFreeTrialInfo(userId) {
+  const row = await queryOne('SELECT free_trials_used FROM users WHERE id = $1', [userId]);
   const used = Math.max(0, Number(row?.free_trials_used) || 0);
   const remaining = Math.max(0, MAX_FREE_TRIALS - used);
   return { used, limit: MAX_FREE_TRIALS, remaining };
 }
 
 /**
- * Tiêu thụ 1 lượt dùng thử miễn phí một cách nguyên tử (chống race condition khi bấm song song)
+ * Tiêu thụ 1 lượt dùng thử miễn phí nguyên tử bằng khóa dòng FOR UPDATE (chống race condition)
  */
-function consumeFreeTrialAtomic(userId) {
-  return runAtomic(() => {
-    const row = db.prepare('SELECT free_trials_used FROM users WHERE id = ?').get(userId);
+async function consumeFreeTrialAtomic(userId) {
+  return runAtomic(async (tx) => {
+    const row = await tx.queryOne('SELECT free_trials_used FROM users WHERE id = $1 FOR UPDATE', [userId]);
     const used = Math.max(0, Number(row?.free_trials_used) || 0);
     if (used >= MAX_FREE_TRIALS) {
       return { consumed: false, used, limit: MAX_FREE_TRIALS, remaining: 0 };
     }
     const nextUsed = used + 1;
-    db.prepare('UPDATE users SET free_trials_used = ? WHERE id = ?').run(nextUsed, userId);
-    return { consumed: true, used: nextUsed, limit: MAX_FREE_TRIALS, remaining: Math.max(0, MAX_FREE_TRIALS - nextUsed) };
+    await tx.query('UPDATE users SET free_trials_used = $1 WHERE id = $2', [nextUsed, userId]);
+    return {
+      consumed: true,
+      used: nextUsed,
+      limit: MAX_FREE_TRIALS,
+      remaining: Math.max(0, MAX_FREE_TRIALS - nextUsed)
+    };
   });
 }
 
-function restoreFreeTrialAtomic(userId) {
-  return runAtomic(() => {
-    const row = db.prepare('SELECT free_trials_used FROM users WHERE id = ?').get(userId);
+async function restoreFreeTrialAtomic(userId) {
+  return runAtomic(async (tx) => {
+    const row = await tx.queryOne('SELECT free_trials_used FROM users WHERE id = $1 FOR UPDATE', [userId]);
     const used = Math.max(0, Number(row?.free_trials_used) || 0);
     const nextUsed = Math.max(0, used - 1);
-    db.prepare('UPDATE users SET free_trials_used = ? WHERE id = ?').run(nextUsed, userId);
-    return { used: nextUsed, limit: MAX_FREE_TRIALS, remaining: Math.max(0, MAX_FREE_TRIALS - nextUsed) };
+    await tx.query('UPDATE users SET free_trials_used = $1 WHERE id = $2', [nextUsed, userId]);
+    return {
+      used: nextUsed,
+      limit: MAX_FREE_TRIALS,
+      remaining: Math.max(0, MAX_FREE_TRIALS - nextUsed)
+    };
   });
 }
 
-/**
- * Tính phí Đổi câu / AI viết lại (chống lạm dụng):
- * - THCS: 1.000đ / câu (trừ ngay từ lượt đầu)
- * - Tiểu học Tiếng Việt: 2.500đ / phần (reading | writing), 5.000đ nếu đổi cả đề (all)
- * - Tiểu học Toán (0 token): miễn phí 3 lượt đầu / đề, từ lượt thứ 4 trở đi 500đ / lượt
- */
 function calculatePrimaryRerollCost({ subject, scope = 'reading', mathRerollsUsed = 0 } = {}) {
   if (subject === 'math') {
     const used = Math.max(0, Number(mathRerollsUsed) || 0);
@@ -116,11 +101,6 @@ function calculateHighSchoolRerollCost() {
   return HIGHSCHOOL_REROLL_PRICE_VND;
 }
 
-/**
- * Tính phí xuất / xáo nhiều mã đề (Export / Shuffle ZIP):
- * - Miễn phí tối đa 2 mã đề
- * - Từ 3 đến 30 mã đề: 5.000đ / nhóm 5 mã đề (tối đa 30.000đ cho 30 mã đề)
- */
 function calculateExportVariantsCost(variantCount) {
   const n = Math.max(1, Number(variantCount) || 1);
   if (n <= 2) return 0;
@@ -153,15 +133,15 @@ function extractOrderCodeFromContent(text) {
   return m ? m[0] : null;
 }
 
-function getUserWalletBalance(userId) {
-  const row = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(userId);
+async function getUserWalletBalance(userId) {
+  const row = await queryOne('SELECT wallet_balance FROM users WHERE id = $1', [userId]);
   return row ? Number(row.wallet_balance) || 0 : 0;
 }
 
 /**
- * Tạo đơn thanh toán VietQR mới (5.000đ -> 500.000đ)
+ * Tạo đơn thanh toán VietQR mới (5.000đ -> 5.000.000đ)
  */
-function createPaymentOrder(userId, { amountVnd, purpose = 'topup', metadata = {} }) {
+async function createPaymentOrder(userId, { amountVnd, purpose = 'topup', metadata = {} }) {
   const amount = Math.round(Number(amountVnd) || 0);
   if (amount < 5000 || amount > 5000000) {
     const err = new Error('Số tiền nạp/thanh toán phải từ 5.000đ đến 5.000.000đ.');
@@ -174,29 +154,30 @@ function createPaymentOrder(userId, { amountVnd, purpose = 'topup', metadata = {
   const id = newId('ord');
   let orderCode = generateOrderCode();
   for (let i = 0; i < 5; i += 1) {
-    const exists = db.prepare('SELECT id FROM payment_orders WHERE order_code = ?').get(orderCode);
+    const exists = await queryOne('SELECT id FROM payment_orders WHERE order_code = $1', [orderCode]);
     if (!exists) break;
     orderCode = generateOrderCode();
   }
 
-  db.prepare(
+  await query(
     `INSERT INTO payment_orders (
       id, order_code, user_id, purpose, expected_amount, received_amount,
       status, metadata_json, expires_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 0, 'pending', ?, ?, ?, ?)`
-  ).run(
-    id,
-    orderCode,
-    userId,
-    String(purpose || 'topup'),
-    amount,
-    JSON.stringify(metadata || {}),
-    expiresAt,
-    now.toISOString(),
-    now.toISOString()
+    ) VALUES ($1, $2, $3, $4, $5, 0, 'pending', $6, $7, $8, $9)`,
+    [
+      id,
+      orderCode,
+      userId,
+      String(purpose || 'topup'),
+      amount,
+      JSON.stringify(metadata || {}),
+      expiresAt,
+      now.toISOString(),
+      now.toISOString()
+    ]
   );
 
-  const row = db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(id);
+  const row = await queryOne('SELECT * FROM payment_orders WHERE id = $1', [id]);
   return formatOrderRow(row);
 }
 
@@ -233,20 +214,23 @@ function formatOrderRow(row) {
 }
 
 /**
- * Ghi 1 bút toán vào Sổ cái bất biến và cập nhật users.wallet_balance trong cùng Transaction
+ * Ghi 1 bút toán vào Sổ cái bất biến và cập nhật users.wallet_balance trong cùng Transaction (khóa dòng FOR UPDATE)
  */
-function applyWalletMutationInTx({
-  userId,
-  orderId = null,
-  type,
-  deltaVnd,
-  referenceType = '',
-  referenceId = '',
-  note = '',
-  actorId = 'system',
-  allowNegative = false
-}) {
-  const user = db.prepare('SELECT id, wallet_balance FROM users WHERE id = ?').get(userId);
+async function applyWalletMutationInTx(
+  tx,
+  {
+    userId,
+    orderId = null,
+    type,
+    deltaVnd,
+    referenceType = '',
+    referenceId = '',
+    note = '',
+    actorId = 'system',
+    allowNegative = false
+  }
+) {
+  const user = await tx.queryOne('SELECT id, wallet_balance FROM users WHERE id = $1 FOR UPDATE', [userId]);
   if (!user) {
     const err = new Error('Không tìm thấy tài khoản người dùng.');
     err.statusCode = 404;
@@ -267,38 +251,43 @@ function applyWalletMutationInTx({
     throw err;
   }
 
-  db.prepare('UPDATE users SET wallet_balance = ? WHERE id = ?').run(after, userId);
+  await tx.query('UPDATE users SET wallet_balance = $1 WHERE id = $2', [after, userId]);
 
   const ledgerId = newId('led');
   const now = new Date().toISOString();
-  db.prepare(
+  await tx.query(
     `INSERT INTO wallet_ledger (
       id, user_id, order_id, type, amount_vnd, balance_before, balance_after,
       reference_type, reference_id, note, actor_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    ledgerId,
-    userId,
-    orderId,
-    type,
-    delta,
-    before,
-    after,
-    referenceType,
-    referenceId,
-    note,
-    actorId,
-    now
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [
+      ledgerId,
+      userId,
+      orderId,
+      type,
+      delta,
+      before,
+      after,
+      referenceType,
+      referenceId,
+      note,
+      actorId,
+      now
+    ]
   );
 
   return { ledgerId, balanceBefore: before, balanceAfter: after, amountVnd: delta };
 }
 
-function chargeWalletAtomic(userId, amountVnd, { referenceType = 'primary_exam', referenceId = '', note = '' } = {}) {
+async function chargeWalletAtomic(
+  userId,
+  amountVnd,
+  { referenceType = 'primary_exam', referenceId = '', note = '' } = {}
+) {
   const cost = Math.round(Number(amountVnd) || 0);
-  if (cost <= 0) return { charged: 0, balanceAfter: getUserWalletBalance(userId) };
-  return runAtomic(() =>
-    applyWalletMutationInTx({
+  if (cost <= 0) return { charged: 0, balanceAfter: await getUserWalletBalance(userId) };
+  return runAtomic((tx) =>
+    applyWalletMutationInTx(tx, {
       userId,
       type: 'exam_charge',
       deltaVnd: -cost,
@@ -311,11 +300,15 @@ function chargeWalletAtomic(userId, amountVnd, { referenceType = 'primary_exam',
   );
 }
 
-function refundWalletAtomic(userId, amountVnd, { referenceType = 'primary_exam', referenceId = '', note = '' } = {}) {
+async function refundWalletAtomic(
+  userId,
+  amountVnd,
+  { referenceType = 'primary_exam', referenceId = '', note = '' } = {}
+) {
   const refund = Math.round(Number(amountVnd) || 0);
-  if (refund <= 0) return { refunded: 0, balanceAfter: getUserWalletBalance(userId) };
-  return runAtomic(() =>
-    applyWalletMutationInTx({
+  if (refund <= 0) return { refunded: 0, balanceAfter: await getUserWalletBalance(userId) };
+  return runAtomic((tx) =>
+    applyWalletMutationInTx(tx, {
       userId,
       type: 'ai_refund',
       deltaVnd: refund,
@@ -332,7 +325,6 @@ function verifySepayWebhookAuth(req) {
   const secret = String(env.SEPAY_WEBHOOK_SECRET || '').trim();
   if (!secret) return false;
   const authHeader = String(req.get('authorization') || '').trim();
-  // SePay chuẩn gửi: "Authorization: Apikey <API_KEY>" (hỗ trợ cả Bearer phòng trường hợp custom proxy)
   let token = '';
   if (/^apikey\s+/i.test(authHeader)) {
     token = authHeader.replace(/^apikey\s+/i, '').trim();
@@ -348,7 +340,7 @@ function verifySepayWebhookAuth(req) {
 /**
  * Xử lý Webhook SePay (Idempotent 100%, hỗ trợ đủ tiền / thiếu tiền / thừa tiền / lạc mã)
  */
-function processSepayWebhook(payload) {
+async function processSepayWebhook(payload) {
   const transferType = String(payload?.transferType || 'in').toLowerCase();
   if (transferType !== 'in') {
     return { ignored: true, reason: 'not_incoming_transfer' };
@@ -359,63 +351,63 @@ function processSepayWebhook(payload) {
     return { ignored: true, reason: 'invalid_amount' };
   }
 
-  const txId = String(payload?.id || payload?.referenceCode || `sepay_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`);
+  const txId = String(
+    payload?.id || payload?.referenceCode || `sepay_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`
+  );
   const content = String(payload?.content || payload?.description || '').trim();
   const gateway = String(payload?.gateway || '').trim();
   const accountNumber = String(payload?.accountNumber || '').trim();
   const now = new Date().toISOString();
 
-  return runAtomic(() => {
-    // 1. Chống trùng lặp Webhook (Idempotency)
-    const dupOrder = db.prepare('SELECT id, status FROM payment_orders WHERE sepay_tx_id = ?').get(txId);
+  return runAtomic(async (tx) => {
+    const dupOrder = await tx.queryOne('SELECT id, status FROM payment_orders WHERE sepay_tx_id = $1', [txId]);
     if (dupOrder) {
       return { duplicate: true, matched: true, orderId: dupOrder.id, status: dupOrder.status };
     }
-    const dupUnmatched = db.prepare('SELECT id FROM unmatched_webhooks WHERE sepay_tx_id = ?').get(txId);
+    const dupUnmatched = await tx.queryOne('SELECT id FROM unmatched_webhooks WHERE sepay_tx_id = $1', [txId]);
     if (dupUnmatched) {
       return { duplicate: true, matched: false, unmatchedId: dupUnmatched.id };
     }
 
-    // 2. Tìm mã đơn hàng AIQUIZxxxxxx trong nội dung chuyển khoản
     const orderCode = extractOrderCodeFromContent(content);
     const order = orderCode
-      ? db.prepare('SELECT * FROM payment_orders WHERE order_code = ?').get(orderCode)
+      ? await tx.queryOne('SELECT * FROM payment_orders WHERE order_code = $1 FOR UPDATE', [orderCode])
       : null;
 
     if (!order) {
-      // Lạc mã / khách quên ghi mã đơn -> lưu vào unmatched_webhooks để Admin gán 1 chạm!
       const uId = newId('unm');
-      db.prepare(
+      await tx.query(
         `INSERT INTO unmatched_webhooks (
           id, sepay_tx_id, gateway, account_number, amount_vnd,
           transfer_content, status, raw_payload_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'unassigned', ?, ?)`
-      ).run(uId, txId, gateway, accountNumber, amount, content, JSON.stringify(payload || {}), now);
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'unassigned', $7, $8)`,
+        [uId, txId, gateway, accountNumber, amount, content, JSON.stringify(payload || {}), now]
+      );
 
       return { matched: false, unmatchedId: uId, amount, content };
     }
 
-    // 3. Khớp đơn hàng -> Cộng ĐÚNG số tiền thực nhận vào Ví (không bao giờ làm mất tiền khách)
     const newReceived = (Number(order.received_amount) || 0) + amount;
     const expected = Number(order.expected_amount) || 0;
     let nextStatus = 'paid';
     if (newReceived < expected) nextStatus = 'underpaid';
     else if (newReceived > expected) nextStatus = 'overpaid';
 
-    db.prepare(
+    await tx.query(
       `UPDATE payment_orders
-       SET received_amount = ?, status = ?, sepay_tx_id = ?, transfer_content = ?,
-           raw_webhook_json = ?, paid_at = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(
-      newReceived,
-      nextStatus,
-      txId,
-      content,
-      JSON.stringify(payload || {}),
-      now,
-      now,
-      order.id
+       SET received_amount = $1, status = $2, sepay_tx_id = $3, transfer_content = $4,
+           raw_webhook_json = $5, paid_at = $6, updated_at = $7
+       WHERE id = $8`,
+      [
+        newReceived,
+        nextStatus,
+        txId,
+        content,
+        JSON.stringify(payload || {}),
+        now,
+        now,
+        order.id
+      ]
     );
 
     const statusDesc =
@@ -425,7 +417,7 @@ function processSepayWebhook(payload) {
           ? `Nạp ví SePay (chuyển thừa đơn ${order.order_code}: cộng đủ ${amount.toLocaleString('vi-VN')}đ vào ví)`
           : `Nạp ví tự động qua SePay (Đơn ${order.order_code})`;
 
-    const mutation = applyWalletMutationInTx({
+    const mutation = await applyWalletMutationInTx(tx, {
       userId: order.user_id,
       orderId: order.id,
       type: 'sepay_topup',
@@ -448,29 +440,62 @@ function processSepayWebhook(payload) {
   });
 }
 
-function logAdminAuditInTx({ adminId, action, targetType, targetId, reason, beforeObj, afterObj, ipAddress = '' }) {
-  db.prepare(
+async function logAdminAuditInTx(
+  tx,
+  { adminId, action, targetType, targetId, reason, beforeObj, afterObj, ipAddress = '' }
+) {
+  await tx.query(
     `INSERT INTO admin_audit_logs (
       id, admin_id, action, target_type, target_id, reason, before_json, after_json, ip_address, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    newId('aud'),
-    adminId,
-    action,
-    targetType || '',
-    targetId || '',
-    String(reason || '').trim(),
-    JSON.stringify(beforeObj || {}),
-    JSON.stringify(afterObj || {}),
-    ipAddress,
-    new Date().toISOString()
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [
+      newId('aud'),
+      adminId,
+      action,
+      targetType || '',
+      targetId || '',
+      String(reason || '').trim(),
+      JSON.stringify(beforeObj || {}),
+      JSON.stringify(afterObj || {}),
+      ipAddress,
+      new Date().toISOString()
+    ]
+  );
+}
+
+async function recordAdminAudit({
+  adminId,
+  action,
+  targetType = '',
+  targetId = '',
+  reason = '',
+  before = {},
+  after = {},
+  ipAddress = ''
+}) {
+  await query(
+    `INSERT INTO admin_audit_logs (
+      id, admin_id, action, target_type, target_id, reason, before_json, after_json, ip_address, created_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [
+      newId('aud'),
+      adminId,
+      action,
+      targetType || '',
+      String(targetId || ''),
+      String(reason || '').trim(),
+      JSON.stringify(before || {}),
+      JSON.stringify(after || {}),
+      String(ipAddress || ''),
+      new Date().toISOString()
+    ]
   );
 }
 
 /**
  * Admin: Cộng / Trừ ví thủ công (bắt buộc có lý do, ghi sổ cái + audit log)
  */
-function adminAdjustWallet({ adminId, userId, deltaVnd, reason, ipAddress = '' }) {
+async function adminAdjustWallet({ adminId, userId, deltaVnd, reason, ipAddress = '' }) {
   const delta = Math.round(Number(deltaVnd) || 0);
   if (!delta) {
     const err = new Error('Số tiền điều chỉnh phải khác 0.');
@@ -484,9 +509,9 @@ function adminAdjustWallet({ adminId, userId, deltaVnd, reason, ipAddress = '' }
     throw err;
   }
 
-  return runAtomic(() => {
+  return runAtomic(async (tx) => {
     const type = delta > 0 ? 'admin_credit' : 'admin_debit';
-    const mutation = applyWalletMutationInTx({
+    const mutation = await applyWalletMutationInTx(tx, {
       userId,
       type,
       deltaVnd: delta,
@@ -497,7 +522,7 @@ function adminAdjustWallet({ adminId, userId, deltaVnd, reason, ipAddress = '' }
       allowNegative: false
     });
 
-    logAdminAuditInTx({
+    await logAdminAuditInTx(tx, {
       adminId,
       action: 'adjust_wallet',
       targetType: 'user',
@@ -515,10 +540,10 @@ function adminAdjustWallet({ adminId, userId, deltaVnd, reason, ipAddress = '' }
 /**
  * Admin: Duyệt tay 1 đơn pending/underpaid khi ngân hàng lỗi webhook
  */
-function adminApproveOrder({ adminId, orderId, amountVnd, reason, ipAddress = '' }) {
+async function adminApproveOrder({ adminId, orderId, amountVnd, reason, ipAddress = '' }) {
   const cleanReason = String(reason || '').trim() || 'Admin duyệt tay đối soát ngân hàng';
-  return runAtomic(() => {
-    const order = db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(orderId);
+  return runAtomic(async (tx) => {
+    const order = await tx.queryOne('SELECT * FROM payment_orders WHERE id = $1 FOR UPDATE', [orderId]);
     if (!order) {
       const err = new Error('Không tìm thấy đơn thanh toán.');
       err.statusCode = 404;
@@ -530,7 +555,9 @@ function adminApproveOrder({ adminId, orderId, amountVnd, reason, ipAddress = ''
       throw err;
     }
 
-    const creditAmount = Math.round(Number(amountVnd) || (Number(order.expected_amount) - Number(order.received_amount)));
+    const creditAmount = Math.round(
+      Number(amountVnd) || Number(order.expected_amount) - Number(order.received_amount)
+    );
     if (creditAmount <= 0) {
       const err = new Error('Số tiền cộng bù phải lớn hơn 0.');
       err.statusCode = 400;
@@ -539,13 +566,14 @@ function adminApproveOrder({ adminId, orderId, amountVnd, reason, ipAddress = ''
 
     const now = new Date().toISOString();
     const newReceived = (Number(order.received_amount) || 0) + creditAmount;
-    db.prepare(
+    await tx.query(
       `UPDATE payment_orders
-       SET received_amount = ?, status = 'manual_approved', paid_at = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(newReceived, now, now, order.id);
+       SET received_amount = $1, status = 'manual_approved', paid_at = $2, updated_at = $3
+       WHERE id = $4`,
+      [newReceived, now, now, order.id]
+    );
 
-    const mutation = applyWalletMutationInTx({
+    const mutation = await applyWalletMutationInTx(tx, {
       userId: order.user_id,
       orderId: order.id,
       type: 'admin_credit',
@@ -557,7 +585,7 @@ function adminApproveOrder({ adminId, orderId, amountVnd, reason, ipAddress = ''
       allowNegative: true
     });
 
-    logAdminAuditInTx({
+    await logAdminAuditInTx(tx, {
       adminId,
       action: 'approve_order',
       targetType: 'payment_order',
@@ -575,10 +603,10 @@ function adminApproveOrder({ adminId, orderId, amountVnd, reason, ipAddress = ''
 /**
  * Admin: Gán giao dịch "lạc mã" (unmatched_webhooks) cho đúng người dùng & cộng ví 1 chạm
  */
-function adminAssignUnmatched({ adminId, unmatchedId, userId, reason, ipAddress = '' }) {
+async function adminAssignUnmatched({ adminId, unmatchedId, userId, reason, ipAddress = '' }) {
   const cleanReason = String(reason || '').trim() || 'Đối soát giao dịch chuyển khoản sai/thiếu nội dung';
-  return runAtomic(() => {
-    const row = db.prepare('SELECT * FROM unmatched_webhooks WHERE id = ?').get(unmatchedId);
+  return runAtomic(async (tx) => {
+    const row = await tx.queryOne('SELECT * FROM unmatched_webhooks WHERE id = $1 FOR UPDATE', [unmatchedId]);
     if (!row) {
       const err = new Error('Không tìm thấy giao dịch lạc mã.');
       err.statusCode = 404;
@@ -590,7 +618,7 @@ function adminAssignUnmatched({ adminId, unmatchedId, userId, reason, ipAddress 
       throw err;
     }
 
-    const mutation = applyWalletMutationInTx({
+    const mutation = await applyWalletMutationInTx(tx, {
       userId,
       type: 'sepay_topup',
       deltaVnd: Number(row.amount_vnd),
@@ -602,13 +630,14 @@ function adminAssignUnmatched({ adminId, unmatchedId, userId, reason, ipAddress 
     });
 
     const now = new Date().toISOString();
-    db.prepare(
+    await tx.query(
       `UPDATE unmatched_webhooks
-       SET status = 'resolved', assigned_user_id = ?, resolved_by = ?, resolved_note = ?, resolved_at = ?
-       WHERE id = ?`
-    ).run(userId, adminId, cleanReason, now, row.id);
+       SET status = 'resolved', assigned_user_id = $1, resolved_by = $2, resolved_note = $3, resolved_at = $4
+       WHERE id = $5`,
+      [userId, adminId, cleanReason, now, row.id]
+    );
 
-    logAdminAuditInTx({
+    await logAdminAuditInTx(tx, {
       adminId,
       action: 'assign_unmatched',
       targetType: 'unmatched_webhook',
@@ -623,24 +652,24 @@ function adminAssignUnmatched({ adminId, unmatchedId, userId, reason, ipAddress 
   });
 }
 
-function adminToggleUserLock({ adminId, userId, isLocked, reason, ipAddress = '' }) {
+async function adminToggleUserLock({ adminId, userId, isLocked, reason, ipAddress = '' }) {
   if (adminId === userId) {
     const err = new Error('Không thể tự khóa tài khoản Admin đang đăng nhập.');
     err.statusCode = 400;
     throw err;
   }
   const cleanReason = String(reason || '').trim() || (isLocked ? 'Khóa tài khoản vi phạm' : 'Mở khóa tài khoản');
-  return runAtomic(() => {
-    const user = db.prepare('SELECT id, email, is_locked FROM users WHERE id = ?').get(userId);
+  return runAtomic(async (tx) => {
+    const user = await tx.queryOne('SELECT id, email, is_locked FROM users WHERE id = $1 FOR UPDATE', [userId]);
     if (!user) {
       const err = new Error('Không tìm thấy người dùng.');
       err.statusCode = 404;
       throw err;
     }
     const nextVal = isLocked ? 1 : 0;
-    db.prepare('UPDATE users SET is_locked = ? WHERE id = ?').run(nextVal, userId);
+    await tx.query('UPDATE users SET is_locked = $1 WHERE id = $2', [nextVal, userId]);
 
-    logAdminAuditInTx({
+    await logAdminAuditInTx(tx, {
       adminId,
       action: 'toggle_lock',
       targetType: 'user',
@@ -686,6 +715,7 @@ module.exports = {
   refundWalletAtomic,
   verifySepayWebhookAuth,
   processSepayWebhook,
+  recordAdminAudit,
   adminAdjustWallet,
   adminApproveOrder,
   adminAssignUnmatched,

@@ -1,5 +1,5 @@
 const { AsyncLocalStorage } = require('async_hooks');
-const { db, newId } = require('../db/database');
+const { query, queryOne, queryAll, newId } = require('../db/database');
 
 const telemetryStorage = new AsyncLocalStorage();
 
@@ -35,11 +35,11 @@ function getAgentLabel(agentKey) {
   return AGENT_META[agentKey]?.label || agentKey || 'Khác';
 }
 
-function getExchangeRateVnd() {
+async function getExchangeRateVnd() {
   try {
-    const row = db
-      .prepare("SELECT value FROM ai_telemetry_settings WHERE key = 'usd_to_vnd_rate'")
-      .get();
+    const row = await queryOne(
+      "SELECT value FROM ai_telemetry_settings WHERE key = 'usd_to_vnd_rate'"
+    );
     const n = Number(row?.value);
     return Number.isFinite(n) && n >= 1000 ? Math.round(n) : 25500;
   } catch {
@@ -54,10 +54,10 @@ function normalizeModelKey(rawModel = '') {
   return s.replace(/^(openai|gemini|github|openrouter|groq):/i, '').replace(/^models\//i, '');
 }
 
-function getAllPricing() {
-  const rows = db
-    .prepare('SELECT * FROM ai_model_pricing ORDER BY provider ASC, model_key ASC')
-    .all();
+async function getAllPricing() {
+  const rows = await queryAll(
+    'SELECT * FROM ai_model_pricing ORDER BY provider ASC, model_key ASC'
+  );
   return rows.map((r) => ({
     modelKey: r.model_key,
     displayName: r.display_name,
@@ -65,14 +65,14 @@ function getAllPricing() {
     inputUsdPer1M: Number(r.input_usd_per_1m) || 0,
     outputUsdPer1M: Number(r.output_usd_per_1m) || 0,
     cachedInputUsdPer1M: Number(r.cached_input_usd_per_1m) || 0,
-    isFreeTier: r.is_free_tier === 1,
+    isFreeTier: Number(r.is_free_tier) === 1,
     updatedAt: r.updated_at
   }));
 }
 
-function resolveModelPricing(modelName, provider = 'gemini') {
+async function resolveModelPricing(modelName, provider = 'gemini') {
   const key = normalizeModelKey(modelName);
-  const all = db.prepare('SELECT * FROM ai_model_pricing').all();
+  const all = await queryAll('SELECT * FROM ai_model_pricing');
   let match = all.find((r) => r.model_key.toLowerCase() === key);
   if (!match) {
     match = all.find((r) => key.startsWith(r.model_key.toLowerCase()) || r.model_key.toLowerCase().startsWith(key));
@@ -92,7 +92,7 @@ function resolveModelPricing(modelName, provider = 'gemini') {
     inputUsdPer1M: Number(match.input_usd_per_1m) || 0,
     outputUsdPer1M: Number(match.output_usd_per_1m) || 0,
     cachedInputUsdPer1M: Number(match.cached_input_usd_per_1m) || 0,
-    isFreeTier: match.is_free_tier === 1
+    isFreeTier: Number(match.is_free_tier) === 1
   };
 }
 
@@ -150,58 +150,63 @@ function recordAiUsage({
   sourceRef = null,
   metadata = {}
 }) {
-  try {
-    const ctx = getTelemetryContext();
-    const resolvedUserId = userId || ctx.userId || null;
-    const resolvedAgent =
-      featureAgent && featureAgent !== 'unknown'
-        ? featureAgent
-        : ctx.featureAgent || 'unknown';
-    const mergedMeta = { ...(ctx.metadata || {}), ...(metadata || {}) };
+  // Chụp AsyncLocalStorage context đồng bộ trước khi chạy bất đồng bộ xuống PostgreSQL
+  const ctx = getTelemetryContext();
+  const resolvedUserId = userId || ctx.userId || null;
+  const resolvedAgent =
+    featureAgent && featureAgent !== 'unknown'
+      ? featureAgent
+      : ctx.featureAgent || 'unknown';
+  const mergedMeta = { ...(ctx.metadata || {}), ...(metadata || {}) };
 
-    const inTok = Math.max(0, Math.round(Number(inputTokens) || 0));
-    const outTok = Math.max(0, Math.round(Number(outputTokens) || 0));
-    const cacheTok = Math.max(0, Math.round(Number(cachedTokens) || 0));
-    const totTok = Math.max(inTok + outTok, Math.round(Number(totalTokens) || 0));
-    const normModel = normalizeModelKey(model);
-    const pricing = resolveModelPricing(normModel, provider);
-    const { projectedUsd, actualUsd } = computeCostUsd({
-      inputTokens: inTok,
-      outputTokens: outTok,
-      cachedTokens: cacheTok,
-      pricing
-    });
-    const exchangeRate = getExchangeRateVnd();
-    const now = new Date().toISOString();
+  const inTok = Math.max(0, Math.round(Number(inputTokens) || 0));
+  const outTok = Math.max(0, Math.round(Number(outputTokens) || 0));
+  const cacheTok = Math.max(0, Math.round(Number(cachedTokens) || 0));
+  const totTok = Math.max(inTok + outTok, Math.round(Number(totalTokens) || 0));
+  const normModel = normalizeModelKey(model);
+  const now = new Date().toISOString();
 
-    db.prepare(
-      `INSERT INTO ai_token_usage
-        (id, user_id, feature_agent, provider, model, input_tokens, output_tokens, cached_tokens, total_tokens,
-         latency_ms, status, error_message, projected_cost_usd, actual_cost_usd, exchange_rate_vnd, source_ref, metadata_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      newId('tok'),
-      resolvedUserId,
-      String(resolvedAgent),
-      String(provider || 'gemini'),
-      normModel,
-      inTok,
-      outTok,
-      cacheTok,
-      totTok,
-      Math.max(0, Math.round(Number(latencyMs) || 0)),
-      status === 'error' ? 'error' : 'success',
-      String(errorMessage || '').slice(0, 300),
-      projectedUsd,
-      actualUsd,
-      exchangeRate,
-      sourceRef || null,
-      JSON.stringify(mergedMeta),
-      now
-    );
-  } catch (err) {
-    console.warn('[tokenTelemetry] Failed to record AI usage:', err?.message);
-  }
+  return (async () => {
+    try {
+      const pricing = await resolveModelPricing(normModel, provider);
+      const { projectedUsd, actualUsd } = computeCostUsd({
+        inputTokens: inTok,
+        outputTokens: outTok,
+        cachedTokens: cacheTok,
+        pricing
+      });
+      const exchangeRate = await getExchangeRateVnd();
+
+      await query(
+        `INSERT INTO ai_token_usage
+          (id, user_id, feature_agent, provider, model, input_tokens, output_tokens, cached_tokens, total_tokens,
+           latency_ms, status, error_message, projected_cost_usd, actual_cost_usd, exchange_rate_vnd, source_ref, metadata_json, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+        [
+          newId('tok'),
+          resolvedUserId,
+          String(resolvedAgent),
+          String(provider || 'gemini'),
+          normModel,
+          inTok,
+          outTok,
+          cacheTok,
+          totTok,
+          Math.max(0, Math.round(Number(latencyMs) || 0)),
+          status === 'error' ? 'error' : 'success',
+          String(errorMessage || '').slice(0, 300),
+          projectedUsd,
+          actualUsd,
+          exchangeRate,
+          sourceRef || null,
+          JSON.stringify(mergedMeta),
+          now
+        ]
+      );
+    } catch (err) {
+      console.warn('[tokenTelemetry] Failed to record AI usage:', err?.message);
+    }
+  })();
 }
 
 // ---------- Vietnam (+07:00) Time Bucketing Helpers ----------
@@ -319,37 +324,36 @@ function bucketKeyForTimestamp(isoStr, granularity) {
 /**
  * Truy vấn tổng hợp AI Token Analytics cho Admin Tab 6
  */
-function getTokenAnalytics({ granularity = 'day', costMode = 'projected', agent = '', model = '' } = {}) {
+async function getTokenAnalytics({ granularity = 'day', costMode = 'projected', agent = '', model = '' } = {}) {
   const validGranularity = ['hour', 'day', 'week', 'month', 'year'].includes(granularity)
     ? granularity
     : 'day';
   const useActual = costMode === 'actual';
-  const exchangeRate = getExchangeRateVnd();
+  const exchangeRate = await getExchangeRateVnd();
   const { startIso, buckets } = getRangeAndBuckets(validGranularity);
 
-  const where = ['t.created_at >= ?'];
+  const where = ['t.created_at >= $1'];
   const params = [startIso];
   if (agent && agent !== 'all') {
-    where.push('t.feature_agent = ?');
     params.push(agent);
+    where.push(`t.feature_agent = $${params.length}`);
   }
   if (model && model !== 'all') {
-    where.push('t.model = ?');
     params.push(model);
+    where.push(`t.model = $${params.length}`);
   }
 
-  const rows = db
-    .prepare(
-      `SELECT t.*, u.email AS user_email, u.full_name AS user_name
-       FROM ai_token_usage t
-       LEFT JOIN users u ON u.id = t.user_id
-       WHERE ${where.join(' AND ')}
-       ORDER BY t.created_at DESC`
-    )
-    .all(...params);
+  const rows = await queryAll(
+    `SELECT t.*, u.email AS user_email, u.full_name AS user_name
+     FROM ai_token_usage t
+     LEFT JOIN users u ON u.id = t.user_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY t.created_at DESC`,
+    params
+  );
 
   // Recompute cost dynamically using latest pricing table so changing pricing immediately reflects in projections
-  const pricingList = getAllPricing();
+  const pricingList = await getAllPricing();
   const pricingMap = new Map(pricingList.map((p) => [p.modelKey.toLowerCase(), p]));
   const getLivePricing = (modelName, provider) => {
     const key = normalizeModelKey(modelName);
@@ -528,18 +532,16 @@ function getTokenAnalytics({ granularity = 'day', costMode = 'projected', agent 
   }
 
   // Revenue in same period (wallet exam charges minus refunds) for Gross Margin insight
-  const periodChargedVnd =
-    db
-      .prepare(
-        "SELECT COALESCE(SUM(ABS(amount_vnd)), 0) AS s FROM wallet_ledger WHERE type = 'exam_charge' AND created_at >= ?"
-      )
-      .get(startIso)?.s || 0;
-  const periodRefundVnd =
-    db
-      .prepare(
-        "SELECT COALESCE(SUM(amount_vnd), 0) AS s FROM wallet_ledger WHERE type = 'ai_refund' AND created_at >= ?"
-      )
-      .get(startIso)?.s || 0;
+  const periodChargedRow = await queryOne(
+    "SELECT COALESCE(SUM(ABS(amount_vnd)), 0) AS s FROM wallet_ledger WHERE type = 'exam_charge' AND created_at >= $1",
+    [startIso]
+  );
+  const periodChargedVnd = Number(periodChargedRow?.s) || 0;
+  const periodRefundRow = await queryOne(
+    "SELECT COALESCE(SUM(amount_vnd), 0) AS s FROM wallet_ledger WHERE type = 'ai_refund' AND created_at >= $1",
+    [startIso]
+  );
+  const periodRefundVnd = Number(periodRefundRow?.s) || 0;
   const netRevenueVnd = Math.max(0, periodChargedVnd - periodRefundVnd);
 
   const activeCostUsd = useActual ? totalActualUsd : totalProjectedUsd;
@@ -629,43 +631,41 @@ function getTokenAnalytics({ granularity = 'day', costMode = 'projected', agent 
   };
 }
 
-function getUserTokenHistory(userId, { page = 1, limit = 30, agent = '' } = {}) {
+async function getUserTokenHistory(userId, { page = 1, limit = 30, agent = '' } = {}) {
   const safeLimit = Math.min(100, Math.max(5, Number(limit) || 30));
   const safePage = Math.max(1, Number(page) || 1);
   const offset = (safePage - 1) * safeLimit;
-  const exchangeRate = getExchangeRateVnd();
+  const exchangeRate = await getExchangeRateVnd();
 
-  const where = ['user_id = ?'];
+  const where = ['user_id = $1'];
   const params = [userId];
   if (agent && agent !== 'all') {
-    where.push('feature_agent = ?');
     params.push(agent);
+    where.push(`feature_agent = $${params.length}`);
   }
   const whereSql = where.join(' AND ');
 
-  const agg = db
-    .prepare(
-      `SELECT
-        COUNT(*) AS total_calls,
-        COALESCE(SUM(input_tokens), 0) AS input_tokens,
-        COALESCE(SUM(output_tokens), 0) AS output_tokens,
-        COALESCE(SUM(total_tokens), 0) AS total_tokens,
-        COALESCE(SUM(projected_cost_usd), 0) AS projected_cost_usd,
-        COALESCE(SUM(actual_cost_usd), 0) AS actual_cost_usd,
-        MAX(created_at) AS last_used_at
-       FROM ai_token_usage WHERE ${whereSql}`
-    )
-    .get(...params);
+  const agg = await queryOne(
+    `SELECT
+      COUNT(*) AS total_calls,
+      COALESCE(SUM(input_tokens), 0) AS input_tokens,
+      COALESCE(SUM(output_tokens), 0) AS output_tokens,
+      COALESCE(SUM(total_tokens), 0) AS total_tokens,
+      COALESCE(SUM(projected_cost_usd), 0) AS projected_cost_usd,
+      COALESCE(SUM(actual_cost_usd), 0) AS actual_cost_usd,
+      MAX(created_at) AS last_used_at
+     FROM ai_token_usage WHERE ${whereSql}`,
+    params
+  );
 
-  const items = db
-    .prepare(
-      `SELECT * FROM ai_token_usage
-       WHERE ${whereSql}
-       ORDER BY created_at DESC
-       LIMIT ? OFFSET ?`
-    )
-    .all(...params, safeLimit, offset)
-    .map((r) => ({
+  const itemRows = await queryAll(
+    `SELECT * FROM ai_token_usage
+     WHERE ${whereSql}
+     ORDER BY created_at DESC
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, safeLimit, offset]
+  );
+  const items = itemRows.map((r) => ({
       id: r.id,
       featureAgent: r.feature_agent,
       agentLabel: getAgentLabel(r.feature_agent),
@@ -706,28 +706,26 @@ function getUserTokenHistory(userId, { page = 1, limit = 30, agent = '' } = {}) 
   };
 }
 
-function getOverviewTokenKpis() {
+async function getOverviewTokenKpis() {
   const nowUtc = new Date();
   const nowVn = toVnDate(nowUtc);
   const startOfDayVn = new Date(Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate()));
   const startOfMonthVn = new Date(Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), 1));
   const startOfDayIso = new Date(startOfDayVn.getTime() - VN_OFFSET_MS).toISOString();
   const startOfMonthIso = new Date(startOfMonthVn.getTime() - VN_OFFSET_MS).toISOString();
-  const exchangeRate = getExchangeRateVnd();
+  const exchangeRate = await getExchangeRateVnd();
 
-  const today = db
-    .prepare(
-      'SELECT COALESCE(SUM(total_tokens), 0) AS tok, COUNT(*) AS calls FROM ai_token_usage WHERE created_at >= ?'
-    )
-    .get(startOfDayIso);
-  const month = db
-    .prepare(
-      'SELECT COALESCE(SUM(total_tokens), 0) AS tok, COALESCE(SUM(projected_cost_usd), 0) AS p_usd, COALESCE(SUM(actual_cost_usd), 0) AS a_usd, COUNT(*) AS calls FROM ai_token_usage WHERE created_at >= ?'
-    )
-    .get(startOfMonthIso);
-  const allTime = db
-    .prepare('SELECT COALESCE(SUM(total_tokens), 0) AS tok FROM ai_token_usage')
-    .get();
+  const today = await queryOne(
+    'SELECT COALESCE(SUM(total_tokens), 0) AS tok, COUNT(*) AS calls FROM ai_token_usage WHERE created_at >= $1',
+    [startOfDayIso]
+  );
+  const month = await queryOne(
+    'SELECT COALESCE(SUM(total_tokens), 0) AS tok, COALESCE(SUM(projected_cost_usd), 0) AS p_usd, COALESCE(SUM(actual_cost_usd), 0) AS a_usd, COUNT(*) AS calls FROM ai_token_usage WHERE created_at >= $1',
+    [startOfMonthIso]
+  );
+  const allTime = await queryOne(
+    'SELECT COALESCE(SUM(total_tokens), 0) AS tok FROM ai_token_usage'
+  );
 
   return {
     tokensToday: Number(today?.tok) || 0,
@@ -741,7 +739,7 @@ function getOverviewTokenKpis() {
   };
 }
 
-function upsertModelPricing({
+async function upsertModelPricing({
   modelKey,
   displayName,
   provider = 'gemini',
@@ -753,41 +751,43 @@ function upsertModelPricing({
   const key = normalizeModelKey(modelKey);
   if (!key) throw new Error('Thiếu mã model.');
   const now = new Date().toISOString();
-  db.prepare(
+  await query(
     `INSERT INTO ai_model_pricing
       (model_key, display_name, provider, input_usd_per_1m, output_usd_per_1m, cached_input_usd_per_1m, is_free_tier, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(model_key) DO UPDATE SET
-      display_name = excluded.display_name,
-      provider = excluded.provider,
-      input_usd_per_1m = excluded.input_usd_per_1m,
-      output_usd_per_1m = excluded.output_usd_per_1m,
-      cached_input_usd_per_1m = excluded.cached_input_usd_per_1m,
-      is_free_tier = excluded.is_free_tier,
-      updated_at = excluded.updated_at`
-  ).run(
-    key,
-    String(displayName || key).trim(),
-    String(provider || 'gemini').trim().toLowerCase(),
-    Math.max(0, Number(inputUsdPer1M) || 0),
-    Math.max(0, Number(outputUsdPer1M) || 0),
-    Math.max(0, Number(cachedInputUsdPer1M) || 0),
-    isFreeTier ? 1 : 0,
-    now
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (model_key) DO UPDATE SET
+      display_name = EXCLUDED.display_name,
+      provider = EXCLUDED.provider,
+      input_usd_per_1m = EXCLUDED.input_usd_per_1m,
+      output_usd_per_1m = EXCLUDED.output_usd_per_1m,
+      cached_input_usd_per_1m = EXCLUDED.cached_input_usd_per_1m,
+      is_free_tier = EXCLUDED.is_free_tier,
+      updated_at = EXCLUDED.updated_at`,
+    [
+      key,
+      String(displayName || key).trim(),
+      String(provider || 'gemini').trim().toLowerCase(),
+      Math.max(0, Number(inputUsdPer1M) || 0),
+      Math.max(0, Number(outputUsdPer1M) || 0),
+      Math.max(0, Number(cachedInputUsdPer1M) || 0),
+      isFreeTier ? 1 : 0,
+      now
+    ]
   );
   return getAllPricing();
 }
 
-function updateExchangeRateVnd(rate) {
+async function updateExchangeRateVnd(rate) {
   const n = Math.round(Number(rate));
   if (!Number.isFinite(n) || n < 1000 || n > 1000000) {
     throw new Error('Tỷ giá USD/VNĐ không hợp lệ.');
   }
   const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO ai_telemetry_settings (key, value, updated_at) VALUES ('usd_to_vnd_rate', ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).run(String(n), now);
+  await query(
+    `INSERT INTO ai_telemetry_settings (key, value, updated_at) VALUES ('usd_to_vnd_rate', $1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+    [String(n), now]
+  );
   return n;
 }
 
@@ -797,38 +797,37 @@ function csvEscape(val) {
   return s;
 }
 
-function exportTokenUsageCsv({ granularity = 'day', agent = '', model = '', userId = '' } = {}) {
+async function exportTokenUsageCsv({ granularity = 'day', agent = '', model = '', userId = '' } = {}) {
   const validGranularity = ['hour', 'day', 'week', 'month', 'year'].includes(granularity)
     ? granularity
     : 'day';
   const { startIso } = getRangeAndBuckets(validGranularity);
-  const exchangeRate = getExchangeRateVnd();
+  const exchangeRate = await getExchangeRateVnd();
 
-  const where = ['t.created_at >= ?'];
+  const where = ['t.created_at >= $1'];
   const params = [startIso];
   if (agent && agent !== 'all') {
-    where.push('t.feature_agent = ?');
     params.push(agent);
+    where.push(`t.feature_agent = $${params.length}`);
   }
   if (model && model !== 'all') {
-    where.push('t.model = ?');
     params.push(model);
+    where.push(`t.model = $${params.length}`);
   }
   if (userId) {
-    where.push('t.user_id = ?');
     params.push(userId);
+    where.push(`t.user_id = $${params.length}`);
   }
 
-  const rows = db
-    .prepare(
-      `SELECT t.*, u.email AS user_email, u.full_name AS user_name
-       FROM ai_token_usage t
-       LEFT JOIN users u ON u.id = t.user_id
-       WHERE ${where.join(' AND ')}
-       ORDER BY t.created_at DESC
-       LIMIT 10000`
-    )
-    .all(...params);
+  const rows = await queryAll(
+    `SELECT t.*, u.email AS user_email, u.full_name AS user_name
+     FROM ai_token_usage t
+     LEFT JOIN users u ON u.id = t.user_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY t.created_at DESC
+     LIMIT 10000`,
+    params
+  );
 
   const header = [
     'Thoi gian (UTC+7)',

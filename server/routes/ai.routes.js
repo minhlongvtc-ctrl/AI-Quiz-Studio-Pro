@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const env = require('../config/env');
-const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { query, queryOne, queryAll, withTransaction, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const aiService = require('../services/aiService');
 const {
@@ -68,9 +68,10 @@ router.post('/summarize-document', requireAuth, async (req, res) => {
     if (!documentId) {
       return res.status(400).json({ error: 'Thiếu documentId.' });
     }
-    const doc = db
-      .prepare('SELECT * FROM documents WHERE id = ? AND user_id = ?')
-      .get(documentId, req.user.id);
+    const doc = await queryOne(
+      'SELECT * FROM documents WHERE id = $1 AND user_id = $2',
+      [documentId, req.user.id]
+    );
     if (!doc) {
       return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
     }
@@ -103,9 +104,9 @@ router.post('/summarize-document', requireAuth, async (req, res) => {
         })
     );
 
-    db.prepare('UPDATE documents SET summary_markdown = ?, ai_summarized = 1 WHERE id = ?').run(
-      result.summaryMarkdown,
-      doc.id
+    await query(
+      'UPDATE documents SET summary_markdown = $1, ai_summarized = 1 WHERE id = $2',
+      [result.summaryMarkdown, doc.id]
     );
 
     return res.json({
@@ -149,10 +150,10 @@ router.post('/propose-sets', requireAuth, async (req, res) => {
     }
 
     const { documentIds, prompt, apiKey, model, thinkingLevel } = parsed.data;
-    const placeholders = documentIds.map(() => '?').join(',');
-    const docs = db
-      .prepare(`SELECT * FROM documents WHERE user_id = ? AND id IN (${placeholders})`)
-      .all(req.user.id, ...documentIds);
+    const docs = await queryAll(
+      'SELECT * FROM documents WHERE user_id = $1 AND id = ANY($2::text[])',
+      [req.user.id, documentIds]
+    );
 
     if (docs.length === 0) {
       return res.status(404).json({ error: 'Không tìm thấy tài liệu đã chọn.' });
@@ -172,17 +173,18 @@ router.post('/propose-sets', requireAuth, async (req, res) => {
 
     const proposalId = newId('prop');
     const now = new Date().toISOString();
-    db.prepare(
+    await query(
       `INSERT INTO ai_proposals (id, user_id, document_ids_json, user_prompt, proposals_json, model_used, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      proposalId,
-      req.user.id,
-      JSON.stringify(docs.map((d) => d.id)),
-      prompt,
-      JSON.stringify({ documentOverview: result.documentOverview, proposals: result.proposals }),
-      result.modelUsed,
-      now
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        proposalId,
+        req.user.id,
+        JSON.stringify(docs.map((d) => d.id)),
+        prompt,
+        JSON.stringify({ documentOverview: result.documentOverview, proposals: result.proposals }),
+        result.modelUsed,
+        now
+      ]
     );
 
     return res.json({
@@ -223,9 +225,10 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
     }
 
     const { proposalId, selectedKey, questionCount, prompt: latestPrompt, extraPrompt, apiKey, model, thinkingLevel } = parsed.data;
-    const propRow = db
-      .prepare('SELECT * FROM ai_proposals WHERE id = ? AND user_id = ?')
-      .get(proposalId, req.user.id);
+    const propRow = await queryOne(
+      'SELECT * FROM ai_proposals WHERE id = $1 AND user_id = $2',
+      [proposalId, req.user.id]
+    );
 
     if (!propRow) {
       return res.status(404).json({ error: 'Không tìm thấy phiên đề xuất AI.' });
@@ -238,11 +241,11 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
     }
 
     const docIds = JSON.parse(propRow.document_ids_json || '[]');
-    const placeholders = docIds.map(() => '?').join(',');
     const docs = docIds.length
-      ? db
-          .prepare(`SELECT * FROM documents WHERE user_id = ? AND id IN (${placeholders})`)
-          .all(req.user.id, ...docIds)
+      ? await queryAll(
+          'SELECT * FROM documents WHERE user_id = $1 AND id = ANY($2::text[])',
+          [req.user.id, docIds]
+        )
       : [];
 
     if (docs.length === 0) {
@@ -266,46 +269,50 @@ router.post('/generate-quiz', requireAuth, async (req, res) => {
     const quizId = newId('quiz');
     const now = new Date().toISOString();
     const estSec = computeEstimatedDuration(generated.questions);
+    const savedQuestions = [];
 
-    db.prepare(
-      `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', 0, ?, ?)`
-    ).run(
-      quizId,
-      req.user.id,
-      proposalId,
-      generated.title,
-      generated.description || selectedProposal.rationale,
-      generated.goalType || selectedProposal.goalType,
-      generated.questions.length,
-      estSec,
-      now,
-      now
-    );
-
-    const insertQ = db.prepare(
-      `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    const savedQuestions = generated.questions.map((q, idx) => {
-      const qId = newId('q');
-      const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
-      insertQ.run(
-        qId,
-        quizId,
-        idx,
-        q.section || '',
-        q.sourceRef || '',
-        q.difficulty || 'medium',
-        Number(q.timeLimitSec) || 20,
-        Number(q.revealDurationSec) || 5,
-        q.question,
-        JSON.stringify(normalizedOpts),
-        Number(q.correctIndex),
-        q.explanation || ''
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', 0, $9, $10)`,
+        [
+          quizId,
+          req.user.id,
+          proposalId,
+          generated.title,
+          generated.description || selectedProposal.rationale,
+          generated.goalType || selectedProposal.goalType,
+          generated.questions.length,
+          estSec,
+          now,
+          now
+        ]
       );
-      return { id: qId, orderIndex: idx, ...q, options: normalizedOpts };
+
+      for (let idx = 0; idx < generated.questions.length; idx += 1) {
+        const q = generated.questions[idx];
+        const qId = newId('q');
+        const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
+        await tx.query(
+          `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            qId,
+            quizId,
+            idx,
+            q.section || '',
+            q.sourceRef || '',
+            q.difficulty || 'medium',
+            Number(q.timeLimitSec) || 20,
+            Number(q.revealDurationSec) || 5,
+            q.question,
+            JSON.stringify(normalizedOpts),
+            Number(q.correctIndex),
+            q.explanation || ''
+          ]
+        );
+        savedQuestions.push({ id: qId, orderIndex: idx, ...q, options: normalizedOpts });
+      }
     });
 
     return res.status(201).json({
@@ -342,19 +349,21 @@ router.post('/regenerate-question', requireAuth, async (req, res) => {
 
     let contextMarkdown = '';
     if (quizId) {
-      const quiz = db
-        .prepare('SELECT source_proposal_id FROM quiz_sets WHERE id = ? AND user_id = ?')
-        .get(quizId, req.user.id);
+      const quiz = await queryOne(
+        'SELECT source_proposal_id FROM quiz_sets WHERE id = $1 AND user_id = $2',
+        [quizId, req.user.id]
+      );
       if (quiz?.source_proposal_id) {
-        const prop = db
-          .prepare('SELECT document_ids_json FROM ai_proposals WHERE id = ?')
-          .get(quiz.source_proposal_id);
+        const prop = await queryOne(
+          'SELECT document_ids_json FROM ai_proposals WHERE id = $1',
+          [quiz.source_proposal_id]
+        );
         const docIds = JSON.parse(prop?.document_ids_json || '[]');
         if (docIds.length > 0) {
-          const placeholders = docIds.map(() => '?').join(',');
-          const docs = db
-            .prepare(`SELECT summary_markdown FROM documents WHERE id IN (${placeholders})`)
-            .all(...docIds);
+          const docs = await queryAll(
+            'SELECT summary_markdown FROM documents WHERE id = ANY($1::text[])',
+            [docIds]
+          );
           contextMarkdown = docs.map((d) => d.summary_markdown).join('\n\n');
         }
       }

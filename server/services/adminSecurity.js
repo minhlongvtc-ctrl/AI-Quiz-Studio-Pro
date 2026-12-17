@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const QRCode = require('qrcode');
 const env = require('../config/env');
-const { db } = require('../db/database');
+const { query } = require('../db/database');
 
 const ADMIN_MFA_COOKIE =
   env.NODE_ENV === 'production' ? '__Host-quiz_admin_mfa' : 'quiz_admin_mfa';
@@ -218,7 +218,7 @@ function signAdminMfaToken(user) {
       ver
     },
     ADMIN_MFA_JWT_SECRET,
-    { expiresIn: '30m' }
+    { algorithm: 'HS256', expiresIn: '30m' }
   );
 }
 
@@ -245,7 +245,7 @@ function verifyAdminMfaCookie(req, user) {
   const token = req.cookies?.[ADMIN_MFA_COOKIE];
   if (!token) return { valid: false, reason: 'missing' };
   try {
-    const payload = jwt.verify(token, ADMIN_MFA_JWT_SECRET);
+    const payload = jwt.verify(token, ADMIN_MFA_JWT_SECRET, { algorithms: ['HS256'] });
     const currentVer = Number(user.adminTokenVersion ?? user.admin_token_version ?? 1);
     if (payload.scope !== 'admin_mfa' || payload.sub !== user.id || Number(payload.ver) !== currentVer) {
       return { valid: false, reason: 'mismatch' };
@@ -259,23 +259,24 @@ function verifyAdminMfaCookie(req, user) {
   }
 }
 
-function logAdminSecurityEvent(adminId, action, targetId, reason, ipAddress, details = {}) {
+async function logAdminSecurityEvent(adminId, action, targetId, reason, ipAddress, details = {}) {
   try {
-    db.prepare(
-      `INSERT INTO admin_audit_logs (id, admin_id, action, target_type, target_id, reason, details_json, ip_address, created_at)
-       VALUES (?, ?, ?, 'admin_security', ?, ?, ?, ?, ?)`
-    ).run(
-      `aud_${crypto.randomBytes(6).toString('hex')}`,
-      adminId,
-      action,
-      String(targetId || adminId),
-      String(reason || action),
-      JSON.stringify(details || {}),
-      String(ipAddress || ''),
-      new Date().toISOString()
+    await query(
+      `INSERT INTO admin_audit_logs (id, admin_id, action, target_type, target_id, reason, before_json, after_json, ip_address, created_at)
+       VALUES ($1, $2, $3, 'admin_security', $4, $5, '{}', $6, $7, $8)`,
+      [
+        `aud_${crypto.randomBytes(6).toString('hex')}`,
+        adminId,
+        action,
+        String(targetId || adminId),
+        String(reason || action),
+        JSON.stringify(details || {}),
+        String(ipAddress || ''),
+        new Date().toISOString()
+      ]
     );
-  } catch {
-    // non-fatal
+  } catch (err) {
+    console.error('[adminSecurity] logAdminSecurityEvent error:', err?.message);
   }
 }
 

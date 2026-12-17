@@ -2,7 +2,7 @@ const os = require('os');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const env = require('../config/env');
-const { db, newId } = require('../db/database');
+const { query, queryOne, queryAll, newId } = require('../db/database');
 const { buildTimeline, computeStudentTotals } = require('./quizClock');
 const {
   normalizeQuestionOptions,
@@ -15,13 +15,13 @@ const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const liveRooms = new Map(); // roomCode -> LiveRoom
 const qrCache = new Map(); // url -> dataUrl
 
-function generateRoomCode() {
+async function generateRoomCode() {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     let code = '';
     for (let i = 0; i < 6; i += 1) {
       code += ROOM_ALPHABET[crypto.randomInt(0, ROOM_ALPHABET.length)];
     }
-    const exists = db.prepare('SELECT id FROM quiz_sessions WHERE room_code = ?').get(code);
+    const exists = await queryOne('SELECT id FROM quiz_sessions WHERE room_code = $1', [code]);
     if (!exists && !liveRooms.has(code)) return code;
   }
   return `Q${Date.now().toString(36).slice(-5).toUpperCase()}`;
@@ -155,15 +155,16 @@ function getStudentExamBundle(room, mssv) {
   return bundle;
 }
 
-function hydrateRoomFromDb(sessionRow) {
+async function hydrateRoomFromDb(sessionRow) {
   const snapshot = JSON.parse(sessionRow.snapshot_json || '{}');
   const questions = (snapshot.questions || []).map(normalizeSnapshotQuestion);
   const questionById = new Map(questions.map((q) => [q.questionId, q]));
   const timeline = buildTimeline(questions);
 
-  const participantRows = db
-    .prepare('SELECT * FROM session_participants WHERE session_id = ? ORDER BY joined_order ASC')
-    .all(sessionRow.id);
+  const participantRows = await queryAll(
+    'SELECT * FROM session_participants WHERE session_id = $1 ORDER BY joined_order ASC',
+    [sessionRow.id]
+  );
 
   const registeredPlayers = [];
   const playerProgress = new Map();
@@ -179,9 +180,10 @@ function hydrateRoomFromDb(sessionRow) {
       joinedAt: p.joined_at
     });
 
-    const ansRows = db
-      .prepare('SELECT * FROM participant_answers WHERE participant_id = ?')
-      .all(p.id);
+    const ansRows = await queryAll(
+      'SELECT * FROM participant_answers WHERE participant_id = $1',
+      [p.id]
+    );
     const answersById = new Map();
     for (const a of ansRows) {
       const qId =
@@ -196,9 +198,9 @@ function hydrateRoomFromDb(sessionRow) {
       answersById.set(qId, {
         questionId: qId,
         selectedOptionId: optId,
-        spent: a.spent_sec,
+        spent: Number(a.spent_sec) || 0,
         isRight: Boolean(a.is_correct),
-        earned: a.earned_score
+        earned: Number(a.earned_score) || 0
       });
     }
 
@@ -208,10 +210,10 @@ function hydrateRoomFromDb(sessionRow) {
           name: p.name,
           mssv: p.student_code,
           examCode,
-          score: p.score,
-          correctCount: p.correct_count,
-          totalQuestions: p.total_questions || questions.length,
-          totalTime: p.total_time_sec,
+          score: Number(p.score) || 0,
+          correctCount: Number(p.correct_count) || 0,
+          totalQuestions: Number(p.total_questions) || questions.length,
+          totalTime: Number(p.total_time_sec) || 0,
           finishedAt: p.finished_at || p.joined_at
         }
       : null;
@@ -224,7 +226,7 @@ function hydrateRoomFromDb(sessionRow) {
       name: p.name,
       mssv: p.student_code,
       examCode,
-      joinedOrder: p.joined_order,
+      joinedOrder: Number(p.joined_order) || 1,
       answersById,
       submitted: Boolean(p.submitted),
       finalRecord
@@ -241,8 +243,8 @@ function hydrateRoomFromDb(sessionRow) {
     goalType: snapshot.goalType || 'minigame',
     roomTheme: snapshot.roomTheme || 'default',
     status: sessionRow.status,
-    startedAt: sessionRow.started_at || null,
-    finishedAt: sessionRow.finished_at || null,
+    startedAt: sessionRow.started_at ? Number(sessionRow.started_at) : null,
+    finishedAt: sessionRow.finished_at ? Number(sessionRow.finished_at) : null,
     customBaseUrl: sessionRow.custom_base_url || '',
     prepareDurationSec: env.PREPARE_DURATION_SEC,
     questions,
@@ -258,29 +260,31 @@ function hydrateRoomFromDb(sessionRow) {
   return room;
 }
 
-function getRoom(roomCode) {
+async function getRoom(roomCode) {
   const cleanCode = String(roomCode || '').trim().toUpperCase();
   if (!cleanCode) return null;
   if (liveRooms.has(cleanCode)) return liveRooms.get(cleanCode);
 
-  const row = db.prepare('SELECT * FROM quiz_sessions WHERE room_code = ?').get(cleanCode);
+  const row = await queryOne('SELECT * FROM quiz_sessions WHERE room_code = $1', [cleanCode]);
   if (!row) return null;
   return hydrateRoomFromDb(row);
 }
 
-function createRoomFromQuiz(hostUserId, quizSetId) {
-  const quiz = db
-    .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
-    .get(quizSetId, hostUserId);
+async function createRoomFromQuiz(hostUserId, quizSetId) {
+  const quiz = await queryOne(
+    'SELECT * FROM quiz_sets WHERE id = $1 AND user_id = $2',
+    [quizSetId, hostUserId]
+  );
   if (!quiz) {
     const err = new Error('Không tìm thấy bộ đề để mở phòng thi.');
     err.statusCode = 404;
     throw err;
   }
 
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
-    .all(quiz.id);
+  const qRows = await queryAll(
+    'SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC',
+    [quiz.id]
+  );
   if (qRows.length === 0) {
     const err = new Error('Bộ đề chưa có câu hỏi nào.');
     err.statusCode = 400;
@@ -314,7 +318,7 @@ function createRoomFromQuiz(hostUserId, quizSetId) {
     });
 
   const sessionId = newId('ses');
-  const roomCode = generateRoomCode();
+  const roomCode = await generateRoomCode();
   const now = new Date().toISOString();
   const snapshot = {
     title: quiz.title,
@@ -324,21 +328,23 @@ function createRoomFromQuiz(hostUserId, quizSetId) {
     questions
   };
 
-  db.prepare(
+  await query(
     `INSERT INTO quiz_sessions (id, room_code, host_user_id, quiz_set_id, title, status, custom_base_url, snapshot_json, started_at, finished_at, created_at)
-     VALUES (?, ?, ?, ?, ?, 'WAITING', '', ?, NULL, NULL, ?)`
-  ).run(sessionId, roomCode, hostUserId, quiz.id, quiz.title, JSON.stringify(snapshot), now);
+     VALUES ($1, $2, $3, $4, $5, 'WAITING', '', $6, NULL, NULL, $7)`,
+    [sessionId, roomCode, hostUserId, quiz.id, quiz.title, JSON.stringify(snapshot), now]
+  );
 
-  const row = db.prepare('SELECT * FROM quiz_sessions WHERE id = ?').get(sessionId);
+  const row = await queryOne('SELECT * FROM quiz_sessions WHERE id = $1', [sessionId]);
   return hydrateRoomFromDb(row);
 }
 
-function persistRoomState(room) {
-  db.prepare(
+async function persistRoomState(room) {
+  await query(
     `UPDATE quiz_sessions
-     SET status = ?, custom_base_url = ?, started_at = ?, finished_at = ?
-     WHERE id = ?`
-  ).run(room.status, room.customBaseUrl, room.startedAt, room.finishedAt, room.sessionId);
+     SET status = $1, custom_base_url = $2, started_at = $3, finished_at = $4
+     WHERE id = $5`,
+    [room.status, room.customBaseUrl, room.startedAt, room.finishedAt, room.sessionId]
+  );
 }
 
 function createAttemptToken() {
@@ -351,11 +357,14 @@ function hashAttemptToken(token) {
 
 function verifyAttemptToken(state, token) {
   const actual = hashAttemptToken(token);
-  return Boolean(state?.attemptTokenHash && actual.length === state.attemptTokenHash.length &&
-    crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(state.attemptTokenHash)));
+  return Boolean(
+    state?.attemptTokenHash &&
+      actual.length === state.attemptTokenHash.length &&
+      crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(state.attemptTokenHash))
+  );
 }
 
-function ensurePlayerProgress(room, name, mssv, attemptTokenHash = '') {
+async function ensurePlayerProgress(room, name, mssv, attemptTokenHash = '') {
   const cleanMssv = String(mssv || '').trim().toUpperCase();
   const cleanName = String(name || '').trim();
   const examCode = generateExamCode(room.sessionId, cleanMssv);
@@ -365,14 +374,17 @@ function ensurePlayerProgress(room, name, mssv, attemptTokenHash = '') {
     const joinedOrder = room.registeredPlayers.length + 1;
     const now = new Date().toISOString();
 
-    db.prepare(
-      `INSERT OR IGNORE INTO session_participants (id, session_id, name, student_code, attempt_token_hash, score, correct_count, total_questions, total_time_sec, submitted, joined_order, joined_at)
-       VALUES (?, ?, ?, ?, ?, 0, 0, ?, 0, 0, ?, ?)`
-    ).run(participantId, room.sessionId, cleanName, cleanMssv, attemptTokenHash, room.questions.length, joinedOrder, now);
+    await query(
+      `INSERT INTO session_participants (id, session_id, name, student_code, attempt_token_hash, score, correct_count, total_questions, total_time_sec, submitted, joined_order, joined_at)
+       VALUES ($1, $2, $3, $4, $5, 0, 0, $6, 0, 0, $7, $8)
+       ON CONFLICT (session_id, student_code) DO NOTHING`,
+      [participantId, room.sessionId, cleanName, cleanMssv, attemptTokenHash, room.questions.length, joinedOrder, now]
+    );
 
-    const dbRow = db
-      .prepare('SELECT id, joined_order FROM session_participants WHERE session_id = ? AND student_code = ?')
-      .get(room.sessionId, cleanMssv);
+    const dbRow = await queryOne(
+      'SELECT id, joined_order FROM session_participants WHERE session_id = $1 AND student_code = $2',
+      [room.sessionId, cleanMssv]
+    );
 
     state = {
       participantId: dbRow?.id || participantId,
@@ -380,7 +392,7 @@ function ensurePlayerProgress(room, name, mssv, attemptTokenHash = '') {
       name: cleanName,
       mssv: cleanMssv,
       examCode,
-      joinedOrder: dbRow?.joined_order || joinedOrder,
+      joinedOrder: Number(dbRow?.joined_order) || joinedOrder,
       answersById: new Map(),
       submitted: false,
       finalRecord: null
@@ -388,68 +400,71 @@ function ensurePlayerProgress(room, name, mssv, attemptTokenHash = '') {
     room.playerProgress.set(cleanMssv, state);
   } else if (attemptTokenHash && !state.attemptTokenHash) {
     state.attemptTokenHash = attemptTokenHash;
-    db.prepare('UPDATE session_participants SET attempt_token_hash = ? WHERE id = ?').run(
-      attemptTokenHash,
-      state.participantId
+    await query(
+      'UPDATE session_participants SET attempt_token_hash = $1 WHERE id = $2',
+      [attemptTokenHash, state.participantId]
     );
     if (cleanName && state.name !== cleanName) state.name = cleanName;
   } else if (cleanName && state.name !== cleanName) {
     state.name = cleanName;
-    db.prepare('UPDATE session_participants SET name = ? WHERE id = ?').run(
-      cleanName,
-      state.participantId
+    await query(
+      'UPDATE session_participants SET name = $1 WHERE id = $2',
+      [cleanName, state.participantId]
     );
   }
   return state;
 }
 
-function persistAnswer(state, slotIdx, answerObj) {
-  db.prepare(
-    `INSERT OR IGNORE INTO participant_answers (id, participant_id, question_index, selected_index, question_id, selected_option_id, is_correct, spent_sec, earned_score, answered_at)
-     VALUES (?, ?, ?, -1, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    newId('ans'),
-    state.participantId,
-    slotIdx,
-    answerObj.questionId,
-    answerObj.selectedOptionId,
-    answerObj.isRight ? 1 : 0,
-    answerObj.spent,
-    answerObj.earned,
-    new Date().toISOString()
+async function persistAnswer(state, slotIdx, answerObj) {
+  await query(
+    `INSERT INTO participant_answers (id, participant_id, question_index, selected_index, question_id, selected_option_id, is_correct, spent_sec, earned_score, answered_at)
+     VALUES ($1, $2, $3, -1, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT (participant_id, question_index) DO NOTHING`,
+    [
+      newId('ans'),
+      state.participantId,
+      slotIdx,
+      answerObj.questionId,
+      answerObj.selectedOptionId,
+      answerObj.isRight ? 1 : 0,
+      answerObj.spent,
+      answerObj.earned,
+      new Date().toISOString()
+    ]
   );
 }
 
-function persistSubmission(state, record) {
-  db.prepare(
+async function persistSubmission(state, record) {
+  await query(
     `UPDATE session_participants
-     SET name = ?, score = ?, correct_count = ?, total_questions = ?, total_time_sec = ?, submitted = 1, finished_at = ?
-     WHERE id = ?`
-  ).run(
-    record.name,
-    record.score,
-    record.correctCount,
-    record.totalQuestions,
-    record.totalTime,
-    record.finishedAt,
-    state.participantId
+     SET name = $1, score = $2, correct_count = $3, total_questions = $4, total_time_sec = $5, submitted = 1, finished_at = $6
+     WHERE id = $7`,
+    [
+      record.name,
+      record.score,
+      record.correctCount,
+      record.totalQuestions,
+      record.totalTime,
+      record.finishedAt,
+      state.participantId
+    ]
   );
 }
 
-function checkAutoFinalize(room) {
+async function checkAutoFinalize(room) {
   if (room.status !== 'LIVE' || room.registeredPlayers.length === 0) return false;
   const submittedSet = new Set(room.results.map((r) => r.mssv));
   const allDone = room.registeredPlayers.every((p) => submittedSet.has(p.mssv));
   if (allDone) {
     room.status = 'FINISHED';
     room.finishedAt = Date.now();
-    persistRoomState(room);
+    await persistRoomState(room);
     return true;
   }
   return false;
 }
 
-function finalizeRoom(room) {
+async function finalizeRoom(room) {
   const submittedSet = new Set(room.results.map((r) => r.mssv));
   for (const state of room.playerProgress.values()) {
     if (!submittedSet.has(state.mssv) && state.answersById.size > 0) {
@@ -475,16 +490,16 @@ function finalizeRoom(room) {
       submittedSet.add(state.mssv);
       state.submitted = true;
       state.finalRecord = record;
-      persistSubmission(state, record);
+      await persistSubmission(state, record);
     }
   }
   room.status = 'FINISHED';
   room.finishedAt = Date.now();
-  persistRoomState(room);
+  await persistRoomState(room);
 }
 
-function resetRoom(room) {
-  db.prepare('DELETE FROM session_participants WHERE session_id = ?').run(room.sessionId);
+async function resetRoom(room) {
+  await query('DELETE FROM session_participants WHERE session_id = $1', [room.sessionId]);
   room.results = [];
   room.playerProgress.clear();
   room.studentExams.clear();
@@ -492,7 +507,7 @@ function resetRoom(room) {
   room.status = 'WAITING';
   room.startedAt = null;
   room.finishedAt = null;
-  persistRoomState(room);
+  await persistRoomState(room);
 }
 
 module.exports = {

@@ -23,7 +23,10 @@ module.exports = {
   DATA_DIR,
   UPLOAD_DIR,
   MEDIA_DIR,
-  DB_PATH: path.join(DATA_DIR, 'quiz.db'),
+  DB_PATH: path.join(DATA_DIR, 'quiz.db'), // Chỉ dùng cho script di trú dữ liệu cũ (migrateSqliteToPg.js)
+  DATABASE_URL: (process.env.DATABASE_URL || '').trim(),
+  DATABASE_SSL: (process.env.DATABASE_SSL || '').trim().toLowerCase(),
+  PG_POOL_MAX: Math.max(2, Number(process.env.PG_POOL_MAX) || 15),
   PORT: Number(process.env.PORT) || 3000,
   NODE_ENV,
   JWT_SECRET: process.env.JWT_SECRET || 'local-development-only-secret-change-me-32chars',

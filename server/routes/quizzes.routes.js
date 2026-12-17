@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const { z } = require('zod');
-const { db, newId, computeEstimatedDuration } = require('../db/database');
+const { query, queryOne, queryAll, withTransaction, newId, computeEstimatedDuration } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const { upload, hasValidFileSignature, formatUploadError } = require('../middleware/upload');
 const { consumeCompletedUpload } = require('../services/chunkUploadService');
@@ -53,11 +53,17 @@ function formatQuizRow(r) {
   };
 }
 
-router.get('/', requireAuth, (req, res) => {
-  const rows = db
-    .prepare('SELECT * FROM quiz_sets WHERE user_id = ? ORDER BY updated_at DESC')
-    .all(req.user.id);
-  return sendPrivateWithEtag(req, res, { ok: true, quizzes: rows.map(formatQuizRow) }, 30);
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const rows = await queryAll(
+      'SELECT * FROM quiz_sets WHERE user_id = $1 ORDER BY updated_at DESC',
+      [req.user.id]
+    );
+    return sendPrivateWithEtag(req, res, { ok: true, quizzes: rows.map(formatQuizRow) }, 30);
+  } catch (err) {
+    console.error('List quizzes error:', err);
+    return res.status(500).json({ error: 'Không thể tải danh sách bộ đề.' });
+  }
 });
 
 // Xáo đề trực tiếp từ file có sẵn (giữ đúng mẫu .docx người dùng tải lên) -> Xuất file .zip tối đa 30 mã đề
@@ -230,52 +236,55 @@ router.post('/import', requireAuth, (req, res) => {
       const now = new Date().toISOString();
       const estSec = computeEstimatedDuration(extracted.questions);
 
-      db.prepare(
-        `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
-         VALUES (?, ?, NULL, ?, ?, 'custom_prompt', ?, ?, ?, 'ready', 0, ?, ?)`
-      ).run(
-        quizId,
-        req.user.id,
-        extracted.title,
-        extracted.description,
-        roomTheme,
-        extracted.questions.length,
-        estSec,
-        now,
-        now
-      );
-
-      const insertQ = db.prepare(
-        `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-
-      extracted.questions.forEach((q, idx) => {
-        const qId = newId('q');
-        const safeCorrect = Math.min(Math.max(0, Number(q.correctIndex) || 0), q.options.length - 1);
-        const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map(
-          (o, oIdx) => ({ ...o, isCorrect: oIdx === safeCorrect })
+      await withTransaction(async (tx) => {
+        await tx.query(
+          `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+           VALUES ($1, $2, NULL, $3, $4, 'custom_prompt', $5, $6, $7, 'ready', 0, $8, $9)`,
+          [
+            quizId,
+            req.user.id,
+            extracted.title,
+            extracted.description,
+            roomTheme,
+            extracted.questions.length,
+            estSec,
+            now,
+            now
+          ]
         );
-        insertQ.run(
-          qId,
-          quizId,
-          idx,
-          q.section || '',
-          q.sourceRef || `Câu ${idx + 1}`,
-          q.difficulty || 'medium',
-          Number(q.timeLimitSec) || 20,
-          Number(q.revealDurationSec) || 5,
-          q.question,
-          JSON.stringify(normalizedOpts),
-          safeCorrect,
-          q.explanation || ''
-        );
+
+        for (let idx = 0; idx < extracted.questions.length; idx += 1) {
+          const q = extracted.questions[idx];
+          const qId = newId('q');
+          const safeCorrect = Math.min(Math.max(0, Number(q.correctIndex) || 0), q.options.length - 1);
+          const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map(
+            (o, oIdx) => ({ ...o, isCorrect: oIdx === safeCorrect })
+          );
+          await tx.query(
+            `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            [
+              qId,
+              quizId,
+              idx,
+              q.section || '',
+              q.sourceRef || `Câu ${idx + 1}`,
+              q.difficulty || 'medium',
+              Number(q.timeLimitSec) || 20,
+              Number(q.revealDurationSec) || 5,
+              q.question,
+              JSON.stringify(normalizedOpts),
+              safeCorrect,
+              q.explanation || ''
+            ]
+          );
+        }
       });
 
-      const saved = db.prepare('SELECT * FROM quiz_sets WHERE id = ?').get(quizId);
-      const qRows = db
-        .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
-        .all(quizId);
+      const [saved, qRows] = await Promise.all([
+        queryOne('SELECT * FROM quiz_sets WHERE id = $1', [quizId]),
+        queryAll('SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC', [quizId])
+      ]);
 
       return res.status(201).json({
         ok: true,
@@ -296,29 +305,36 @@ router.post('/import', requireAuth, (req, res) => {
   });
 });
 
-router.get('/:id', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề.' });
-  }
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
-    .all(row.id);
+router.get('/:id', requireAuth, async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT * FROM quiz_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề.' });
+    }
+    const qRows = await queryAll(
+      'SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC',
+      [row.id]
+    );
 
-  return sendPrivateWithEtag(
-    req,
-    res,
-    {
-      ok: true,
-      quiz: {
-        ...formatQuizRow(row),
-        questions: qRows.map(formatQuestionRow)
-      }
-    },
-    30
-  );
+    return sendPrivateWithEtag(
+      req,
+      res,
+      {
+        ok: true,
+        quiz: {
+          ...formatQuizRow(row),
+          questions: qRows.map(formatQuestionRow)
+        }
+      },
+      30
+    );
+  } catch (err) {
+    console.error('Get quiz error:', err);
+    return res.status(500).json({ error: 'Không thể tải chi tiết bộ đề.' });
+  }
 });
 
 const optionInputSchema = z.union([
@@ -357,141 +373,162 @@ const saveQuizSchema = z.object({
     .min(1, 'Bộ đề phải có ít nhất 1 câu hỏi.')
 });
 
-router.post('/', requireAuth, (req, res) => {
-  const parsed = saveQuizSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu bộ đề không hợp lệ.' });
+router.post('/', requireAuth, async (req, res) => {
+  try {
+    const parsed = saveQuizSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu bộ đề không hợp lệ.' });
+    }
+
+    const data = parsed.data;
+    const quizId = newId('quiz');
+    const now = new Date().toISOString();
+    const estSec = computeEstimatedDuration(data.questions);
+
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
+         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, 'ready', 0, $9, $10)`,
+        [
+          quizId,
+          req.user.id,
+          data.title,
+          data.description,
+          data.goalType,
+          data.roomTheme,
+          data.questions.length,
+          estSec,
+          now,
+          now
+        ]
+      );
+
+      for (let idx = 0; idx < data.questions.length; idx += 1) {
+        const q = data.questions[idx];
+        const qId = newId('q');
+        const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
+        const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
+          ...o,
+          isCorrect: oIdx === safeCorrect
+        }));
+        await tx.query(
+          `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [
+            qId,
+            quizId,
+            idx,
+            q.section,
+            q.sourceRef,
+            q.difficulty,
+            q.timeLimitSec,
+            q.revealDurationSec,
+            q.question,
+            q.questionImage || '',
+            q.questionType || 'mcq',
+            JSON.stringify(normalizedOpts),
+            safeCorrect,
+            q.explanation
+          ]
+        );
+      }
+    });
+
+    const [saved, qRows] = await Promise.all([
+      queryOne('SELECT * FROM quiz_sets WHERE id = $1', [quizId]),
+      queryAll('SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC', [quizId])
+    ]);
+    return res.status(201).json({
+      ok: true,
+      quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
+    });
+  } catch (err) {
+    console.error('Create quiz error:', err);
+    return res.status(500).json({ error: 'Không thể tạo bộ đề.' });
   }
-
-  const data = parsed.data;
-  const quizId = newId('quiz');
-  const now = new Date().toISOString();
-  const estSec = computeEstimatedDuration(data.questions);
-
-  db.prepare(
-    `INSERT INTO quiz_sets (id, user_id, source_proposal_id, title, description, goal_type, room_theme, total_questions, estimated_duration_sec, status, is_template, created_at, updated_at)
-     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 'ready', 0, ?, ?)`
-  ).run(
-    quizId,
-    req.user.id,
-    data.title,
-    data.description,
-    data.goalType,
-    data.roomTheme,
-    data.questions.length,
-    estSec,
-    now,
-    now
-  );
-
-  const insertQ = db.prepare(
-    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  data.questions.forEach((q, idx) => {
-    const qId = newId('q');
-    const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
-    const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
-      ...o,
-      isCorrect: oIdx === safeCorrect
-    }));
-    insertQ.run(
-      qId,
-      quizId,
-      idx,
-      q.section,
-      q.sourceRef,
-      q.difficulty,
-      q.timeLimitSec,
-      q.revealDurationSec,
-      q.question,
-      q.questionImage || '',
-      q.questionType || 'mcq',
-      JSON.stringify(normalizedOpts),
-      safeCorrect,
-      q.explanation
-    );
-  });
-
-  const saved = db.prepare('SELECT * FROM quiz_sets WHERE id = ?').get(quizId);
-  const qRows = db.prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC').all(quizId);
-  return res.status(201).json({
-    ok: true,
-    quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
-  });
 });
 
-router.put('/:id', requireAuth, (req, res) => {
-  const existing = db
-    .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!existing) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề để cập nhật.' });
-  }
-
-  const parsed = saveQuizSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu bộ đề không hợp lệ.' });
-  }
-
-  const data = parsed.data;
-  const now = new Date().toISOString();
-  const estSec = computeEstimatedDuration(data.questions);
-
-  db.prepare(
-    `UPDATE quiz_sets
-     SET title = ?, description = ?, goal_type = ?, room_theme = ?, total_questions = ?, estimated_duration_sec = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(
-    data.title,
-    data.description,
-    data.goalType,
-    data.roomTheme,
-    data.questions.length,
-    estSec,
-    now,
-    existing.id
-  );
-
-  db.prepare('DELETE FROM questions WHERE quiz_set_id = ?').run(existing.id);
-
-  const insertQ = db.prepare(
-    `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  data.questions.forEach((q, idx) => {
-    const qId = q.id || newId('q');
-    const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
-    const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
-      ...o,
-      isCorrect: oIdx === safeCorrect
-    }));
-    insertQ.run(
-      qId,
-      existing.id,
-      idx,
-      q.section,
-      q.sourceRef,
-      q.difficulty,
-      q.timeLimitSec,
-      q.revealDurationSec,
-      q.question,
-      q.questionImage || '',
-      q.questionType || 'mcq',
-      JSON.stringify(normalizedOpts),
-      safeCorrect,
-      q.explanation
+router.put('/:id', requireAuth, async (req, res) => {
+  try {
+    const existing = await queryOne(
+      'SELECT * FROM quiz_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
     );
-  });
+    if (!existing) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề để cập nhật.' });
+    }
 
-  const saved = db.prepare('SELECT * FROM quiz_sets WHERE id = ?').get(existing.id);
-  const qRows = db.prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC').all(existing.id);
-  return res.json({
-    ok: true,
-    quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
-  });
+    const parsed = saveQuizSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu bộ đề không hợp lệ.' });
+    }
+
+    const data = parsed.data;
+    const now = new Date().toISOString();
+    const estSec = computeEstimatedDuration(data.questions);
+
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `UPDATE quiz_sets
+         SET title = $1, description = $2, goal_type = $3, room_theme = $4, total_questions = $5, estimated_duration_sec = $6, updated_at = $7
+         WHERE id = $8`,
+        [
+          data.title,
+          data.description,
+          data.goalType,
+          data.roomTheme,
+          data.questions.length,
+          estSec,
+          now,
+          existing.id
+        ]
+      );
+
+      await tx.query('DELETE FROM questions WHERE quiz_set_id = $1', [existing.id]);
+
+      for (let idx = 0; idx < data.questions.length; idx += 1) {
+        const q = data.questions[idx];
+        const qId = q.id || newId('q');
+        const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
+        const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
+          ...o,
+          isCorrect: oIdx === safeCorrect
+        }));
+        await tx.query(
+          `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [
+            qId,
+            existing.id,
+            idx,
+            q.section,
+            q.sourceRef,
+            q.difficulty,
+            q.timeLimitSec,
+            q.revealDurationSec,
+            q.question,
+            q.questionImage || '',
+            q.questionType || 'mcq',
+            JSON.stringify(normalizedOpts),
+            safeCorrect,
+            q.explanation
+          ]
+        );
+      }
+    });
+
+    const [saved, qRows] = await Promise.all([
+      queryOne('SELECT * FROM quiz_sets WHERE id = $1', [existing.id]),
+      queryAll('SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC', [existing.id])
+    ]);
+    return res.json({
+      ok: true,
+      quiz: { ...formatQuizRow(saved), questions: qRows.map(formatQuestionRow) }
+    });
+  } catch (err) {
+    console.error('Update quiz error:', err);
+    return res.status(500).json({ error: 'Không thể cập nhật bộ đề.' });
+  }
 });
 
 const exportZipSchema = z.object({
@@ -510,9 +547,10 @@ const exportZipSchema = z.object({
 // Xuất bộ đề chuẩn trường học Việt Nam (.docx) với tối đa 30 mã đề nén vào 1 file .zip
 router.post('/:id/export-zip', requireAuth, async (req, res) => {
   try {
-    const row = db
-      .prepare('SELECT * FROM quiz_sets WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
+    const row = await queryOne(
+      'SELECT * FROM quiz_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
     if (!row) {
       return res.status(404).json({ error: 'Không tìm thấy bộ đề.' });
     }
@@ -524,9 +562,10 @@ router.post('/:id/export-zip', requireAuth, async (req, res) => {
         .json({ error: parsed.error.issues[0]?.message || 'Thông tin xuất đề không hợp lệ.' });
     }
 
-    const qRows = db
-      .prepare('SELECT * FROM questions WHERE quiz_set_id = ? ORDER BY order_index ASC')
-      .all(row.id);
+    const qRows = await queryAll(
+      'SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC',
+      [row.id]
+    );
     if (qRows.length === 0) {
       return res.status(400).json({ error: 'Bộ đề chưa có câu hỏi nào để xuất.' });
     }
@@ -552,14 +591,20 @@ router.post('/:id/export-zip', requireAuth, async (req, res) => {
   }
 });
 
-router.delete('/:id', requireAuth, (req, res) => {
-  const info = db
-    .prepare('DELETE FROM quiz_sets WHERE id = ? AND user_id = ?')
-    .run(req.params.id, req.user.id);
-  if (info.changes === 0) {
-    return res.status(404).json({ error: 'Không tìm thấy bộ đề để xóa.' });
+router.delete('/:id', requireAuth, async (req, res) => {
+  try {
+    const info = await query(
+      'DELETE FROM quiz_sets WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (info.rowCount === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy bộ đề để xóa.' });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Delete quiz error:', err);
+    return res.status(500).json({ error: 'Không thể xóa bộ đề.' });
   }
-  return res.json({ ok: true });
 });
 
 module.exports = router;

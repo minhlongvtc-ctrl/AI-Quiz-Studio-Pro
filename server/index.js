@@ -4,7 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const env = require('./config/env');
 const { attachUser, requireAdmin } = require('./middleware/auth');
-const { db } = require('./db/database');
+const dbApi = require('./db/database');
+const { initDatabase, closeDatabase, query } = dbApi;
 const { requestId, securityHeaders, csrfProtection, rateLimit, errorHandler } = require('./middleware/security');
 const roomMgr = require('./services/roomManager');
 
@@ -69,9 +70,15 @@ app.get('/robots.txt', (req, res) => {
   );
 });
 
-// Healthcheck
-app.get('/healthz', (req, res) => {
-  res.json({ ok: true, service: 'ai-quiz-studio' });
+// Healthcheck (kiểm tra cả kết nối PostgreSQL)
+app.get('/healthz', async (req, res) => {
+  try {
+    await query('SELECT 1');
+    return res.json({ ok: true, service: 'ai-quiz-studio', database: 'postgresql' });
+  } catch (err) {
+    console.error('[Healthz DB Error]', err?.message || err);
+    return res.status(503).json({ ok: false, service: 'ai-quiz-studio', database: 'disconnected' });
+  }
 });
 
 // API Routes
@@ -86,8 +93,8 @@ app.use('/api/primary-exams', primaryExamsRoutes);
 app.use('/api/secondary-exams', secondaryExamsRoutes);
 app.use('/api/highschool-exams', highschoolExamsRoutes);
 app.use('/api/billing', billingRoutes);
-app.use('/api', createAnimationSettingsRouter(db, requireAdmin));
-app.use('/api', createTypographySettingsRouter(db, requireAdmin));
+app.use('/api', createAnimationSettingsRouter(dbApi, requireAdmin));
+app.use('/api', createTypographySettingsRouter(dbApi, requireAdmin));
 app.use('/api/admin/security', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/image-exams', imageExamsRoutes);
@@ -124,23 +131,56 @@ app.use((err, req, res, _next) => {
 });
 */
 
-const server = app.listen(env.PORT, '0.0.0.0', () => {
-  const ip = roomMgr.getLocalIPv4();
-  const publicBase = roomMgr.normalizeBaseUrl(env.PUBLIC_URL || env.RENDER_EXTERNAL_URL);
-  console.log('\n======================================================');
-  console.log('  AI QUIZ STUDIO & LIVE QUIZ SERVER');
-  console.log('======================================================');
-  console.log(`  Local Webapp   : http://localhost:${env.PORT}`);
-  console.log(`  LAN Network    : http://${ip}:${env.PORT}`);
-  console.log(`  Max Upload     : ${env.MAX_UPLOAD_MB}MB / file`);
-  console.log(`  Gemini API Key : ${env.GEMINI_API_KEY ? 'Configured (' + env.GEMINI_MODEL + ')' : 'Not set in .env (can set in Studio UI)'}`);
-  if (publicBase) {
-    console.log(`  Public URL     : ${publicBase}`);
-  }
-  console.log('======================================================\n');
-});
+async function startServer() {
+  await initDatabase();
 
-// Tăng thời gian chờ request để hỗ trợ tải lên các tệp dung lượng lớn (tới 100MB) trên đường truyền chậm
-server.requestTimeout = 10 * 60 * 1000;
-server.keepAliveTimeout = 65 * 1000;
-server.headersTimeout = 66 * 1000;
+  const server = app.listen(env.PORT, '0.0.0.0', () => {
+    const ip = roomMgr.getLocalIPv4();
+    const publicBase = roomMgr.normalizeBaseUrl(env.PUBLIC_URL || env.RENDER_EXTERNAL_URL);
+    console.log('\n======================================================');
+    console.log('  AI QUIZ STUDIO & LIVE QUIZ SERVER');
+    console.log('======================================================');
+    console.log(`  Database       : PostgreSQL (Pool max=${env.PG_POOL_MAX})`);
+    console.log(`  Local Webapp   : http://localhost:${env.PORT}`);
+    console.log(`  LAN Network    : http://${ip}:${env.PORT}`);
+    console.log(`  Max Upload     : ${env.MAX_UPLOAD_MB}MB / file`);
+    console.log(`  Gemini API Key : ${env.GEMINI_API_KEY ? 'Configured (' + env.GEMINI_MODEL + ')' : 'Not set in .env (can set in Studio UI)'}`);
+    if (publicBase) {
+      console.log(`  Public URL     : ${publicBase}`);
+    }
+    console.log('======================================================\n');
+  });
+
+  // Tăng thời gian chờ request để hỗ trợ tải lên các tệp dung lượng lớn trên đường truyền chậm
+  server.requestTimeout = 10 * 60 * 1000;
+  server.keepAliveTimeout = 65 * 1000;
+  server.headersTimeout = 66 * 1000;
+
+  let shuttingDown = false;
+  const gracefulShutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n[Server] Nhận tín hiệu ${signal}, đang đóng kết nối...`);
+    server.close(async () => {
+      try {
+        await closeDatabase();
+      } catch (err) {
+        console.error('[Server] Lỗi đóng PostgreSQL pool:', err?.message || err);
+      }
+      process.exit(0);
+    });
+  };
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+
+  return server;
+}
+
+if (require.main === module) {
+  startServer().catch((err) => {
+    console.error('[Startup Fatal] Không thể khởi động máy chủ PostgreSQL:', err?.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, startServer };

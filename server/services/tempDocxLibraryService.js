@@ -1,15 +1,8 @@
 const fs = require('fs');
-const path = require('path');
-const env = require('../config/env');
-const { db, newId } = require('../db/database');
+const { query, queryOne, queryAll, newId } = require('../db/database');
 
-const TEMP_DOCX_DIR = path.join(env.DATA_DIR, 'temp_exams');
 const TTL_HOURS = 24;
 const TTL_MS = TTL_HOURS * 60 * 60 * 1000;
-
-if (!fs.existsSync(TEMP_DOCX_DIR)) {
-  fs.mkdirSync(TEMP_DOCX_DIR, { recursive: true });
-}
 
 function sanitizeSafeDownloadName(title, includeAnswers = true) {
   const base =
@@ -23,28 +16,12 @@ function sanitizeSafeDownloadName(title, includeAnswers = true) {
 }
 
 /**
- * Xóa mọi file .docx đã quá hạn 24 giờ khỏi cả ổ đĩa và cơ sở dữ liệu
+ * Xóa mọi file .docx đã quá hạn 24 giờ khỏi PostgreSQL (không còn phụ thuộc ổ đĩa tạm)
  */
-function cleanupExpiredTempDocxFiles(nowDate = new Date()) {
+async function cleanupExpiredTempDocxFiles(nowDate = new Date()) {
   const nowIso = nowDate.toISOString();
-  const expired = db
-    .prepare('SELECT id, file_path FROM saved_image_exam_files WHERE expires_at <= ?')
-    .all(nowIso);
-
-  for (const row of expired) {
-    if (row.file_path && fs.existsSync(row.file_path)) {
-      try {
-        fs.unlinkSync(row.file_path);
-      } catch {
-        // ignore unlink error
-      }
-    }
-  }
-
-  if (expired.length > 0) {
-    db.prepare('DELETE FROM saved_image_exam_files WHERE expires_at <= ?').run(nowIso);
-  }
-  return expired.length;
+  const res = await query('DELETE FROM saved_image_exam_files WHERE expires_at <= $1', [nowIso]);
+  return Number(res.rowCount) || 0;
 }
 
 function formatSavedFileRow(row, nowMs = Date.now()) {
@@ -67,9 +44,9 @@ function formatSavedFileRow(row, nowMs = Date.now()) {
 }
 
 /**
- * Lưu file .docx tạm thời cho người dùng trong đúng 24 giờ
+ * Lưu file .docx tạm thời cho người dùng trong đúng 24 giờ trực tiếp vào PostgreSQL (BYTEA)
  */
-function saveTempDocxFile({
+async function saveTempDocxFile({
   userId,
   title,
   docxBuffer,
@@ -78,96 +55,94 @@ function saveTempDocxFile({
   includeAnswers = true,
   ttlMs = TTL_MS
 }) {
-  cleanupExpiredTempDocxFiles();
+  await cleanupExpiredTempDocxFiles();
   const id = newId('doc24');
   const fileName = sanitizeSafeDownloadName(title, includeAnswers);
-  const filePath = path.join(TEMP_DOCX_DIR, `${id}.docx`);
-
-  fs.writeFileSync(filePath, docxBuffer);
+  const buf = Buffer.isBuffer(docxBuffer) ? docxBuffer : Buffer.from(docxBuffer || '');
 
   const now = Date.now();
   const createdAt = new Date(now).toISOString();
   const expiresAt = new Date(now + Math.max(1000, Number(ttlMs) || TTL_MS)).toISOString();
 
-  db.prepare(
+  await query(
     `INSERT INTO saved_image_exam_files (
-      id, user_id, title, file_name, file_path, file_size, page_count, question_count, include_answers, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    userId,
-    String(title || 'Đề thi số hóa từ ảnh').trim(),
-    fileName,
-    filePath,
-    docxBuffer.length,
-    Math.max(1, Number(pageCount) || 1),
-    Math.max(0, Number(questionCount) || 0),
-    includeAnswers ? 1 : 0,
-    createdAt,
-    expiresAt
+      id, user_id, title, file_name, file_path, file_data, file_size, page_count, question_count, include_answers, created_at, expires_at
+    ) VALUES ($1, $2, $3, $4, '', $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      id,
+      userId,
+      String(title || 'Đề thi số hóa từ ảnh').trim(),
+      fileName,
+      buf,
+      buf.length,
+      Math.max(1, Number(pageCount) || 1),
+      Math.max(0, Number(questionCount) || 0),
+      includeAnswers ? 1 : 0,
+      createdAt,
+      expiresAt
+    ]
   );
 
-  const row = db.prepare('SELECT * FROM saved_image_exam_files WHERE id = ?').get(id);
+  const row = await queryOne(
+    `SELECT id, user_id, title, file_name, file_size, page_count, question_count, include_answers, created_at, expires_at
+     FROM saved_image_exam_files WHERE id = $1`,
+    [id]
+  );
   return formatSavedFileRow(row, now);
 }
 
-function listUserTempDocxFiles(userId) {
-  cleanupExpiredTempDocxFiles();
+async function listUserTempDocxFiles(userId) {
+  await cleanupExpiredTempDocxFiles();
   const nowIso = new Date().toISOString();
-  const rows = db
-    .prepare(
-      `SELECT * FROM saved_image_exam_files
-       WHERE user_id = ? AND expires_at > ?
-       ORDER BY created_at DESC`
-    )
-    .all(userId, nowIso);
+  const rows = await queryAll(
+    `SELECT id, user_id, title, file_name, file_size, page_count, question_count, include_answers, created_at, expires_at
+     FROM saved_image_exam_files
+     WHERE user_id = $1 AND expires_at > $2
+     ORDER BY created_at DESC`,
+    [userId, nowIso]
+  );
   const nowMs = Date.now();
   return rows.map((r) => formatSavedFileRow(r, nowMs));
 }
 
-function getUserTempDocxFile(userId, fileId) {
-  cleanupExpiredTempDocxFiles();
-  const row = db
-    .prepare('SELECT * FROM saved_image_exam_files WHERE id = ? AND user_id = ?')
-    .get(fileId, userId);
+async function getUserTempDocxFile(userId, fileId) {
+  await cleanupExpiredTempDocxFiles();
+  const row = await queryOne(
+    'SELECT * FROM saved_image_exam_files WHERE id = $1 AND user_id = $2',
+    [fileId, userId]
+  );
   if (!row) return null;
   if (Date.parse(row.expires_at) <= Date.now()) {
-    cleanupExpiredTempDocxFiles();
+    await cleanupExpiredTempDocxFiles();
     return null;
   }
-  if (!row.file_path || !fs.existsSync(row.file_path)) {
-    db.prepare('DELETE FROM saved_image_exam_files WHERE id = ?').run(row.id);
+
+  let buffer = row.file_data ? Buffer.from(row.file_data) : null;
+  if ((!buffer || buffer.length === 0) && row.file_path && fs.existsSync(row.file_path)) {
+    buffer = fs.readFileSync(row.file_path);
+  }
+  if (!buffer || buffer.length === 0) {
+    await query('DELETE FROM saved_image_exam_files WHERE id = $1', [row.id]);
     return null;
   }
+
   return {
     meta: formatSavedFileRow(row),
-    filePath: row.file_path
+    buffer
   };
 }
 
-function deleteUserTempDocxFile(userId, fileId) {
-  const row = db
-    .prepare('SELECT id, file_path FROM saved_image_exam_files WHERE id = ? AND user_id = ?')
-    .get(fileId, userId);
-  if (!row) return false;
-  if (row.file_path && fs.existsSync(row.file_path)) {
-    try {
-      fs.unlinkSync(row.file_path);
-    } catch {
-      // ignore
-    }
-  }
-  db.prepare('DELETE FROM saved_image_exam_files WHERE id = ? AND user_id = ?').run(fileId, userId);
-  return true;
+async function deleteUserTempDocxFile(userId, fileId) {
+  const res = await query(
+    'DELETE FROM saved_image_exam_files WHERE id = $1 AND user_id = $2',
+    [fileId, userId]
+  );
+  return Number(res.rowCount) > 0;
 }
 
-// Chạy dọn dẹp file quá 24h mỗi 15 phút (unref để không chặn tắt tiến trình)
+// Chạy dọn dẹp file quá 24h mỗi 15 phút (chỉ chạy sau khi DB đã khởi tạo)
 const cleanupTimer = setInterval(() => {
-  try {
-    cleanupExpiredTempDocxFiles();
-  } catch {
-    // ignore background cleanup error
-  }
+  cleanupExpiredTempDocxFiles().catch(() => {});
 }, 15 * 60 * 1000);
 if (typeof cleanupTimer.unref === 'function') {
   cleanupTimer.unref();
@@ -176,7 +151,6 @@ if (typeof cleanupTimer.unref === 'function') {
 module.exports = {
   TTL_HOURS,
   TTL_MS,
-  TEMP_DOCX_DIR,
   cleanupExpiredTempDocxFiles,
   saveTempDocxFile,
   listUserTempDocxFiles,

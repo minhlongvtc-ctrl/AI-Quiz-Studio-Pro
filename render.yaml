@@ -1,3 +1,9 @@
+databases:
+  - name: ai-quiz-studio-db
+    databaseName: ai_quiz_studio
+    user: ai_quiz_studio_user
+    plan: free
+
 services:
   - type: web
     name: dat-secc-quiz-server
@@ -10,8 +16,16 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ai-quiz-studio-db
+          property: connectionString
+      - key: DATABASE_SSL
+        value: "true"
       - key: JWT_SECRET
         generateValue: true
+      - key: SEPAY_WEBHOOK_SECRET
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
@@ -19,4 +33,4 @@ services:
       - key: GEMINI_THINKING_LEVEL
         value: MEDIUM
       - key: MAX_UPLOAD_MB
-        value: "100"
+        value: "20"

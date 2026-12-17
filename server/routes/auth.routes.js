@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const env = require('../config/env');
-const { db, newId, seedDefaultTemplateQuiz } = require('../db/database');
+const { query, queryOne, newId, seedDefaultTemplateQuiz } = require('../db/database');
 const {
   signToken,
   setAuthCookie,
@@ -32,7 +32,7 @@ router.post('/register', async (req, res) => {
     }
 
     const email = parsed.data.email.toLowerCase();
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    const existing = await queryOne('SELECT id FROM users WHERE email = $1', [email]);
     if (existing) {
       return res.status(409).json({ error: 'Email này đã được đăng ký. Vui lòng đăng nhập.' });
     }
@@ -43,12 +43,13 @@ router.post('/register', async (req, res) => {
     // Bảo mật tối cao: mọi đăng ký qua HTTP luôn có role = 'user' (không bao giờ tự phong admin)
     const role = 'user';
 
-    db.prepare(
-      'INSERT INTO users (id, email, password_hash, full_name, role, wallet_balance, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
-    ).run(id, email, passwordHash, parsed.data.fullName, role, now);
+    await query(
+      'INSERT INTO users (id, email, password_hash, full_name, role, wallet_balance, created_at) VALUES ($1, $2, $3, $4, $5, 0, $6)',
+      [id, email, passwordHash, parsed.data.fullName, role, now]
+    );
 
     // Seed 1 sample quiz so new users can test Host/Play immediately
-    seedDefaultTemplateQuiz(id);
+    await seedDefaultTemplateQuiz(id);
 
     const user = { id, email, fullName: parsed.data.fullName, role, walletBalance: 0, createdAt: now };
     const token = signToken(user);
@@ -69,9 +70,10 @@ router.post('/login', async (req, res) => {
     }
 
     const email = parsed.data.email.toLowerCase();
-    const row = db
-      .prepare('SELECT id, email, password_hash, full_name, role, wallet_balance, is_locked, created_at FROM users WHERE email = ?')
-      .get(email);
+    const row = await queryOne(
+      'SELECT id, email, password_hash, full_name, role, wallet_balance, is_locked, created_at FROM users WHERE email = $1',
+      [email]
+    );
 
     if (!row) {
       return res.status(401).json({ error: 'Email hoặc mật khẩu không chính xác.' });

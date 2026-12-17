@@ -19,7 +19,7 @@ const {
   UnderlineType
 } = require('docx');
 const env = require('../config/env');
-const { db } = require('../db/database');
+const { queryOne } = require('../db/database');
 const { readImageDimensions } = require('../routes/media.routes');
 const {
   normalizeQuestionOptions,
@@ -117,9 +117,9 @@ function formatSchoolDisplay(schoolName, educationLevel) {
 }
 
 /**
- * Tải buffer ảnh từ /api/media/<id> hoặc data:image/... để nhúng vào Word (.docx)
+ * Tải buffer ảnh từ /api/media/<id> (PostgreSQL BYTEA với fallback đĩa cục bộ) hoặc data:image/... để nhúng vào Word (.docx)
  */
-function loadImageForDocx(imageRef) {
+async function loadImageForDocx(imageRef) {
   const ref = String(imageRef || '').trim();
   if (!ref) return null;
 
@@ -127,11 +127,21 @@ function loadImageForDocx(imageRef) {
     // Case 1: /api/media/<id>
     const mediaMatch = ref.match(/^\/api\/media\/([A-Za-z0-9_-]+)$/);
     if (mediaMatch) {
-      const row = db.prepare('SELECT * FROM media_assets WHERE id = ?').get(mediaMatch[1]);
+      const row = await queryOne(
+        'SELECT file_data, file_name, mime_type, width, height FROM media_assets WHERE id = $1',
+        [mediaMatch[1]]
+      );
       if (!row) return null;
-      const diskPath = path.join(env.MEDIA_DIR, row.file_name);
-      if (!fs.existsSync(diskPath)) return null;
-      const buffer = fs.readFileSync(diskPath);
+      let buffer = null;
+      if (row.file_data) {
+        buffer = Buffer.isBuffer(row.file_data) ? row.file_data : Buffer.from(row.file_data);
+      } else if (row.file_name) {
+        const diskPath = path.join(env.MEDIA_DIR, row.file_name);
+        if (fs.existsSync(diskPath)) {
+          buffer = fs.readFileSync(diskPath);
+        }
+      }
+      if (!buffer || buffer.length === 0) return null;
       const type = row.mime_type === 'image/jpeg' || row.mime_type === 'image/jpg'
         ? 'jpg'
         : row.mime_type === 'image/gif'
@@ -394,7 +404,8 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
       })
     );
 
-    mcqQuestions.forEach((q, idx) => {
+    for (let idx = 0; idx < mcqQuestions.length; idx += 1) {
+      const q = mcqQuestions[idx];
       // Dòng câu hỏi
       bodyElements.push(
         new Paragraph({
@@ -407,7 +418,7 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
       );
 
       // Hình minh họa của câu hỏi (tự động căn giữa & giữ đúng tỷ lệ)
-      const qImg = loadImageForDocx(q.questionImage);
+      const qImg = await loadImageForDocx(q.questionImage);
       if (qImg) {
         bodyElements.push(
           new Paragraph({
@@ -424,40 +435,43 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
       if (hasOptionImages) {
         // Bố cục chuẩn 1 hàng x N cột đều nhau (hình trên, chữ A/B/C/D căn giữa bên dưới)
         const colPct = Math.floor(100 / Math.max(1, q.options.length));
+        const optionCells = await Promise.all(
+          q.options.map(async (opt, oIdx) => {
+            const letter = String.fromCharCode(65 + oIdx);
+            const oImg = await loadImageForDocx(opt.image);
+            const cellChildren = [];
+            if (oImg) {
+              cellChildren.push(
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { before: 40, after: 40 },
+                  children: [makeDocxImageRun(oImg, 100, 76)]
+                })
+              );
+            }
+            cellChildren.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 40 },
+                children: [
+                  txt(opt.text ? `${letter}. ` : letter, { size: 23, bold: true }),
+                  ...(opt.text ? [txt(opt.text, { size: 22 })] : [])
+                ]
+              })
+            );
+            return new TableCell({
+              width: { size: colPct, type: WidthType.PERCENTAGE },
+              borders: NO_BORDERS,
+              children: cellChildren
+            });
+          })
+        );
         const optionImgTable = new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
           borders: NO_BORDERS,
           rows: [
             new TableRow({
-              children: q.options.map((opt, oIdx) => {
-                const letter = String.fromCharCode(65 + oIdx);
-                const oImg = loadImageForDocx(opt.image);
-                const cellChildren = [];
-                if (oImg) {
-                  cellChildren.push(
-                    new Paragraph({
-                      alignment: AlignmentType.CENTER,
-                      spacing: { before: 40, after: 40 },
-                      children: [makeDocxImageRun(oImg, 100, 76)]
-                    })
-                  );
-                }
-                cellChildren.push(
-                  new Paragraph({
-                    alignment: AlignmentType.CENTER,
-                    spacing: { after: 40 },
-                    children: [
-                      txt(opt.text ? `${letter}. ` : letter, { size: 23, bold: true }),
-                      ...(opt.text ? [txt(opt.text, { size: 22 })] : [])
-                    ]
-                  })
-                );
-                return new TableCell({
-                  width: { size: colPct, type: WidthType.PERCENTAGE },
-                  borders: NO_BORDERS,
-                  children: cellChildren
-                });
-              })
+              children: optionCells
             })
           ]
         });
@@ -563,7 +577,7 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
           });
         }
       }
-    });
+    }
   }
 
   // 4. PHẦN II. TỰ LUẬN (nếu bộ đề có câu tự luận)
@@ -575,7 +589,8 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
       })
     );
 
-    essayQuestions.forEach((q, idx) => {
+    for (let idx = 0; idx < essayQuestions.length; idx += 1) {
+      const q = essayQuestions[idx];
       bodyElements.push(
         new Paragraph({
           spacing: { before: 120, after: 60 },
@@ -586,7 +601,7 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
         })
       );
 
-      const qImg = loadImageForDocx(q.questionImage);
+      const qImg = await loadImageForDocx(q.questionImage);
       if (qImg) {
         bodyElements.push(
           new Paragraph({
@@ -620,7 +635,7 @@ async function buildSingleExamDocx(meta, examCode, mcqQuestions, essayQuestions 
           ]
         })
       );
-    });
+    }
   }
 
   // 5. Kết thúc đề thi

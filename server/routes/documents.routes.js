@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const crypto = require('crypto');
-const { db, newId } = require('../db/database');
+const { query, queryOne, queryAll, newId } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const {
   upload,
@@ -63,9 +63,10 @@ async function processUploadedDocumentFiles(userId, files) {
       if (!hasValidFileSignature(file.path, ext)) throw new Error('Nội dung file không khớp định dạng đã chọn.');
       const contentHash = await hashFileSha256(file.path);
 
-      const cachedRow = db
-        .prepare('SELECT * FROM documents WHERE user_id = ? AND content_hash = ? LIMIT 1')
-        .get(userId, contentHash);
+      const cachedRow = await queryOne(
+        'SELECT * FROM documents WHERE user_id = $1 AND content_hash = $2 LIMIT 1',
+        [userId, contentHash]
+      );
 
       if (cachedRow) {
         savedDocs.push(formatDocRow(cachedRow, true, true));
@@ -76,27 +77,28 @@ async function processUploadedDocumentFiles(userId, files) {
       const id = newId('doc');
       const now = new Date().toISOString();
 
-      db.prepare(
+      await query(
         `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        id,
-        userId,
-        originalName,
-        parsed.fileType,
-        file.size,
-        parsed.unitCount,
-        parsed.unitLabel,
-        parsed.extractedMarkdown,
-        parsed.summaryMarkdown,
-        JSON.stringify(parsed.outline),
-        parsed.charCount,
-        contentHash,
-        parsed.aiSummarized ? 1 : 0,
-        now
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        [
+          id,
+          userId,
+          originalName,
+          parsed.fileType,
+          file.size,
+          parsed.unitCount,
+          parsed.unitLabel,
+          parsed.extractedMarkdown,
+          parsed.summaryMarkdown,
+          JSON.stringify(parsed.outline),
+          parsed.charCount,
+          contentHash,
+          parsed.aiSummarized ? 1 : 0,
+          now
+        ]
       );
 
-      const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+      const row = await queryOne('SELECT * FROM documents WHERE id = $1', [id]);
       savedDocs.push(formatDocRow(row, true, false));
     } catch (err) {
       errors.push({ file: file.originalname, error: err.message || 'Không thể xử lý file.' });
@@ -211,19 +213,24 @@ router.post('/upload-images', requireAuth, (req, res) => {
       }
 
       const combinedHash = hashBuilder.digest('hex');
-      const cachedRow = db
-        .prepare('SELECT * FROM documents WHERE user_id = ? AND content_hash = ? LIMIT 1')
-        .get(req.user.id, combinedHash);
+      const cachedRow = await queryOne(
+        'SELECT * FROM documents WHERE user_id = $1 AND content_hash = $2 LIMIT 1',
+        [req.user.id, combinedHash]
+      );
 
       if (cachedRow) {
+        const [freeTrials, walletBalance] = await Promise.all([
+          billing.getUserFreeTrialInfo(req.user.id),
+          billing.getUserWalletBalance(req.user.id)
+        ]);
         return res.status(200).json({
           ok: true,
           document: formatDocRow(cachedRow, true, true),
           cacheHit: true,
           chargedAmount: 0,
           usedFreeTrial: false,
-          freeTrials: billing.getUserFreeTrialInfo(req.user.id),
-          walletBalance: billing.getUserWalletBalance(req.user.id)
+          freeTrials,
+          walletBalance
         });
       }
 
@@ -231,7 +238,7 @@ router.post('/upload-images', requireAuth, (req, res) => {
       const pageCount = files.length;
       let usedFreeTrial = false;
       if (pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED) {
-        const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+        const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
         usedFreeTrial = trialRes.consumed;
       }
       const requiredCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: usedFreeTrial });
@@ -239,7 +246,7 @@ router.post('/upload-images', requireAuth, (req, res) => {
 
       if (requiredCost > 0) {
         try {
-          billing.chargeWalletAtomic(req.user.id, requiredCost, {
+          await billing.chargeWalletAtomic(req.user.id, requiredCost, {
             referenceType: 'image_document_ocr',
             referenceId: '',
             note: `OCR tài liệu từ ${pageCount} trang ảnh sang Markdown`
@@ -270,14 +277,14 @@ router.post('/upload-images', requireAuth, (req, res) => {
       } catch (ocrErr) {
         if (usedFreeTrial) {
           try {
-            billing.restoreFreeTrialAtomic(req.user.id);
+            await billing.restoreFreeTrialAtomic(req.user.id);
           } catch {
             // ignore
           }
         }
         if (chargedAmount > 0) {
           try {
-            billing.refundWalletAtomic(req.user.id, chargedAmount, {
+            await billing.refundWalletAtomic(req.user.id, chargedAmount, {
               referenceType: 'image_document_ocr_refund',
               referenceId: '',
               note: `Hoàn tiền tự động 100% do lỗi OCR ${pageCount} trang ảnh`
@@ -293,34 +300,39 @@ router.post('/upload-images', requireAuth, (req, res) => {
       const now = new Date().toISOString();
       const docName = customTitle || parsed.title || `Tài liệu ảnh (${files.length} trang)`;
 
-      db.prepare(
+      await query(
         `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-      ).run(
-        id,
-        req.user.id,
-        docName,
-        'image',
-        totalSize,
-        parsed.unitCount,
-        parsed.unitLabel,
-        `# ${docName}\n\n${parsed.extractedMarkdown}`,
-        parsed.summaryMarkdown,
-        JSON.stringify(parsed.outline),
-        parsed.charCount,
-        combinedHash,
-        now
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13)`,
+        [
+          id,
+          req.user.id,
+          docName,
+          'image',
+          totalSize,
+          parsed.unitCount,
+          parsed.unitLabel,
+          `# ${docName}\n\n${parsed.extractedMarkdown}`,
+          parsed.summaryMarkdown,
+          JSON.stringify(parsed.outline),
+          parsed.charCount,
+          combinedHash,
+          now
+        ]
       );
 
-      const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+      const [row, freeTrials, walletBalance] = await Promise.all([
+        queryOne('SELECT * FROM documents WHERE id = $1', [id]),
+        billing.getUserFreeTrialInfo(req.user.id),
+        billing.getUserWalletBalance(req.user.id)
+      ]);
       return res.status(201).json({
         ok: true,
         document: formatDocRow(row, true, false),
         tokensUsed: parsed.tokensUsed || 0,
         chargedAmount,
         usedFreeTrial,
-        freeTrials: billing.getUserFreeTrialInfo(req.user.id),
-        walletBalance: billing.getUserWalletBalance(req.user.id)
+        freeTrials,
+        walletBalance
       });
     } catch (err) {
       console.error('Upload image documents error:', err);
@@ -334,36 +346,54 @@ router.post('/upload-images', requireAuth, (req, res) => {
   });
 });
 
-router.get('/', requireAuth, (req, res) => {
-  const rows = db
-    .prepare('SELECT * FROM documents WHERE user_id = ? ORDER BY created_at DESC LIMIT 50')
-    .all(req.user.id);
-  return sendPrivateWithEtag(
-    req,
-    res,
-    { ok: true, documents: rows.map((r) => formatDocRow(r, false)) },
-    60
-  );
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const rows = await queryAll(
+      'SELECT * FROM documents WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50',
+      [req.user.id]
+    );
+    return sendPrivateWithEtag(
+      req,
+      res,
+      { ok: true, documents: rows.map((r) => formatDocRow(r, false)) },
+      60
+    );
+  } catch (err) {
+    console.error('List documents error:', err);
+    return res.status(500).json({ error: 'Không thể tải danh sách tài liệu.' });
+  }
 });
 
-router.get('/:id', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM documents WHERE id = ? AND user_id = ?')
-    .get(req.params.id, req.user.id);
-  if (!row) {
-    return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
+router.get('/:id', requireAuth, async (req, res) => {
+  try {
+    const row = await queryOne(
+      'SELECT * FROM documents WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
+    }
+    return sendPrivateWithEtag(req, res, { ok: true, document: formatDocRow(row, true) }, 300);
+  } catch (err) {
+    console.error('Get document error:', err);
+    return res.status(500).json({ error: 'Không thể tải nội dung tài liệu.' });
   }
-  return sendPrivateWithEtag(req, res, { ok: true, document: formatDocRow(row, true) }, 300);
 });
 
-router.delete('/:id', requireAuth, (req, res) => {
-  const info = db
-    .prepare('DELETE FROM documents WHERE id = ? AND user_id = ?')
-    .run(req.params.id, req.user.id);
-  if (info.changes === 0) {
-    return res.status(404).json({ error: 'Không tìm thấy tài liệu để xóa.' });
+router.delete('/:id', requireAuth, async (req, res) => {
+  try {
+    const info = await query(
+      'DELETE FROM documents WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (info.rowCount === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy tài liệu để xóa.' });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Delete document error:', err);
+    return res.status(500).json({ error: 'Không thể xóa tài liệu.' });
   }
-  res.json({ ok: true });
 });
 
 module.exports = router;
