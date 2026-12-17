@@ -9,7 +9,7 @@ services:
     name: dat-secc-quiz-server
     runtime: node
     plan: free
-    buildCommand: npm install && npm --prefix client install && npm --prefix client run build
+    buildCommand: npm install && npm --prefix client install --include=dev && npm --prefix client run build
     startCommand: npm start
     healthCheckPath: /healthz
     autoDeploy: true
