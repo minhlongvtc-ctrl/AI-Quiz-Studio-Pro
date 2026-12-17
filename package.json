@@ -7,10 +7,10 @@
     "start": "node server.js",
     "dev:server": "node --watch server.js",
     "dev:client": "npm --prefix client run dev",
-    "build": "npm --prefix client run build",
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build",
     "admin:manage": "node server/scripts/manageAdmin.js",
     "db:migrate-from-sqlite": "node server/scripts/migrateSqliteToPg.js",
-    "install:all": "npm install && npm --prefix client install"
+    "install:all": "npm install && npm --prefix client install --include=dev"
   },
   "engines": {
     "node": ">=22.5.0"
