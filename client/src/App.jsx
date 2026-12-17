@@ -21,11 +21,7 @@ function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm font-bold text-slate-500">
-        Đang tải AI Quiz Studio Pro...
-      </div>
-    );
+    return <LoadingState label="Đang tải AI Quiz Studio Pro..." className="min-h-screen" />;
   }
   if (!user) {
     const next = encodeURIComponent(location.pathname + location.search);

@@ -10,7 +10,6 @@ import {
   Trash2,
   Eye,
   X,
-  Loader2,
   ChevronRight,
   Image as ImageIcon,
   Wallet
@@ -19,6 +18,7 @@ import AppShell from '../components/layout/AppShell';
 import ExamErrorModal from '../components/ExamErrorModal';
 import WalletTopupModal from '../components/WalletTopupModal';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
+import AiStatusPill from '../components/AiStatusPill';
 import ImagePagePreparer, { materializeRotatedImageFile } from '../components/ImagePagePreparer';
 import { api, getCsrfToken, formatDuration, GOAL_META } from '../lib/api';
 import {
@@ -136,7 +136,7 @@ export default function StudioPage() {
         p && p.id === docId ? { ...p, summaryMarkdown: res.summaryMarkdown } : p
       );
     } catch (err) {
-      // Nếu Gemini bận hoặc lỗi mạng, vẫn giữ bản nén Markdown cục bộ sẵn có và thông báo nhẹ
+      // Nếu hệ thống AI bận hoặc lỗi mạng, vẫn giữ bản nén Markdown cục bộ sẵn có và thông báo nhẹ
       console.warn('Auto AI Markdown warning:', err?.message);
     } finally {
       setSummarizingIds((prev) => prev.filter((x) => x !== docId));
@@ -200,7 +200,7 @@ export default function StudioPage() {
       if (uploadErrors.length) {
         setError(`Một số file không đọc được: ${uploadErrors.map((e) => `${e.file}: ${e.error}`).join('; ')}`);
       }
-      // Tự động chạy tạo Markdown tối ưu bằng Gemini ở nền CHỈ cho các file chưa có cache AI
+      // Tự động chạy tạo Markdown tối ưu bằng AI ở nền CHỈ cho các file chưa có cache AI
       added.forEach((doc) => {
         if (doc.aiSummarized) {
           setAiSummarizedIds((prev) => ({ ...prev, [doc.id]: true }));
@@ -580,22 +580,20 @@ export default function StudioPage() {
               />
               {uploading ? (
                 <div className="flex flex-col items-center gap-3 py-2">
-                  <div className="relative flex items-center justify-center w-14 h-14">
-                    <span className="absolute inset-0 rounded-full ai-orb-halo" />
-                    <div className="relative w-10 h-10 rounded-full ai-orb-core flex items-center justify-center text-white">
-                      <Sparkles className="w-5 h-5 animate-pulse" />
-                    </div>
-                  </div>
-                  <div className="text-sm font-black ai-shimmer-text">
-                    {uploadProgress
-                      ? uploadProgress.phase === 'uploading'
-                        ? `Đang tải lên (${uploadProgress.percent}%) — mảnh ${uploadProgress.chunkIndex}/${uploadProgress.totalChunks}...`
-                        : uploadProgress.phase === 'assembling'
-                          ? 'Đang ghép nối tệp lớn trên máy chủ...'
-                          : 'Đang trích xuất cấu trúc tài liệu...'
-                      : 'Đang tải lên & trích xuất cấu trúc tài liệu...'}
-                  </div>
-                  {uploadProgress ? (
+                  <AiStatusPill
+                    contextKey="exam_matrix"
+                    size="sm"
+                    text={
+                      uploadProgress
+                        ? uploadProgress.phase === 'uploading'
+                          ? `Đang tải lên (${uploadProgress.percent}%)...`
+                          : uploadProgress.phase === 'assembling'
+                            ? 'Đang ghép nối tệp lớn trên máy chủ...'
+                            : 'Đang trích xuất cấu trúc tài liệu...'
+                        : 'Đang tải lên & trích xuất tài liệu...'
+                    }
+                  />
+                  {uploadProgress && (
                     <div className="w-full max-w-xs space-y-1.5">
                       <div className="h-2 w-full overflow-hidden rounded-full bg-[#DCE7E7]">
                         <div
@@ -606,10 +604,6 @@ export default function StudioPage() {
                       <div className="text-[11px] font-semibold text-[#475E64]">
                         {formatFileSize(uploadProgress.loadedBytes)} / {formatFileSize(uploadProgress.totalBytes)}
                       </div>
-                    </div>
-                  ) : (
-                    <div className="w-44 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                      <div className="h-full w-full bg-gradient-to-r from-[#008080] via-[#0D9488] to-[#2DD4BF] opacity-80" />
                     </div>
                   )}
                 </div>
@@ -704,23 +698,14 @@ export default function StudioPage() {
                         </div>
                       </div>
 
-                      {/* AI Pulse & Shimmer background Markdown progress */}
+                      {/* Liquid Orb background Markdown progress */}
                       {isSummarizing && (
-                        <div className="pt-1 space-y-2">
-                          <div className="flex items-center gap-2.5">
-                            <div className="relative flex items-center justify-center w-7 h-7 shrink-0">
-                              <span className="absolute inset-0 rounded-full ai-orb-halo" />
-                              <div className="relative w-5 h-5 rounded-full ai-orb-core flex items-center justify-center text-white">
-                                <Sparkles className="w-3 h-3 animate-pulse" />
-                              </div>
-                            </div>
-                            <span className="text-xs font-black ai-shimmer-text">
-                              Hệ thống AI đang tự động phân tích nội dung ở nền...
-                            </span>
-                          </div>
-                          <div className="w-full h-1 rounded-full bg-slate-200/80 ai-sweep-bar">
-                            <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-85" />
-                          </div>
+                        <div className="pt-1 flex justify-start">
+                          <AiStatusPill
+                            contextKey="exam_matrix"
+                            size="sm"
+                            text="Đang phân tích nội dung tài liệu ở nền..."
+                          />
                         </div>
                       )}
                     </div>
@@ -782,32 +767,33 @@ export default function StudioPage() {
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={
-                  proposing ||
-                  selectedDocIds.length === 0 ||
-                  selectedDocIds.some((id) => summarizingIds.includes(id))
-                }
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
-              >
-                {proposing ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    Hệ thống AI đang phân tích nội dung &amp; đề xuất bộ đề...
-                  </>
-                ) : selectedDocIds.some((id) => summarizingIds.includes(id)) ? (
-                  <>
-                    <Sparkles className="w-5 h-5 text-sky-300 animate-pulse" />
-                    Đang hoàn tất phân tích tài liệu ở nền...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-5 h-5 text-[#EF8823]" />
-                    Phân tích &amp; Đề xuất các phương án bộ đề
-                  </>
-                )}
-              </button>
+              {proposing ? (
+                <div className="flex justify-center py-2">
+                  <AiStatusPill contextKey="exam_matrix" />
+                </div>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={
+                    proposing ||
+                    selectedDocIds.length === 0 ||
+                    selectedDocIds.some((id) => summarizingIds.includes(id))
+                  }
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
+                >
+                  {selectedDocIds.some((id) => summarizingIds.includes(id)) ? (
+                    <>
+                      <Sparkles className="w-5 h-5 text-sky-300" />
+                      Đang hoàn tất phân tích tài liệu ở nền...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-5 h-5 text-[#EF8823]" />
+                      Phân tích &amp; Đề xuất các phương án bộ đề
+                    </>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setStudioStep(1)}
@@ -982,24 +968,21 @@ export default function StudioPage() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleGenerateQuiz}
-                  disabled={generating}
-                  className="px-6 py-3 rounded-xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 shrink-0"
-                >
-                  {generating ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      Đang sinh bộ đề chi tiết...
-                    </>
-                  ) : (
-                    <>
-                      Sinh bộ đề &amp; Mở trình chỉnh sửa
-                      <ChevronRight className="w-5 h-5" />
-                    </>
-                  )}
-                </button>
+                {generating ? (
+                  <div className="flex justify-center py-1 shrink-0">
+                    <AiStatusPill contextKey="exam_generate" size="sm" />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleGenerateQuiz}
+                    disabled={generating}
+                    className="px-6 py-3 rounded-xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    Sinh bộ đề &amp; Mở trình chỉnh sửa
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                )}
               </div>
             )}
           </section>

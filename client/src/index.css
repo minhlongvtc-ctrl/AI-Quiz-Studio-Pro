@@ -43,31 +43,54 @@
   }
 }
 
-/* ==================== AI PULSE & SHIMMER ==================== */
-@keyframes aiOrbGlow {
-  0%, 100% {
-    transform: scale(1);
-    box-shadow:
-      0 0 0 0 rgba(0, 128, 128, 0.42),
-      0 0 24px 4px rgba(13, 148, 136, 0.36);
+/* ==================== LIQUID ORB GPU FALLBACK & SHIMMER ==================== */
+@keyframes liquidOrbSpinGpu {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
   50% {
-    transform: scale(1.08);
-    box-shadow:
-      0 0 0 14px rgba(0, 128, 128, 0),
-      0 0 36px 10px rgba(20, 184, 166, 0.42);
+    transform: translate3d(0, 0, 0) rotate(180deg) scale(1.08);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(360deg) scale(1);
   }
 }
 
-@keyframes aiOrbHalo {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.75;
-  }
-  100% {
-    transform: scale(1.75);
-    opacity: 0;
-  }
+.liquid-orb-css-spin {
+  will-change: transform;
+  animation: liquidOrbSpinGpu 3.8s linear infinite;
+}
+
+.liquid-orb-shimmer-light {
+  background: linear-gradient(
+    110deg,
+    #1e293b 0%,
+    #1e293b 38%,
+    #38bdf8 50%,
+    #1e293b 62%,
+    #1e293b 100%
+  );
+  background-size: 240% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiTextShimmer 2.4s linear infinite;
+}
+
+.liquid-orb-shimmer-dark {
+  background: linear-gradient(
+    110deg,
+    #cbd5e1 0%,
+    #e2e8f0 38%,
+    #ffffff 50%,
+    #e2e8f0 62%,
+    #cbd5e1 100%
+  );
+  background-size: 240% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiTextShimmer 2.4s linear infinite;
 }
 
 @keyframes aiTextShimmer {
@@ -77,111 +100,6 @@
   100% {
     background-position: -200% center;
   }
-}
-
-@keyframes aiSweep {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-.ai-orb-core {
-  background: radial-gradient(circle at 30% 30%, #2dd4bf 0%, #008080 55%, #065f5f 100%);
-  animation: aiOrbGlow 2s ease-in-out infinite;
-}
-
-.ai-orb-halo {
-  background: radial-gradient(circle, rgba(13, 148, 136, 0.38) 0%, rgba(0, 128, 128, 0.14) 60%, transparent 75%);
-  animation: aiOrbHalo 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.ai-shimmer-text {
-  background: linear-gradient(
-    110deg,
-    #0f2429 0%,
-    #008080 35%,
-    #2dd4bf 48%,
-    #ffffff 50%,
-    #2dd4bf 52%,
-    #0d9488 65%,
-    #0f2429 100%
-  );
-  background-size: 250% auto;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: aiTextShimmer 2.4s linear infinite;
-}
-
-.ai-sweep-bar {
-  position: relative;
-  overflow: hidden;
-}
-
-.ai-sweep-bar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.65) 50%,
-    transparent 100%
-  );
-  animation: aiSweep 1.8s ease-in-out infinite;
-}
-
-/* ==================== AI BRAIN NEURAL PULSE ==================== */
-@keyframes brainFloat {
-  0%, 100% {
-    transform: translateY(0px) scale(1);
-  }
-  50% {
-    transform: translateY(-4px) scale(1.025);
-  }
-}
-
-@keyframes synapseBlink {
-  0%, 100% {
-    opacity: 0.25;
-    transform: scale(0.82);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.28);
-  }
-}
-
-@keyframes neuralDash {
-  0% {
-    stroke-dashoffset: 36;
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 0.95;
-  }
-  100% {
-    stroke-dashoffset: 0;
-    opacity: 0.35;
-  }
-}
-
-.ai-brain-float {
-  animation: brainFloat 3.2s ease-in-out infinite;
-}
-
-.ai-synapse-node {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: synapseBlink 1.8s ease-in-out infinite;
-}
-
-.ai-neural-path {
-  stroke-dasharray: 10 8;
-  animation: neuralDash 2.2s linear infinite;
 }
 
 /* ==================== CUTE-ALISM (KAWAII MEETS UTILITY) ==================== */

@@ -18,6 +18,7 @@ import AppShell from '../components/layout/AppShell';
 import ExamErrorModal from '../components/ExamErrorModal';
 import WalletTopupModal from '../components/WalletTopupModal';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
+import AiStatusPill from '../components/AiStatusPill';
 import ImagePagePreparer, { materializeRotatedImageFile } from '../components/ImagePagePreparer';
 import ImageExamReviewSheet from '../components/ImageExamReviewSheet';
 import { api, getCsrfToken } from '../lib/api';
@@ -491,43 +492,30 @@ export default function ImportQuizPage() {
               className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6 relative overflow-hidden"
             >
               {importing && (
-                <div className="absolute inset-0 z-20 bg-white/90 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-5">
-                  <div className="relative flex items-center justify-center w-20 h-20">
-                    <span className="absolute inset-0 rounded-full ai-orb-halo" />
-                    <span
-                      className="absolute inset-1 rounded-full ai-orb-halo"
-                      style={{ animationDelay: '0.65s' }}
-                    />
-                    <div className="relative w-14 h-14 rounded-full ai-orb-core flex items-center justify-center text-white">
-                      <Sparkles className="w-7 h-7 animate-pulse" />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5 max-w-md">
-                    <div className="text-base sm:text-lg font-black ai-shimmer-text">
-                      {uploadProgress
+                <div className="absolute inset-0 z-20 bg-white/90 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-4">
+                  <AiStatusPill
+                    contextKey="exam_generate"
+                    text={
+                      uploadProgress
                         ? uploadProgress.phase === 'uploading'
-                          ? `Đang tải tệp lớn (${uploadProgress.percent}%) — mảnh ${uploadProgress.chunkIndex}/${uploadProgress.totalChunks}...`
+                          ? `Đang tải tệp lớn (${uploadProgress.percent}%)...`
                           : uploadProgress.phase === 'assembling'
                             ? 'Đang ghép nối tệp trên máy chủ...'
-                            : 'Đang đọc file, đối chiếu đáp án & render bộ đề vào app...'
-                        : 'Đang đọc file, đối chiếu đáp án & render bộ đề vào app...'}
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      {uploadProgress
-                        ? `${formatFileSize(uploadProgress.loadedBytes)} / ${formatFileSize(uploadProgress.totalBytes)}`
-                        : 'Hệ thống tự động gán ID chống gian lận cho từng đáp án và chuẩn bị trình chỉnh sửa.'}
-                    </p>
-                  </div>
-                  {uploadProgress ? (
+                            : 'Đang đọc file & đối chiếu đáp án...'
+                        : 'Đang đọc file & render bộ đề vào app...'
+                    }
+                  />
+                  <p className="text-xs text-slate-500 max-w-md">
+                    {uploadProgress
+                      ? `${formatFileSize(uploadProgress.loadedBytes)} / ${formatFileSize(uploadProgress.totalBytes)}`
+                      : 'Hệ thống tự động gán ID chống gian lận cho từng đáp án và chuẩn bị trình chỉnh sửa.'}
+                  </p>
+                  {uploadProgress && (
                     <div className="w-64 h-2 rounded-full bg-[#DCE7E7] overflow-hidden">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-[#008080] to-[#0D9488] transition-[width] duration-200"
                         style={{ width: `${uploadProgress.percent}%` }}
                       />
-                    </div>
-                  ) : (
-                    <div className="w-60 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                      <div className="h-full w-full bg-gradient-to-r from-[#008080] via-[#0D9488] to-[#2DD4BF] opacity-85" />
                     </div>
                   )}
                 </div>
@@ -754,28 +742,14 @@ export default function ImportQuizPage() {
             className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6 relative overflow-hidden"
           >
             {shuffling && (
-              <div className="absolute inset-0 z-20 bg-white/90 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-5">
-                <div className="relative flex items-center justify-center w-20 h-20">
-                  <span className="absolute inset-0 rounded-full ai-orb-halo" />
-                  <span
-                    className="absolute inset-1 rounded-full ai-orb-halo"
-                    style={{ animationDelay: '0.65s' }}
-                  />
-                  <div className="relative w-14 h-14 rounded-full ai-orb-core flex items-center justify-center text-white">
-                    <Shuffle className="w-7 h-7 animate-pulse" />
-                  </div>
-                </div>
-                <div className="space-y-1.5 max-w-md">
-                  <div className="text-base sm:text-lg font-black ai-shimmer-text">
-                    Đang xáo trộn {safeCount} mã đề theo đúng mẫu file &amp; nén .zip...
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    Giữ nguyên định dạng, đầu đề, logo gốc và tự động gán mã đề {safeStart} → {safeStart + safeCount - 1}.
-                  </p>
-                </div>
-                <div className="w-60 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                  <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-85" />
-                </div>
+              <div className="absolute inset-0 z-20 bg-white/90 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-4">
+                <AiStatusPill
+                  contextKey="docx_export"
+                  text={`Đang xáo trộn ${safeCount} mã đề & nén .zip...`}
+                />
+                <p className="text-xs text-slate-500 max-w-md">
+                  Giữ nguyên định dạng, đầu đề, logo gốc và tự động gán mã đề {safeStart} → {safeStart + safeCount - 1}.
+                </p>
               </div>
             )}
 

@@ -662,6 +662,14 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_saved_img_files_user ON saved_image_exam_files(user_id, expires_at);
   CREATE INDEX IF NOT EXISTS idx_saved_img_files_exp ON saved_image_exam_files(expires_at);
+
+  CREATE TABLE IF NOT EXISTS app_ui_settings (
+    setting_key TEXT PRIMARY KEY,
+    value_json  TEXT NOT NULL,
+    version     INTEGER NOT NULL DEFAULT 1,
+    updated_by  TEXT DEFAULT 'admin',
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 module.exports = {

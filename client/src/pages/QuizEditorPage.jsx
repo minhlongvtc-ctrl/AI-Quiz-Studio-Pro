@@ -23,6 +23,7 @@ import {
 import Navbar from '../components/Navbar';
 import AppShell from '../components/layout/AppShell';
 import ExportExamModal from '../components/ExportExamModal';
+import AiStatusPill from '../components/AiStatusPill';
 import ExamErrorModal from '../components/ExamErrorModal';
 import WalletTopupModal from '../components/WalletTopupModal';
 import { api, formatDuration, GOAL_META, DIFFICULTY_META } from '../lib/api';
@@ -1016,32 +1017,16 @@ export default function QuizEditorPage() {
               >
                 {/* LEFT COLUMN: Question Editor */}
                 <div className={`${isCollapsed ? 'lg:col-span-12' : 'lg:col-span-8'} p-5 sm:p-6 space-y-4 relative`}>
-                  {/* AI Pulse & Shimmer Processing Overlay */}
+                  {/* Liquid Orb GPU Processing Overlay */}
                   {isRewriting && (
-                    <div className="absolute inset-0 z-20 bg-white/88 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-5">
-                      <div className="relative flex items-center justify-center w-20 h-20">
-                        <span className="absolute inset-0 rounded-full ai-orb-halo" />
-                        <span
-                          className="absolute inset-1 rounded-full ai-orb-halo"
-                          style={{ animationDelay: '0.65s' }}
-                        />
-                        <div className="relative w-14 h-14 rounded-full ai-orb-core flex items-center justify-center text-white">
-                          <Sparkles className="w-7 h-7 animate-pulse" />
-                        </div>
-                      </div>
-
-                      <div className="space-y-2 max-w-sm">
-                        <div className="text-base sm:text-lg font-black ai-shimmer-text tracking-tight">
-                          Hệ thống AI đang suy luận &amp; viết lại câu {idx + 1}...
-                        </div>
-                        <p className="text-xs text-slate-500">
-                          Hệ thống sẽ tự động lưu Checkpoint phiên bản cũ trước khi cập nhật kết quả mới.
-                        </p>
-                      </div>
-
-                      <div className="w-56 h-1.5 rounded-full bg-slate-200 ai-sweep-bar">
-                        <div className="h-full w-full bg-gradient-to-r from-sky-400 via-[#008080] to-indigo-500 opacity-80" />
-                      </div>
+                    <div className="absolute inset-0 z-20 bg-white/88 backdrop-blur-[3px] flex flex-col items-center justify-center p-6 text-center space-y-3">
+                      <AiStatusPill
+                        contextKey="exam_generate"
+                        text={`Đang biên soạn lại câu ${idx + 1}...`}
+                      />
+                      <p className="text-xs text-slate-500 max-w-sm">
+                        Hệ thống tự động lưu Checkpoint phiên bản cũ trước khi cập nhật kết quả mới.
+                      </p>
                     </div>
                   )}
 

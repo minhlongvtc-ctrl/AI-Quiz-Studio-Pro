@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
 import WalletTopupModal from '../components/WalletTopupModal';
+import AiStatusPill from '../components/AiStatusPill';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import { formatFileSize } from '../lib/uploadLimits';
@@ -287,15 +288,14 @@ export default function AccountPage() {
                 disabled={loadingFiles}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-extrabold hover:bg-amber-100/60 cursor-pointer disabled:opacity-60"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin' : ''}`} />
+                <RefreshCw className="w-3.5 h-3.5" />
                 Làm mới
               </button>
             </div>
 
             {loadingFiles ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-3">
-                <Loader2 className="w-7 h-7 animate-spin text-[#008080] mx-auto" />
-                <div className="text-sm font-bold text-slate-600">Đang tải Thư viện của tôi...</div>
+              <div className="bg-white rounded-3xl border border-slate-200 p-12 flex justify-center">
+                <AiStatusPill contextKey="default" size="sm" text="Đang tải Thư viện của tôi..." />
               </div>
             ) : activeFiles.length === 0 ? (
               <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center space-y-4">
@@ -373,12 +373,8 @@ export default function AccountPage() {
                             onClick={() => handleDownloadFile(file)}
                             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold shadow-xs cursor-pointer disabled:opacity-60"
                           >
-                            {isDownloading ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Download className="w-4 h-4" />
-                            )}
-                            Tải .docx
+                            <Download className="w-4 h-4" />
+                            {isDownloading ? 'Đang tải...' : 'Tải .docx'}
                           </button>
 
                           <button
@@ -388,12 +384,8 @@ export default function AccountPage() {
                             title="Xóa file này ngay"
                             className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold cursor-pointer disabled:opacity-60"
                           >
-                            {isDeleting ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Trash2 className="w-4 h-4" />
-                            )}
-                            Xóa
+                            <Trash2 className="w-4 h-4" />
+                            {isDeleting ? 'Đang xóa...' : 'Xóa'}
                           </button>
                         </div>
                       </div>

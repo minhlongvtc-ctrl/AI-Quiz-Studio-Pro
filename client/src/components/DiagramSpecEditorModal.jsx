@@ -18,6 +18,7 @@ import {
   resolveGeometricSpec
 } from '../lib/mathGraphPlotter';
 import { api } from '../lib/api';
+import AiStatusPill from './AiStatusPill';
 
 const GRAPH_KINDS = [
   { value: 'cubic', label: 'Hàm bậc 3 (ax³ + bx² + cx + d)' },
@@ -521,24 +522,34 @@ export default function DiagramSpecEditorModal({
           {/* Quick AI Re-detect with Hint */}
           {originalCrop && (
             <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={aiHint}
-                  onChange={(e) => setAiHint(e.target.value)}
-                  placeholder="Ghi chú nhanh cho AI vẽ lại (VD: cực đại (-1; 3), cực tiểu (1; -1), cắt Oy tại (0; 1)...)"
-                  className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs focus:outline-none focus:border-[#008080]"
-                />
-                <button
-                  type="button"
-                  disabled={redetecting}
-                  onClick={handleAiRedetect}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#008080] hover:bg-[#006666] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                >
-                  {redetecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  AI đọc &amp; vẽ lại (Miễn phí)
-                </button>
-              </div>
+              {redetecting ? (
+                <div className="flex justify-center py-1">
+                  <AiStatusPill
+                    contextKey="math_format"
+                    size="sm"
+                    text="AI đang đọc cận cảnh & vẽ lại đồ thị..."
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={aiHint}
+                    onChange={(e) => setAiHint(e.target.value)}
+                    placeholder="Ghi chú nhanh cho AI vẽ lại (VD: cực đại (-1; 3), cực tiểu (1; -1), cắt Oy tại (0; 1)...)"
+                    className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs focus:outline-none focus:border-[#008080]"
+                  />
+                  <button
+                    type="button"
+                    disabled={redetecting}
+                    onClick={handleAiRedetect}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#008080] hover:bg-[#006666] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    AI đọc &amp; vẽ lại (Miễn phí)
+                  </button>
+                </div>
+              )}
               {redetectError && <div className="text-xs font-semibold text-rose-600">{redetectError}</div>}
             </div>
           )}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import RichStemText from './secondary/RichStemText';
 import AiBrainLoader from './primary/AiBrainLoader';
+import AiStatusPill from './AiStatusPill';
 import DiagramSpecEditorModal from './DiagramSpecEditorModal';
 import { getCsrfToken } from '../lib/api';
 
@@ -211,7 +212,7 @@ export default function ImageExamReviewSheet({
               onClick={handleExportDocx}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F2429] hover:bg-[#16363d] text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
             >
-              {exportingDocx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-[#EF8823]" />}
+              <Download className="w-4 h-4 text-[#EF8823]" />
               Tải .docx giữ bố cục
             </button>
             <button
@@ -220,11 +221,20 @@ export default function ImageExamReviewSheet({
               onClick={() => setConfirmSaveOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#008080] to-teal-600 hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
             >
-              {savingDocx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              <Save className="w-4 h-4" />
               Lưu vào App
             </button>
           </div>
         </div>
+
+        {(exportingDocx || savingDocx) && (
+          <div className="flex justify-center py-1">
+            <AiStatusPill
+              contextKey={exportingDocx ? 'docx_export' : 'save_changes'}
+              size="sm"
+            />
+          </div>
+        )}
 
         {/* Answer Coverage Summary */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -302,7 +312,7 @@ export default function ImageExamReviewSheet({
                 onClick={handleApplyAnswers}
                 className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                {applyingAnswers ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <Sparkles className="w-3.5 h-3.5" />
                 Đối chiếu AI
               </button>
             </div>
@@ -827,30 +837,36 @@ export default function ImageExamReviewSheet({
               </label>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={savingDocx}
-                onClick={() => setConfirmSaveOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                disabled={savingDocx}
-                onClick={async () => {
-                  if (typeof onSaveDocxToApp === 'function') {
-                    const ok = await onSaveDocxToApp({ includeAnswers: includeAnswersDocx });
-                    if (ok) setConfirmSaveOpen(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
-              >
-                {savingDocx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                Xác nhận lưu (24 giờ)
-              </button>
-            </div>
+            {savingDocx ? (
+              <div className="flex justify-center pt-2">
+                <AiStatusPill contextKey="save_changes" size="sm" />
+              </div>
+            ) : (
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingDocx}
+                  onClick={() => setConfirmSaveOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={savingDocx}
+                  onClick={async () => {
+                    if (typeof onSaveDocxToApp === 'function') {
+                      const ok = await onSaveDocxToApp({ includeAnswers: includeAnswersDocx });
+                      if (ok) setConfirmSaveOpen(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-4 h-4" />
+                  Xác nhận lưu (24 giờ)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

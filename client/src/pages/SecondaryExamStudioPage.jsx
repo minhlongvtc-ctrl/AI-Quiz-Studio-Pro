@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
+import AiStatusPill from '../components/AiStatusPill';
 import SecondaryExamA4Sheet from '../components/secondary/SecondaryExamA4Sheet';
 import WalletTopupModal from '../components/WalletTopupModal';
 import ExamErrorModal from '../components/ExamErrorModal';
@@ -600,7 +601,7 @@ export default function SecondaryExamStudioPage() {
                       disabled={exporting}
                       className="ui-motion inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#008080] px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#006666] disabled:opacity-60"
                     >
-                      {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                      <Download className="h-3.5 w-3.5" />
                       {exporting ? 'Đang xuất Word...' : 'Tải Word (.DOCX/.ZIP) OMML'}
                     </button>
                     {activeSet.exams[activeExamIndex]?.mcq4?.length > 0 && (
@@ -616,6 +617,15 @@ export default function SecondaryExamStudioPage() {
                     )}
                   </div>
                 </div>
+
+                {(exporting || converting) && (
+                  <div className="flex justify-center py-1">
+                    <AiStatusPill
+                      contextKey={exporting ? 'docx_export' : 'qr_arena_sync'}
+                      size="sm"
+                    />
+                  </div>
+                )}
 
                 <SecondaryExamA4Sheet
                   examSet={activeSet}

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { Clock, Trophy, CheckCircle2, XCircle, Zap, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
+import AiStatusPill from '../components/AiStatusPill';
 
 export default function PlayRoomPage() {
   const { roomCode } = useParams();
@@ -432,11 +433,16 @@ export default function PlayRoomPage() {
                 </div>
               )}
             </div>
-            <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-1.5">
+            <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-2.5 flex flex-col items-center">
               <div className="text-xs text-slate-500">Số người đã vào phòng</div>
               <div className="text-3xl font-black text-[#EF8823]">{registeredCount}</div>
+              <AiStatusPill
+                contextKey="qr_arena_sync"
+                size="sm"
+                text="Đang đồng bộ phòng thi Live QR..."
+              />
               <div className="text-xs font-semibold text-[#0E2841]">
-                Đang chờ Host bấm <strong>"Bắt đầu thử thách"</strong>...
+                Đang chờ Host bấm <strong>&ldquo;Bắt đầu thử thách&rdquo;</strong>...
               </div>
             </div>
             <p className="text-xs text-slate-500">

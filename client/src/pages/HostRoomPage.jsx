@@ -13,6 +13,7 @@ import {
   Check
 } from 'lucide-react';
 import { api } from '../lib/api';
+import AiStatusPill from '../components/AiStatusPill';
 import CuteHostRoomView from '../components/CuteHostRoomView';
 
 export default function HostRoomPage() {
@@ -461,8 +462,12 @@ export default function HostRoomPage() {
               {session?.status === 'LIVE' ? (
                 <div className="space-y-2">
                   {liveScores.length === 0 ? (
-                    <div className="text-center py-8 text-xs text-blue-200">
-                      Đang chờ kết quả câu đầu tiên...
+                    <div className="flex flex-col items-center justify-center py-6 gap-2">
+                      <AiStatusPill
+                        contextKey="qr_arena_sync"
+                        size="sm"
+                        text="Đang đồng bộ kết quả phòng thi Live QR..."
+                      />
                     </div>
                   ) : (
                     liveScores.map((p, idx) => (

@@ -48,8 +48,9 @@ async function request(url, options = {}) {
     if (!msg && typeof data === 'string') {
       const trimmed = data.trim();
       if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) {
-        if (trimmed.includes('Cannot POST /api/uploads')) {
-          msg = 'Máy chủ backend đang chạy phiên bản cũ (chưa nạp /api/uploads). Vui lòng khởi động lại server (npm start).';
+        const cannotMatch = trimmed.match(/Cannot\s+(GET|POST|PUT|PATCH|DELETE)\s+(\/api\/[^\s<]+)/i);
+        if (cannotMatch) {
+          msg = `Máy chủ backend đang chạy phiên bản cũ (chưa nạp API ${cannotMatch[1]} ${cannotMatch[2]}). Vui lòng khởi động lại server (Ctrl+C rồi chạy lại npm start hoặc npm run dev:server).`;
         } else {
           msg = `Lỗi máy chủ (HTTP ${res.status}). Vui lòng thử lại hoặc khởi động lại server.`;
         }

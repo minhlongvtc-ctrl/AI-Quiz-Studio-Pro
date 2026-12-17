@@ -1,10 +1,19 @@
 import React from 'react';
+import AiStatusPill from '../AiStatusPill';
 
-export default function LoadingState({ label = 'Đang tải...', className = '' }) {
+export default function LoadingState({
+  label = 'Đang tải...',
+  contextKey = 'default',
+  size = 'sm',
+  className = ''
+}) {
   return (
-    <div className={`flex items-center justify-center gap-3 py-12 text-sm font-semibold text-slate-500 ${className}`} role="status" aria-live="polite">
-      <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-[#008080]/25 border-t-[#008080]" />
-      {label}
+    <div
+      className={`flex items-center justify-center py-12 ${className}`}
+      role="status"
+      aria-live="polite"
+    >
+      <AiStatusPill contextKey={contextKey} text={label} size={size} />
     </div>
   );
 }

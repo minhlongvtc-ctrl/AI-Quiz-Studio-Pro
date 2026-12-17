@@ -22,6 +22,7 @@ import AppShell from '../components/layout/AppShell';
 import MathExamA4Sheet from '../components/primary/MathExamA4Sheet';
 import VietnameseExamA4Sheet from '../components/primary/VietnameseExamA4Sheet';
 import AiBrainLoader from '../components/primary/AiBrainLoader';
+import AiStatusPill from '../components/AiStatusPill';
 import WalletTopupModal from '../components/WalletTopupModal';
 import ExamErrorModal from '../components/ExamErrorModal';
 import { api, getCsrfToken } from '../lib/api';
@@ -965,7 +966,23 @@ export default function PrimaryExamStudioPage() {
                   )}
                 </div>
 
-                {/* Hiệu ứng Bộ não đang hoạt động khi AI đang đổi nhanh 1 phần (reroll Tiếng Việt) */}
+                {/* Liquid Orb status banner khi lưu / xuất Word / đồng bộ Live QR */}
+                {(saving || exportingMode || pushingLive) && (
+                  <div className="flex justify-center py-1">
+                    <AiStatusPill
+                      contextKey={
+                        saving
+                          ? 'save_changes'
+                          : exportingMode
+                            ? 'docx_export'
+                            : 'qr_arena_sync'
+                      }
+                      size="sm"
+                    />
+                  </div>
+                )}
+
+                {/* Hiệu ứng AI đang hoạt động khi đổi nhanh 1 phần (reroll Tiếng Việt) */}
                 {(rerollingKey === 'reading' || rerollingKey === 'writing') && (
                   <AiBrainLoader
                     subject={activeSet.subject}

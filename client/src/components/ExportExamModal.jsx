@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getCsrfToken } from '../lib/api';
+import AiStatusPill from './AiStatusPill';
 import { X, FileArchive, Download, Loader2, School, CheckCircle2 } from 'lucide-react';
 
 const EXAM_TERM_PRESETS = [
@@ -333,33 +334,34 @@ export default function ExportExamModal({ quiz, onClose }) {
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={exporting}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-            >
-              Hủy
-            </button>
-            <button
-              type="submit"
-              disabled={exporting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer disabled:opacity-60"
-            >
-              {exporting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Đang tạo {safeCount} mã đề &amp; nén .zip...
-                </>
-              ) : (
-                <>
-                  <Download className="w-4 h-4" />
-                  Tải về bộ đề (.zip)
-                </>
-              )}
-            </button>
-          </div>
+          {exporting ? (
+            <div className="flex justify-center pt-2">
+              <AiStatusPill
+                contextKey="docx_export"
+                size="sm"
+                text={`Đang tạo ${safeCount} mã đề & nén .zip...`}
+              />
+            </div>
+          ) : (
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={exporting}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={exporting}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00B050] hover:bg-emerald-600 text-white font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                Tải về bộ đề (.zip)
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

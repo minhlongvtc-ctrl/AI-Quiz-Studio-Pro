@@ -3,7 +3,8 @@ const cookieParser = require('cookie-parser');
 const path = require('path');
 const fs = require('fs');
 const env = require('./config/env');
-const { attachUser } = require('./middleware/auth');
+const { attachUser, requireAdmin } = require('./middleware/auth');
+const { db } = require('./db/database');
 const { requestId, securityHeaders, csrfProtection, rateLimit, errorHandler } = require('./middleware/security');
 const roomMgr = require('./services/roomManager');
 
@@ -21,6 +22,7 @@ const billingRoutes = require('./routes/billing.routes');
 const adminSecurityRoutes = require('./routes/adminSecurity.routes');
 const adminRoutes = require('./routes/admin.routes');
 const imageExamsRoutes = require('./routes/imageExams.routes');
+const createAnimationSettingsRouter = require('./routes/animationSettings.routes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -83,9 +85,17 @@ app.use('/api/primary-exams', primaryExamsRoutes);
 app.use('/api/secondary-exams', secondaryExamsRoutes);
 app.use('/api/highschool-exams', highschoolExamsRoutes);
 app.use('/api/billing', billingRoutes);
+app.use('/api', createAnimationSettingsRouter(db, requireAdmin));
 app.use('/api/admin/security', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/image-exams', imageExamsRoutes);
+
+// Trả JSON 404 chuẩn cho mọi API không tồn tại (tránh trả HTML Express mặc định)
+app.all('/api/*', (req, res) => {
+  res.status(404).json({
+    error: `Không tìm thấy API ${req.method} ${req.path}.`
+  });
+});
 
 // Serve built React Frontend (client/dist)
 const clientDistDir = path.join(env.ROOT_DIR, 'client', 'dist');

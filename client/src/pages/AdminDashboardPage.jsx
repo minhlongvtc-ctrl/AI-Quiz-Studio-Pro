@@ -16,11 +16,13 @@ import {
   PlusCircle,
   X,
   FlaskConical,
-  Cpu
+  Cpu,
+  Sparkles
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import AdminSecurityGate from '../components/AdminSecurityGate';
 import AdminTokenAnalyticsTab from '../components/admin/AdminTokenAnalyticsTab';
+import AdminAnimationSettingsPage from './admin/AdminAnimationSettingsPage';
 import { api } from '../lib/api';
 
 const TABS = [
@@ -29,7 +31,8 @@ const TABS = [
   { id: 'orders', label: '3. Đơn thanh toán', icon: Receipt },
   { id: 'unmatched', label: '4. Giao dịch lạc mã', icon: AlertTriangle },
   { id: 'ledger', label: '5. Sổ cái & Kiểm toán', icon: BookOpenText },
-  { id: 'tokens', label: '6. AI Token & Chi phí', icon: Cpu }
+  { id: 'tokens', label: '6. AI Token & Chi phí', icon: Cpu },
+  { id: 'animation', label: '7. Hiệu ứng & Trạng thái AI', icon: Sparkles }
 ];
 
 const ORDER_STATUS_BADGE = {
@@ -320,8 +323,8 @@ export default function AdminDashboardPage() {
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-extrabold text-slate-700 shadow-xs cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              Làm mới dữ liệu
+              <RefreshCw className="w-4 h-4" />
+              {loading ? 'Đang làm mới...' : 'Làm mới dữ liệu'}
             </button>
           </div>
         </div>
@@ -846,6 +849,9 @@ export default function AdminDashboardPage() {
             onInspectUserTokens={(uid) => openUserDrawer(uid, 'tokens')}
           />
         )}
+
+        {/* TAB 7: HIỆU ỨNG & TRẠNG THÁI AI */}
+        {activeTab === 'animation' && <AdminAnimationSettingsPage />}
       </main>
 
       {/* USER DETAIL DRAWER */}
