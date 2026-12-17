@@ -12,11 +12,13 @@ import {
   X,
   Loader2,
   ChevronRight,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Wallet
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
 import ExamErrorModal from '../components/ExamErrorModal';
 import WalletTopupModal from '../components/WalletTopupModal';
+import AiBrainLoader from '../components/primary/AiBrainLoader';
 import ImagePagePreparer, { materializeRotatedImageFile } from '../components/ImagePagePreparer';
 import { api, getCsrfToken, formatDuration, GOAL_META } from '../lib/api';
 import {
@@ -33,9 +35,27 @@ const QUICK_PROMPTS = [
   'Tạo bộ câu hỏi ôn tập chuyên sâu gồm các câu tình huống và so sánh giữa các khái niệm trong tài liệu.'
 ];
 
+const IMAGE_BASE_PAGES_INCLUDED = 5;
+const IMAGE_BASE_PRICE_VND = 5000;
+const IMAGE_EXTRA_PAGE_PRICE_VND = 1000;
+
+function estimateImagePagesBilling(pageCount, freeTrialsRemaining) {
+  const count = Math.max(0, Number(pageCount) || 0);
+  if (count === 0) return { cost: 0, isFreeTrial: false };
+  if (count <= IMAGE_BASE_PAGES_INCLUDED && freeTrialsRemaining > 0) {
+    return { cost: 0, isFreeTrial: true };
+  }
+  const extraPages = Math.max(0, count - IMAGE_BASE_PAGES_INCLUDED);
+  return {
+    cost: IMAGE_BASE_PRICE_VND + extraPages * IMAGE_EXTRA_PAGE_PRICE_VND,
+    isFreeTrial: false
+  };
+}
+
 export default function StudioPage() {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
+  const imageOcrAbortRef = useRef(null);
 
   const [documents, setDocuments] = useState([]);
   const [selectedDocIds, setSelectedDocIds] = useState([]);
@@ -45,6 +65,9 @@ export default function StudioPage() {
   const [imagePages, setImagePages] = useState([]);
   const [imageDocTitle, setImageDocTitle] = useState('');
   const [uploadingImages, setUploadingImages] = useState(false);
+  const [freeTrialsRemaining, setFreeTrialsRemaining] = useState(0);
+  const [walletShortfall, setWalletShortfall] = useState(null);
+  const [imageBillingNotice, setImageBillingNotice] = useState('');
 
   const [prompt, setPrompt] = useState('');
   const [proposing, setProposing] = useState(false);
@@ -70,6 +93,17 @@ export default function StudioPage() {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const lastRetryFnRef = useRef(null);
 
+  const loadBillingInfo = async () => {
+    try {
+      const data = await api.get('/api/billing/me');
+      if (data?.freeTrials && typeof data.freeTrials.remaining === 'number') {
+        setFreeTrialsRemaining(data.freeTrials.remaining);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     const init = async () => {
       try {
@@ -80,6 +114,10 @@ export default function StudioPage() {
       }
     };
     init();
+    loadBillingInfo();
+    const onWalletUpdated = () => loadBillingInfo();
+    window.addEventListener('wallet:updated', onWalletUpdated);
+    return () => window.removeEventListener('wallet:updated', onWalletUpdated);
   }, []);
 
   const runBackgroundMarkdown = async (docId) => {
@@ -179,13 +217,25 @@ export default function StudioPage() {
     }
   };
 
+  const handleCancelImageOcr = () => {
+    if (imageOcrAbortRef.current) {
+      imageOcrAbortRef.current.abort();
+      imageOcrAbortRef.current = null;
+    }
+    setUploadingImages(false);
+    setError('Đã hủy tiến trình đọc ảnh tài liệu.');
+  };
+
   const handleUploadImageDocument = async () => {
     if (imagePages.length === 0) {
       setError('Vui lòng chọn ít nhất 1 ảnh chụp tài liệu.');
       return;
     }
+    const controller = new AbortController();
+    imageOcrAbortRef.current = controller;
     setUploadingImages(true);
     setError('');
+    setImageBillingNotice('');
     try {
       const formData = new FormData();
       if (imageDocTitle.trim()) formData.append('title', imageDocTitle.trim());
@@ -198,10 +248,45 @@ export default function StudioPage() {
         method: 'POST',
         credentials: 'include',
         headers: { 'X-CSRF-Token': getCsrfToken() },
-        body: formData
+        body: formData,
+        signal: controller.signal
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Không thể đọc ảnh tài liệu lúc này.');
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 402 || data.code === 'INSUFFICIENT_BALANCE') {
+        const pageCount = data.pageCount || imagePages.length;
+        setWalletShortfall({
+          label: `Đọc tài liệu từ ${pageCount} trang ảnh`,
+          pageCount,
+          requiredAmount: Number(data.requiredAmount) || estimateImagePagesBilling(pageCount, 0).cost,
+          currentBalance: Number(data.currentBalance) || 0,
+          shortfall: Number(data.shortfall) || Number(data.requiredAmount) || 5000
+        });
+        setWalletModalOpen(true);
+        setError(data.error || 'Số dư ví không đủ để đọc số trang ảnh này. Vui lòng nạp thêm vào ví.');
+        return;
+      }
+
+      if (!res.ok) {
+        window.dispatchEvent(new Event('wallet:updated'));
+        throw new Error(data.error || 'Không thể đọc ảnh tài liệu lúc này.');
+      }
+
+      if (data.freeTrials && typeof data.freeTrials.remaining === 'number') {
+        setFreeTrialsRemaining(data.freeTrials.remaining);
+      }
+      if (data.cacheHit) {
+        setImageBillingNotice('Tài liệu ảnh trùng khớp bộ nhớ đệm — miễn phí (0đ).');
+      } else if (data.usedFreeTrial) {
+        setImageBillingNotice(
+          `Đã dùng 1 lượt miễn phí (còn ${data.freeTrials?.remaining ?? Math.max(0, freeTrialsRemaining - 1)}/3 lượt dùng thử cho gói 1–5 trang).`
+        );
+      } else if (Number(data.chargedAmount) > 0) {
+        setImageBillingNotice(
+          `Đã thanh toán ${Number(data.chargedAmount).toLocaleString('vi-VN')}đ từ ví cho ${imagePages.length} trang ảnh tài liệu.`
+        );
+      }
+      window.dispatchEvent(new Event('wallet:updated'));
 
       if (data.document) {
         setDocuments((prev) => {
@@ -216,8 +301,12 @@ export default function StudioPage() {
         setUploadMode('files');
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       setError(err.message || 'Lỗi đọc ảnh tài liệu thành Markdown.');
     } finally {
+      if (imageOcrAbortRef.current === controller) {
+        imageOcrAbortRef.current = null;
+      }
       setUploadingImages(false);
     }
   };
@@ -312,6 +401,7 @@ export default function StudioPage() {
   };
 
   const selectedProposal = proposalData?.proposals?.find((p) => p.key === selectedKey);
+  const imageDocPricing = estimateImagePagesBilling(imagePages.length, freeTrialsRemaining);
 
   return (
     <AppShell className="flex flex-col">
@@ -332,6 +422,22 @@ export default function StudioPage() {
         {error && (
           <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm font-semibold text-rose-700">
             {error}
+          </div>
+        )}
+
+        {imageBillingNotice && (
+          <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-xs font-bold text-teal-800 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-[#008080] shrink-0" />
+              {imageBillingNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setImageBillingNotice('')}
+              className="p-1 rounded-lg text-teal-600 hover:bg-teal-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -406,40 +512,53 @@ export default function StudioPage() {
             </div>
 
             {uploadMode === 'images' ? (
-              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-                <input
-                  type="text"
-                  value={imageDocTitle}
-                  onChange={(e) => setImageDocTitle(e.target.value)}
-                  placeholder="Tên tài liệu (tùy chọn, VD: Chương 3 Vật lí 11)..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#008080]"
+              uploadingImages ? (
+                <AiBrainLoader
+                  mode="image_doc_ocr"
+                  compact
+                  onCancel={handleCancelImageOcr}
                 />
-                <ImagePagePreparer
-                  items={imagePages}
-                  onChange={setImagePages}
-                  disabled={uploadingImages}
-                  title="Chọn ảnh chụp trang sách / tài liệu"
-                  subtitle="Tối đa 100 trang (.jpg, .jpeg, .png, .webp). Kéo thả đổi thứ tự, xoay 90° hoặc Ctrl+V."
-                />
-                <button
-                  type="button"
-                  disabled={uploadingImages || imagePages.length === 0}
-                  onClick={handleUploadImageDocument}
-                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {uploadingImages ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      AI đang đọc {imagePages.length} trang ảnh &amp; tóm tắt Markdown...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4 text-[#EF8823]" />
-                      Đọc {imagePages.length || ''} trang ảnh &amp; tạo Markdown
-                    </>
-                  )}
-                </button>
-              </div>
+              ) : (
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                  <div className="rounded-xl bg-teal-50/80 border border-teal-200 px-3 py-2 text-[11px] font-bold text-teal-900 flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Wallet className="w-3.5 h-3.5 text-[#008080]" />
+                      1–5 trang: 5.000đ{freeTrialsRemaining > 0 ? ` (còn ${freeTrialsRemaining}/3 lượt miễn phí)` : ''} · Từ trang 6: +1.000đ/trang
+                    </span>
+                    <span className="text-emerald-700">Hoàn 100% nếu AI lỗi</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={imageDocTitle}
+                    onChange={(e) => setImageDocTitle(e.target.value)}
+                    placeholder="Tên tài liệu (tùy chọn, VD: Chương 3 Vật lí 11)..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#008080]"
+                  />
+                  <ImagePagePreparer
+                    items={imagePages}
+                    onChange={setImagePages}
+                    disabled={uploadingImages}
+                    title="Chọn ảnh chụp trang sách / tài liệu"
+                    subtitle="Tối đa 100 trang (.jpg, .jpeg, .png, .webp). Kéo thả đổi thứ tự, xoay 90° hoặc Ctrl+V."
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingImages || imagePages.length === 0}
+                    onClick={handleUploadImageDocument}
+                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold flex flex-wrap items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-4 h-4 text-[#EF8823]" />
+                    <span>Đọc {imagePages.length || ''} trang ảnh &amp; tạo Markdown</span>
+                    {imagePages.length > 0 && (
+                      <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-black text-[#FDE047]">
+                        {imageDocPricing.isFreeTrial
+                          ? `Miễn phí (${freeTrialsRemaining}/3)`
+                          : `${imageDocPricing.cost.toLocaleString('vi-VN')}đ`}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )
             ) : (
             /* Dropzone */
             <div
@@ -915,10 +1034,16 @@ export default function StudioPage() {
       )}
       <WalletTopupModal
         open={walletModalOpen}
-        onClose={() => setWalletModalOpen(false)}
+        shortfallInfo={walletShortfall}
+        onClose={() => {
+          setWalletModalOpen(false);
+          setWalletShortfall(null);
+        }}
         onPaidSuccess={() => {
           window.dispatchEvent(new Event('wallet:updated'));
+          loadBillingInfo();
           setWalletModalOpen(false);
+          setWalletShortfall(null);
         }}
       />
 

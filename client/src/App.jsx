@@ -15,6 +15,7 @@ const QuizEditorPage = lazy(() => import('./pages/QuizEditorPage'));
 const HostRoomPage = lazy(() => import('./pages/HostRoomPage'));
 const PlayRoomPage = lazy(() => import('./pages/PlayRoomPage'));
 const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+const AccountPage = lazy(() => import('./pages/AccountPage'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -141,6 +142,14 @@ export default function App() {
               }
             />
             <Route path="/play/:roomCode" element={<PlayRoomPage />} />
+            <Route
+              path="/account"
+              element={
+                <ProtectedRoute>
+                  <AccountPage />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/admin"
               element={

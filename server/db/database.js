@@ -644,6 +644,26 @@ function seedDefaultTemplateQuiz(userId) {
   return quizId;
 }
 
+// Bảng lưu tạm file .docx đề thi số hóa từ ảnh (tối đa 24 giờ, tự động dọn dẹp sau khi hết hạn)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS saved_image_exam_files (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER NOT NULL DEFAULT 1,
+    question_count INTEGER NOT NULL DEFAULT 0,
+    include_answers INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_saved_img_files_user ON saved_image_exam_files(user_id, expires_at);
+  CREATE INDEX IF NOT EXISTS idx_saved_img_files_exp ON saved_image_exam_files(expires_at);
+`);
+
 module.exports = {
   db,
   newId,

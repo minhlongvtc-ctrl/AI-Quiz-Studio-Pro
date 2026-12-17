@@ -13,11 +13,19 @@ const { decodeUtf8Filename } = require('../services/chunkUploadService');
 const { parseDocumentFile } = require('../services/documentParser');
 const {
   parseExamImagesToAst,
-  reconcileAnswersWithExamAst
+  reconcileAnswersWithExamAst,
+  redetectSingleFigure
 } = require('../services/imageVisionService');
 const { exportImageExamAstToDocx } = require('../services/imageExamDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
 const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
+const billing = require('../services/billingService');
+const {
+  saveTempDocxFile,
+  listUserTempDocxFiles,
+  getUserTempDocxFile,
+  deleteUserTempDocxFile
+} = require('../services/tempDocxLibraryService');
 
 const router = express.Router();
 
@@ -114,32 +122,93 @@ router.post('/parse', requireAuth, (req, res) => {
       const customTitle = String(req.body?.title || '').trim();
       const answerKeyText = String(req.body?.answerKeyText || '').trim();
 
-      const parsedRes = await runWithTelemetryContext(
-        { userId: req.user.id, featureAgent: 'image_exam_digitize', metadata: { pageCount: examImages.length } },
-        () => parseExamImagesToAst(examImages, { customTitle })
-      );
+      // Tính phí ví nguyên tử theo số trang ảnh:
+      // - 1–5 trang: 5.000đ (miễn phí nếu còn lượt trong 3 lượt dùng thử đầu tiên)
+      // - Từ trang 6 trở đi: 5.000đ + (số trang - 5) × 1.000đ
+      const pageCount = examImages.length;
+      let usedFreeTrial = false;
+      if (pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED) {
+        const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+        usedFreeTrial = trialRes.consumed;
+      }
+      const requiredCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: usedFreeTrial });
+      let chargedAmount = 0;
 
-      let finalAst = parsedRes.ast;
-      let totalTokens = parsedRes.tokensUsed || 0;
+      if (requiredCost > 0) {
+        try {
+          billing.chargeWalletAtomic(req.user.id, requiredCost, {
+            referenceType: 'image_exam_parse',
+            referenceId: '',
+            note: `Số hóa đề thi từ ${pageCount} trang ảnh`
+          });
+          chargedAmount = requiredCost;
+        } catch (billErr) {
+          if (billErr.code === 'INSUFFICIENT_BALANCE') {
+            return res.status(402).json({
+              error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để số hóa ${pageCount} trang ảnh đề thi (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+              code: 'INSUFFICIENT_BALANCE',
+              requiredAmount: requiredCost,
+              currentBalance: billErr.currentBalance,
+              shortfall: billErr.shortfall,
+              pageCount
+            });
+          }
+          throw billErr;
+        }
+      }
+
+      let finalAst;
+      let totalTokens = 0;
       let matchedCount = 0;
       let missingQuestionIds = [];
 
-      if (answerFiles.length > 0 || answerKeyText) {
-        const { answerMarkdown, answerImageFiles } = await extractAnswerSources(answerFiles);
-        const recRes = await runWithTelemetryContext(
-          { userId: req.user.id, featureAgent: 'image_exam_reconcile_answers', metadata: { answerFileCount: answerFiles.length } },
-          () =>
-            reconcileAnswersWithExamAst({
-              ast: finalAst,
-              answerMarkdown,
-              answerImageFiles,
-              answerKeyText
-            })
+      try {
+        const parsedRes = await runWithTelemetryContext(
+          { userId: req.user.id, featureAgent: 'image_exam_digitize', metadata: { pageCount } },
+          () => parseExamImagesToAst(examImages, { customTitle })
         );
-        finalAst = recRes.ast;
-        totalTokens += recRes.tokensUsed || 0;
-        matchedCount = recRes.matchedCount;
-        missingQuestionIds = recRes.missingQuestionIds;
+
+        finalAst = parsedRes.ast;
+        totalTokens = parsedRes.tokensUsed || 0;
+
+        if (answerFiles.length > 0 || answerKeyText) {
+          const { answerMarkdown, answerImageFiles } = await extractAnswerSources(answerFiles);
+          const recRes = await runWithTelemetryContext(
+            { userId: req.user.id, featureAgent: 'image_exam_reconcile_answers', metadata: { answerFileCount: answerFiles.length } },
+            () =>
+              reconcileAnswersWithExamAst({
+                ast: finalAst,
+                answerMarkdown,
+                answerImageFiles,
+                answerKeyText
+              })
+          );
+          finalAst = recRes.ast;
+          totalTokens += recRes.tokensUsed || 0;
+          matchedCount = recRes.matchedCount;
+          missingQuestionIds = recRes.missingQuestionIds;
+        }
+      } catch (aiErr) {
+        // AI xử lý thất bại -> tự động hoàn 100% tiền hoặc lượt dùng thử!
+        if (usedFreeTrial) {
+          try {
+            billing.restoreFreeTrialAtomic(req.user.id);
+          } catch {
+            // ignore
+          }
+        }
+        if (chargedAmount > 0) {
+          try {
+            billing.refundWalletAtomic(req.user.id, chargedAmount, {
+              referenceType: 'image_exam_parse_refund',
+              referenceId: '',
+              note: `Hoàn tiền tự động 100% do lỗi số hóa ${pageCount} trang ảnh đề thi`
+            });
+          } catch {
+            // ignore
+          }
+        }
+        throw aiErr;
       }
 
       return res.json({
@@ -148,7 +217,11 @@ router.post('/parse', requireAuth, (req, res) => {
         answerStats: computeAnswerStats(finalAst),
         matchedCount,
         missingQuestionIds,
-        tokensUsed: totalTokens
+        tokensUsed: totalTokens,
+        chargedAmount,
+        usedFreeTrial,
+        freeTrials: billing.getUserFreeTrialInfo(req.user.id),
+        walletBalance: billing.getUserWalletBalance(req.user.id)
       });
     } catch (err) {
       console.error('Parse image exam error:', err);
@@ -228,6 +301,39 @@ router.post('/apply-answers', requireAuth, (req, res) => {
       cleanup();
     }
   });
+});
+
+/**
+ * POST /api/image-exams/redetect-figure
+ * Cho phép giáo viên yêu cầu AI đọc cận cảnh & vẽ lại 1 hình/đồ thị/BBT từ ảnh gốc kèm ghi chú (Miễn phí 0đ)
+ */
+router.post('/redetect-figure', requireAuth, async (req, res) => {
+  try {
+    const { originalCropDataUri, figureKindHint = '', questionStem = '', userHint = '' } = req.body || {};
+    if (!originalCropDataUri || !String(originalCropDataUri).startsWith('data:image/')) {
+      return res.status(400).json({ error: 'Thiếu ảnh cắt gốc để AI phân tích lại hình vẽ.' });
+    }
+    const result = await runWithTelemetryContext(
+      { userId: req.user.id, featureAgent: 'diagram_redetect_single', metadata: { figureKindHint } },
+      () =>
+        redetectSingleFigure({
+          originalCropDataUri,
+          figureKindHint,
+          questionStem,
+          userHint
+        })
+    );
+    return res.json({
+      ok: true,
+      figure: result.figure,
+      tokensUsed: result.tokensUsed
+    });
+  } catch (err) {
+    console.error('Redetect figure error:', err);
+    return res.status(err.statusCode || 500).json({
+      error: err.message || 'Không thể đọc lại hình vẽ này lúc này.'
+    });
+  }
 });
 
 /**
@@ -372,6 +478,100 @@ router.post('/save-quiz', requireAuth, (req, res) => {
   } catch (err) {
     console.error('Save image exam quiz error:', err);
     return res.status(500).json({ error: err.message || 'Không thể lưu đề thi vào thư viện.' });
+  }
+});
+
+/**
+ * POST /api/image-exams/save-docx
+ * Lưu file .docx đã xác nhận vào "Thư viện của tôi" (tồn tại tối đa 24 giờ, tự động xóa khi hết hạn)
+ */
+router.post('/save-docx', requireAuth, async (req, res) => {
+  try {
+    const ast = req.body?.ast;
+    const includeAnswers = req.body?.includeAnswers !== false;
+    if (!ast || !Array.isArray(ast.blocks)) {
+      return res.status(400).json({ error: 'Thiếu dữ liệu đề thi hợp lệ để lưu file .docx.' });
+    }
+
+    const title = String(req.body?.title || ast.title || 'Đề thi số hóa từ ảnh').trim();
+    const questionCount = ast.blocks.filter((b) => b.type === 'question').length;
+    const docxBuffer = await exportImageExamAstToDocx({ ...ast, title }, { includeAnswers });
+
+    const saved = saveTempDocxFile({
+      userId: req.user.id,
+      title,
+      docxBuffer,
+      pageCount: Number(ast.pageCount) || 1,
+      questionCount,
+      includeAnswers
+    });
+
+    return res.status(201).json({
+      ok: true,
+      file: saved
+    });
+  } catch (err) {
+    console.error('Save temp image exam docx error:', err);
+    return res.status(500).json({ error: err.message || 'Không thể lưu file .docx vào Thư viện của tôi.' });
+  }
+});
+
+/**
+ * GET /api/image-exams/saved-files
+ * Lấy danh sách các file .docx còn hạn 24 giờ trong "Thư viện của tôi"
+ */
+router.get('/saved-files', requireAuth, (req, res) => {
+  try {
+    const files = listUserTempDocxFiles(req.user.id);
+    return res.json({
+      ok: true,
+      serverNow: new Date().toISOString(),
+      files
+    });
+  } catch (err) {
+    console.error('List saved temp docx error:', err);
+    return res.status(500).json({ error: 'Không thể tải danh sách file trong Thư viện của tôi.' });
+  }
+});
+
+/**
+ * GET /api/image-exams/saved-files/:id/download
+ * Tải trực tiếp file .docx đã lưu (còn hạn 24h)
+ */
+router.get('/saved-files/:id/download', requireAuth, (req, res) => {
+  try {
+    const found = getUserTempDocxFile(req.user.id, req.params.id);
+    if (!found) {
+      return res.status(404).json({ error: 'File đã hết hạn lưu trữ 24 giờ hoặc không tồn tại.' });
+    }
+    const buf = fs.readFileSync(found.filePath);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${found.meta.fileName}"`);
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  } catch (err) {
+    console.error('Download saved temp docx error:', err);
+    return res.status(500).json({ error: 'Không thể tải file .docx lúc này.' });
+  }
+});
+
+/**
+ * DELETE /api/image-exams/saved-files/:id
+ * Xóa thủ công 1 file .docx trong Thư viện của tôi
+ */
+router.delete('/saved-files/:id', requireAuth, (req, res) => {
+  try {
+    const deleted = deleteUserTempDocxFile(req.user.id, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Không tìm thấy file cần xóa.' });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Delete saved temp docx error:', err);
+    return res.status(500).json({ error: 'Không thể xóa file này.' });
   }
 });
 

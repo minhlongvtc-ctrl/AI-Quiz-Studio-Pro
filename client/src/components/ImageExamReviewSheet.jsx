@@ -1,18 +1,24 @@
 import React, { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
   Download,
   Save,
   Upload,
   Columns,
-  FileText,
   Sparkles,
   AlertTriangle,
   Loader2,
   Edit3,
-  Check
+  Check,
+  Clock,
+  FolderOpen,
+  SlidersHorizontal,
+  X
 } from 'lucide-react';
 import RichStemText from './secondary/RichStemText';
+import AiBrainLoader from './primary/AiBrainLoader';
+import DiagramSpecEditorModal from './DiagramSpecEditorModal';
 import { getCsrfToken } from '../lib/api';
 
 const SOURCE_BADGE = {
@@ -37,17 +43,20 @@ const SOURCE_BADGE = {
 export default function ImageExamReviewSheet({
   ast,
   onChangeAst,
-  onSaveToLibrary,
-  savingQuiz = false,
+  onSaveDocxToApp,
+  savingDocx = false,
+  savedFileMeta = null,
   onBack
 }) {
   const answerInputRef = useRef(null);
   const [includeAnswersDocx, setIncludeAnswersDocx] = useState(true);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [applyingAnswers, setApplyingAnswers] = useState(false);
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [answerFiles, setAnswerFiles] = useState([]);
   const [answerKeyText, setAnswerKeyText] = useState('');
   const [editingId, setEditingId] = useState(null);
+  const [editingFigureTarget, setEditingFigureTarget] = useState(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -207,12 +216,12 @@ export default function ImageExamReviewSheet({
             </button>
             <button
               type="button"
-              disabled={savingQuiz}
-              onClick={onSaveToLibrary}
+              disabled={savingDocx}
+              onClick={() => setConfirmSaveOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#008080] to-teal-600 hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
             >
-              {savingQuiz ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              Lưu vào App &amp; Mở Editor
+              {savingDocx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              Lưu vào App
             </button>
           </div>
         </div>
@@ -299,6 +308,36 @@ export default function ImageExamReviewSheet({
             </div>
           </div>
         </div>
+
+        {applyingAnswers && (
+          <div className="pt-1">
+            <AiBrainLoader mode="image_apply_answers" compact />
+          </div>
+        )}
+
+        {savedFileMeta && (
+          <div className="rounded-2xl bg-teal-50 border border-teal-200 px-4 py-3 text-xs text-teal-900 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-extrabold">
+                  Đã lưu file &ldquo;{savedFileMeta.fileName}&rdquo; vào Thư viện của tôi!
+                </div>
+                <div className="text-[11px] text-teal-700 mt-0.5">
+                  File sẽ được lưu tối đa 24 giờ (tự động xóa lúc{' '}
+                  <strong>{new Date(savedFileMeta.expiresAt).toLocaleString('vi-VN')}</strong>).
+                </div>
+              </div>
+            </div>
+            <Link
+              to="/account?tab=library"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#008080] hover:bg-[#006666] text-white text-xs font-extrabold shadow-xs"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              Mở Thư viện của tôi
+            </Link>
+          </div>
+        )}
 
         {statusMsg && (
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 flex items-center gap-2">
@@ -419,22 +458,54 @@ export default function ImageExamReviewSheet({
             }
 
             if (block.type === 'figure') {
+              const showCrop = block.renderMode === 'crop' || !block.svg;
+              const cropSrc = block.croppedImageDataUri || block.originalCropDataUri || '';
               return (
-                <div key={block.id} className="my-2 flex justify-center">
-                  {block.croppedImageDataUri ? (
+                <div key={block.id} className="my-2 flex flex-col items-center gap-1.5 group">
+                  {showCrop && cropSrc ? (
                     <img
-                      src={block.croppedImageDataUri}
+                      src={cropSrc}
                       alt=""
                       className="max-w-full h-auto"
                       style={{ width: `${block.widthPercent || 65}%` }}
                     />
                   ) : block.svg ? (
                     <div
-                      className="max-w-full bg-white"
+                      className="max-w-full bg-white [&>svg]:w-full [&>svg]:h-auto"
                       style={{ width: `${block.widthPercent || 65}%` }}
                       dangerouslySetInnerHTML={{ __html: block.svg }}
                     />
                   ) : null}
+                  <div className="print:hidden flex items-center gap-2 font-sans">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        showCrop
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-teal-50 text-teal-800 border-teal-200'
+                      }`}
+                    >
+                      {showCrop
+                        ? 'Ảnh gốc'
+                        : block.verifiedByVision
+                          ? 'Vector SVG • Đã đối chiếu'
+                          : 'Vector SVG'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingFigureTarget({
+                          blockId: block.id,
+                          figureIndex: null,
+                          figure: block,
+                          questionStem: ''
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border border-slate-200 bg-white hover:border-[#008080] hover:text-[#008080] text-[11px] font-bold text-slate-600 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      Chỉnh đồ thị / BBT
+                    </button>
+                  </div>
                 </div>
               );
             }
@@ -443,8 +514,13 @@ export default function ImageExamReviewSheet({
               const badge = SOURCE_BADGE[block.answerSource] || SOURCE_BADGE.ai_inferred;
               const isEditing = editingId === block.id;
               const inlineFigs = Array.isArray(block.inlineFigures) ? block.inlineFigures : [];
-              const bbtFigs = inlineFigs.filter((f) => f.isVariationTable);
-              const sideFigs = inlineFigs.filter((f) => !f.isVariationTable);
+              const indexedFigs = inlineFigs.map((fig, origIdx) => ({ fig, origIdx }));
+              const bbtFigs = indexedFigs.filter(
+                ({ fig }) => fig.isVariationTable || fig.figureKind === 'variation_table'
+              );
+              const sideFigs = indexedFigs.filter(
+                ({ fig }) => !fig.isVariationTable && fig.figureKind !== 'variation_table'
+              );
               const hasSideFigure = sideFigs.length > 0 && columns === 1;
               const optGridCls = hasSideFigure
                 ? 'grid-cols-1'
@@ -454,12 +530,52 @@ export default function ImageExamReviewSheet({
                     ? 'grid-cols-1'
                     : 'grid-cols-1 sm:grid-cols-2';
 
-              const renderFigNode = (fig, fi) =>
-                fig.croppedImageDataUri ? (
-                  <img key={fi} src={fig.croppedImageDataUri} alt="" className="max-w-full h-auto mx-auto" />
-                ) : fig.svg ? (
-                  <div key={fi} className="max-w-full w-full bg-white" dangerouslySetInnerHTML={{ __html: fig.svg }} />
-                ) : null;
+              const renderFigNode = ({ fig, origIdx }) => {
+                const showCrop = fig.renderMode === 'crop' || !fig.svg;
+                const cropSrc = fig.croppedImageDataUri || fig.originalCropDataUri || '';
+                return (
+                  <div key={origIdx} className="w-full flex flex-col items-center gap-1">
+                    {showCrop && cropSrc ? (
+                      <img src={cropSrc} alt="" className="max-w-full h-auto mx-auto" />
+                    ) : fig.svg ? (
+                      <div
+                        className="max-w-full w-full bg-white [&>svg]:mx-auto [&>svg]:max-w-full [&>svg]:h-auto"
+                        dangerouslySetInnerHTML={{ __html: fig.svg }}
+                      />
+                    ) : null}
+                    <div className="print:hidden flex flex-wrap items-center justify-center gap-1.5 font-sans">
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          showCrop
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-teal-50 text-teal-800 border-teal-200'
+                        }`}
+                      >
+                        {showCrop
+                          ? 'Ảnh gốc'
+                          : fig.verifiedByVision
+                            ? 'Vector SVG ✓'
+                            : 'Vector SVG'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingFigureTarget({
+                            blockId: block.id,
+                            figureIndex: origIdx,
+                            figure: fig,
+                            questionStem: `${block.stemMarkdown || ''} ${block.stemAfterVisual || ''}`.trim()
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-white hover:border-[#008080] hover:text-[#008080] text-[10px] font-bold text-slate-600 cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        Chỉnh hình
+                      </button>
+                    </div>
+                  </div>
+                );
+              };
 
               const stemAndOptions = (
                 <div className="space-y-2">
@@ -656,6 +772,108 @@ export default function ImageExamReviewSheet({
           </div>
         )}
       </div>
+
+      {/* Modal Xác nhận Lưu file .docx tạm 24 giờ vào Tài khoản -> Thư viện của tôi */}
+      {confirmSaveOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">Xác nhận lưu file vào App</h3>
+                  <p className="text-xs text-slate-500">Lưu trữ tạm trong Tài khoản → Thư viện của tôi</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmSaveOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 space-y-1.5">
+              <div className="font-extrabold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                Thời gian tồn tại tối đa: 24 giờ
+              </div>
+              <p className="leading-relaxed">
+                File <strong>.docx</strong> giữ nguyên bố cục sẽ được lưu trong mục{' '}
+                <strong>Tài khoản → Thư viện của tôi</strong> kèm thanh đếm ngược thời gian thực để bạn tải về bất cứ lúc nào.
+              </p>
+              <p className="font-semibold text-amber-800">
+                Dự kiến tự động xóa lúc:{' '}
+                {new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleString('vi-VN')}
+              </p>
+            </div>
+
+            <div className="space-y-2 text-xs text-slate-700">
+              <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 border border-slate-200">
+                <span className="text-slate-500 font-semibold">Tên bộ đề:</span>
+                <span className="font-bold text-slate-900 max-w-[230px] truncate">{ast.title || 'Đề thi số hóa'}</span>
+              </div>
+              <label className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeAnswersDocx}
+                  onChange={(e) => setIncludeAnswersDocx(e.target.checked)}
+                  className="rounded accent-[#008080]"
+                />
+                <span className="font-semibold text-slate-800">Lưu file .docx kèm Bảng đáp án &amp; Hướng dẫn giải</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingDocx}
+                onClick={() => setConfirmSaveOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={savingDocx}
+                onClick={async () => {
+                  if (typeof onSaveDocxToApp === 'function') {
+                    const ok = await onSaveDocxToApp({ includeAnswers: includeAnswersDocx });
+                    if (ok) setConfirmSaveOpen(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
+              >
+                {savingDocx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Xác nhận lưu (24 giờ)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <DiagramSpecEditorModal
+        open={Boolean(editingFigureTarget)}
+        figure={editingFigureTarget?.figure || null}
+        questionStem={editingFigureTarget?.questionStem || ''}
+        onClose={() => setEditingFigureTarget(null)}
+        onSave={(updatedFig) => {
+          if (!editingFigureTarget) return;
+          const { blockId, figureIndex } = editingFigureTarget;
+          if (figureIndex === null) {
+            updateBlock(blockId, (b) => ({ ...b, ...updatedFig }));
+          } else {
+            updateBlock(blockId, (q) => {
+              const nextFigs = [...(q.inlineFigures || [])];
+              nextFigs[figureIndex] = updatedFig;
+              return { ...q, inlineFigures: nextFigs };
+            });
+          }
+          setEditingFigureTarget(null);
+        }}
+      />
     </div>
   );
 }

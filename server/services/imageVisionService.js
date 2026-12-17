@@ -5,10 +5,14 @@ const env = require('../config/env');
 const { getPreferredProviderOrder, callOpenAIChat } = require('./aiProviderRuntime');
 const { extractGeminiUsage, recordAiUsage } = require('./tokenTelemetryService');
 const { isImageExtension } = require('../middleware/upload');
-const { renderMathGraphSvg } = require('../secondary/mathGraphPlotter');
-const { renderDiagramSvg } = require('../secondary/diagramRenderer');
+const {
+  renderMathGraphSvg,
+  renderVariationTableSvg,
+  renderStatChartSvg
+} = require('../secondary/mathGraphPlotter');
 const { sanitizeLatexString } = require('../secondary/secondaryValidator');
-const { cropImageRegionToDataUri } = require('./imageCropper');
+const { cropImageRegionToDataUri, dataUriToInlineImage } = require('./imageCropper');
+const { inspectAndRedrawDiagram } = require('./diagramVisionInspector');
 
 const BATCH_SIZE = 4; // Xử lý tối đa 4 trang ảnh/lượt để hỗ trợ tới 100 trang ổn định, không cắt cụt JSON
 
@@ -293,65 +297,196 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
   };
 }
 
-function resolveFigureAsset(fig, batchFiles = []) {
+async function mapWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const limit = Math.min(Math.max(1, concurrency), Math.max(1, items.length));
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        results[idx] = await worker(items[idx], idx);
+      }
+    })
+  );
+  return results;
+}
+
+/**
+ * Pipeline 3 bước xử lý 1 hình vẽ/đồ thị/BBT trong đề thi:
+ *   1. Cắt phóng to cận cảnh từ ảnh trang gốc (trong bộ nhớ, lề an toàn 2.6%).
+ *   2. Gọi diagramVisionInspector đọc đặc trưng hình học -> Code JS giải ngược toán học & dựng SVG.
+ *   3. Render SVG sang PNG gửi đối chiếu trực quan với ảnh gốc phóng to & tự hiệu chỉnh (tối đa 1 vòng).
+ */
+async function resolveFigureAssetAsync(fig, batchFiles = [], { questionStem = '' } = {}) {
   if (!fig || typeof fig !== 'object') return null;
 
-  // Ưu tiên số 1: Cắt (crop) trực tiếp từ ảnh đề gốc theo box_2d để giữ nguyên 100% nguyên mẫu đề gốc!
+  let tokensUsed = 0;
+
+  // Bước 1 + 2 + 3: Khi có tọa độ box_2d trên ảnh đề gốc -> Phóng to cận cảnh & dựng lại vector chính xác
   if (Array.isArray(fig.box_2d) && fig.box_2d.length === 4 && batchFiles.length > 0) {
     const pIdx = Math.min(batchFiles.length - 1, Math.max(0, Number(fig.pageIndex) || 0));
     const targetFile = batchFiles[pIdx];
     if (targetFile?.path) {
       try {
         const ext = path.extname(targetFile.originalname || targetFile.path || '').toLowerCase();
-        const cropped = cropImageRegionToDataUri(targetFile.path, mimeTypeFromExt(ext), fig.box_2d);
-        if (cropped?.dataUri) {
+        const cropped = cropImageRegionToDataUri(targetFile.path, mimeTypeFromExt(ext), fig.box_2d, {
+          paddingPct: 26,
+          maxWidth: 1100
+        });
+        if (cropped?.base64) {
+          const inspected = await inspectAndRedrawDiagram({
+            croppedImage: cropped,
+            figureKindHint:
+              fig.figureKind ||
+              (fig.variationTable ? 'variation_table' : fig.statChart ? 'stat_chart' : ''),
+            questionStem,
+            callVisionJson,
+            enableSelfCheck: true
+          });
+          if (inspected) {
+            tokensUsed += inspected.tokensUsed || 0;
+            const { tokensUsed: _t, ...asset } = inspected;
+            return { asset, tokensUsed };
+          }
+          // Fallback dự phòng cuối cùng nếu inspector trả null
           return {
-            croppedImageDataUri: cropped.dataUri,
-            width: cropped.width,
-            height: cropped.height,
-            svg: '',
-            caption: '' // Mục 5.4 TieuChuanDeThiTHPT.md: KHÔNG chèn caption thừa dưới hình vẽ
+            asset: {
+              figureKind: fig.figureKind || 'complex_illustration',
+              graphSpec: null,
+              variationTable: null,
+              statChart: null,
+              svg: '',
+              originalCropDataUri: cropped.dataUri,
+              croppedImageDataUri: cropped.dataUri,
+              width: cropped.width,
+              height: cropped.height,
+              renderMode: 'crop',
+              isVariationTable: false,
+              verifiedByVision: false,
+              verificationNote: 'Dùng ảnh gốc dự phòng',
+              caption: ''
+            },
+            tokensUsed
           };
         }
       } catch (err) {
-        console.warn('[imageVisionService] Crop box_2d warning:', err?.message);
+        console.warn('[imageVisionService] Zoom-in diagram redraw warning:', err?.message);
       }
     }
   }
 
-  // Hỗ trợ Bảng biến thiên SVG chuẩn SGK (Mục 5.3)
+  // Fallback khi AI trả trực tiếp variationTable / statChart / graphSpec mà không có box_2d
   if (fig.variationTable && typeof fig.variationTable === 'object') {
-    const svg = sanitizeSvgString(renderDiagramSvg({ type: 'variation_table', params: fig.variationTable }));
-    if (svg) return { svg, croppedImageDataUri: '', caption: '', isVariationTable: true };
+    const svg = sanitizeSvgString(renderVariationTableSvg(fig.variationTable));
+    if (svg) {
+      return {
+        asset: {
+          figureKind: 'variation_table',
+          variationTable: fig.variationTable,
+          graphSpec: null,
+          statChart: null,
+          svg,
+          originalCropDataUri: '',
+          croppedImageDataUri: '',
+          renderMode: 'svg',
+          isVariationTable: true,
+          verifiedByVision: false,
+          verificationNote: 'Dựng trực tiếp từ dữ liệu BBT',
+          caption: ''
+        },
+        tokensUsed
+      };
+    }
   }
 
-  // Fallback toán học nếu có graphSpec
+  if (fig.statChart && typeof fig.statChart === 'object') {
+    const svg = sanitizeSvgString(renderStatChartSvg(fig.statChart));
+    if (svg) {
+      return {
+        asset: {
+          figureKind: 'stat_chart',
+          statChart: fig.statChart,
+          graphSpec: null,
+          variationTable: null,
+          svg,
+          originalCropDataUri: '',
+          croppedImageDataUri: '',
+          renderMode: 'svg',
+          isVariationTable: false,
+          verifiedByVision: false,
+          verificationNote: 'Dựng trực tiếp từ dữ liệu biểu đồ',
+          caption: ''
+        },
+        tokensUsed
+      };
+    }
+  }
+
   if (fig.graphSpec && typeof fig.graphSpec === 'object') {
     const svg = sanitizeSvgString(renderMathGraphSvg(fig.graphSpec));
-    if (svg) return { svg, croppedImageDataUri: '', caption: '' };
+    if (svg) {
+      return {
+        asset: {
+          figureKind: 'function_graph',
+          graphSpec: fig.graphSpec,
+          variationTable: null,
+          statChart: null,
+          svg,
+          originalCropDataUri: '',
+          croppedImageDataUri: '',
+          renderMode: 'svg',
+          isVariationTable: false,
+          verifiedByVision: false,
+          verificationNote: 'Dựng trực tiếp từ thông số đồ thị',
+          caption: ''
+        },
+        tokensUsed
+      };
+    }
   }
 
-  // Fallback cuối: SVG sạch
   const svg = sanitizeSvgString(fig.svg);
-  if (svg) return { svg, croppedImageDataUri: '', caption: '' };
+  if (svg) {
+    return {
+      asset: {
+        figureKind: 'complex_illustration',
+        graphSpec: null,
+        variationTable: null,
+        statChart: null,
+        svg,
+        originalCropDataUri: '',
+        croppedImageDataUri: '',
+        renderMode: 'svg',
+        isVariationTable: false,
+        verifiedByVision: false,
+        verificationNote: '',
+        caption: ''
+      },
+      tokensUsed
+    };
+  }
   return null;
 }
 
 /**
- * Chuẩn hóa 1 block trong DocumentLayoutAST (crop hình gốc theo box_2d + làm sạch chuỗi Mục 5 TieuChuanDeThiTHPT.md)
+ * Chuẩn hóa 1 block trong DocumentLayoutAST (kèm chạy Pipeline 3 bước phóng to & tự kiểm chứng hình vẽ)
  */
-function normalizeAstBlock(block, idx, batchFiles = []) {
-  if (!block || typeof block !== 'object') return null;
+async function normalizeAstBlockAsync(block, idx, batchFiles = []) {
+  if (!block || typeof block !== 'object') return { block: null, tokensUsed: 0 };
   const id = String(block.id || `blk_${idx + 1}`);
   const type = String(block.type || 'paragraph');
 
   if (type === 'section_heading') {
     return {
-      type: 'section_heading',
-      id,
-      text: sanitizeLatexString(block.text || ''),
-      align: block.align === 'center' ? 'center' : 'left',
-      bold: block.bold !== false
+      block: {
+        type: 'section_heading',
+        id,
+        text: sanitizeLatexString(block.text || ''),
+        align: block.align === 'center' ? 'center' : 'left',
+        bold: block.bold !== false
+      },
+      tokensUsed: 0
     };
   }
 
@@ -361,28 +496,43 @@ function normalizeAstBlock(block, idx, batchFiles = []) {
       ? block.rows.map((r) => (Array.isArray(r) ? r.map((c) => sanitizeLatexString(c ?? '')) : []))
       : [];
     return {
-      type: 'table',
-      id,
-      headers,
-      rows,
-      bordered: block.bordered !== false
+      block: {
+        type: 'table',
+        id,
+        headers,
+        rows,
+        bordered: block.bordered !== false
+      },
+      tokensUsed: 0
     };
   }
 
   if (type === 'figure') {
-    const asset = resolveFigureAsset(block, batchFiles);
-    if (!asset) return null;
+    const resolved = await resolveFigureAssetAsync(block, batchFiles, { questionStem: block.contextHint || '' });
+    if (!resolved?.asset) return { block: null, tokensUsed: resolved?.tokensUsed || 0 };
+    const asset = resolved.asset;
     return {
-      type: 'figure',
-      id,
-      svg: asset.svg || '',
-      croppedImageDataUri: asset.croppedImageDataUri || '',
-      width: asset.width || null,
-      height: asset.height || null,
-      isVariationTable: Boolean(asset.isVariationTable),
-      caption: '',
-      align: ['left', 'center', 'right'].includes(block.align) ? block.align : 'center',
-      widthPercent: Math.min(100, Math.max(25, Number(block.widthPercent) || 65))
+      block: {
+        type: 'figure',
+        id,
+        figureKind: asset.figureKind || 'function_graph',
+        graphSpec: asset.graphSpec || null,
+        variationTable: asset.variationTable || null,
+        statChart: asset.statChart || null,
+        svg: asset.svg || '',
+        originalCropDataUri: asset.originalCropDataUri || '',
+        croppedImageDataUri: asset.croppedImageDataUri || '',
+        width: asset.width || null,
+        height: asset.height || null,
+        renderMode: asset.renderMode || (asset.svg ? 'svg' : 'crop'),
+        isVariationTable: Boolean(asset.isVariationTable),
+        verifiedByVision: Boolean(asset.verifiedByVision),
+        verificationNote: asset.verificationNote || '',
+        caption: '',
+        align: ['left', 'center', 'right'].includes(block.align) ? block.align : 'center',
+        widthPercent: Math.min(100, Math.max(25, Number(block.widthPercent) || 65))
+      },
+      tokensUsed: resolved.tokensUsed || 0
     };
   }
 
@@ -402,9 +552,19 @@ function normalizeAstBlock(block, idx, batchFiles = []) {
       };
     });
 
-    const inlineFigures = (Array.isArray(block.inlineFigures) ? block.inlineFigures : [])
-      .map((f) => resolveFigureAsset(f, batchFiles))
-      .filter(Boolean);
+    const stemClean = sanitizeLatexString(block.stemMarkdown || '');
+    const rawInlineFigs = Array.isArray(block.inlineFigures) ? block.inlineFigures : [];
+    const resolvedFigs = await mapWithConcurrency(rawInlineFigs, 2, (f) =>
+      resolveFigureAssetAsync(f, batchFiles, {
+        questionStem: `${stemClean} ${block.stemAfterVisual || ''}`.trim()
+      })
+    );
+    let figTokens = 0;
+    const inlineFigures = [];
+    resolvedFigs.forEach((r) => {
+      if (r?.tokensUsed) figTokens += r.tokensUsed;
+      if (r?.asset) inlineFigures.push(r.asset);
+    });
 
     const optLayout = ['horizontal_4', 'grid_2x2', 'vertical_4'].includes(block.optionsLayout)
       ? block.optionsLayout
@@ -421,28 +581,34 @@ function normalizeAstBlock(block, idx, batchFiles = []) {
           : 'ai_inferred';
 
     return {
-      type: 'question',
-      id,
-      questionNumber: String(block.questionNumber || `Câu ${idx + 1}.`).trim(),
-      questionType: qType,
-      stemMarkdown: sanitizeLatexString(block.stemMarkdown || ''),
-      stemAfterVisual: block.stemAfterVisual ? sanitizeLatexString(block.stemAfterVisual) : '',
-      inlineFigures,
-      options,
-      optionsLayout: optLayout,
-      correctAnswer: block.correctAnswer ?? '',
-      explanationMarkdown: sanitizeLatexString(block.explanationMarkdown || ''),
-      points: block.points !== undefined && block.points !== null ? Number(block.points) : null,
-      answerSource,
-      aiInferred: answerSource === 'ai_inferred'
+      block: {
+        type: 'question',
+        id,
+        questionNumber: String(block.questionNumber || `Câu ${idx + 1}.`).trim(),
+        questionType: qType,
+        stemMarkdown: stemClean,
+        stemAfterVisual: block.stemAfterVisual ? sanitizeLatexString(block.stemAfterVisual) : '',
+        inlineFigures,
+        options,
+        optionsLayout: optLayout,
+        correctAnswer: block.correctAnswer ?? '',
+        explanationMarkdown: sanitizeLatexString(block.explanationMarkdown || ''),
+        points: block.points !== undefined && block.points !== null ? Number(block.points) : null,
+        answerSource,
+        aiInferred: answerSource === 'ai_inferred'
+      },
+      tokensUsed: figTokens
     };
   }
 
   return {
-    type: 'paragraph',
-    id,
-    contentMarkdown: sanitizeLatexString(block.contentMarkdown || block.text || ''),
-    align: ['left', 'center', 'right', 'justify'].includes(block.align) ? block.align : 'left'
+    block: {
+      type: 'paragraph',
+      id,
+      contentMarkdown: sanitizeLatexString(block.contentMarkdown || block.text || ''),
+      align: ['left', 'center', 'right', 'justify'].includes(block.align) ? block.align : 'left'
+    },
+    tokensUsed: 0
   };
 }
 
@@ -471,13 +637,14 @@ QUY TẮC BẮT BUỘC:
    - Vectơ 2 điểm (2+ ký tự) BẮT BUỘC dùng \`\\overrightarrow{AB}\` (cấm \`\\underrightarrow\` hay \`\\vec{AB}\`); vectơ 1 chữ dùng \`\\vec{a}\`.
    - Escape kép dấu gạch chéo ngược trong JSON (\`\\\\dfrac{1}{2}\`, \`\\\\overrightarrow{AB}\`, \`\\\\ce{H2O}\`).
    - KHÔNG giữ tiền tố "A.", "B.", "C.", "D." bên trong \`contentMarkdown\` của mỗi option. KHÔNG ghi nhãn điểm số như \`(0.25 điểm)\` vào nội dung câu hỏi.
-3. HÌNH VẼ / ĐỒ THỊ / SƠ ĐỒ (SAO CHÉP NGUYÊN MẪU 100% TỪ ẢNH GỐC — KHÔNG TỰ VẼ LẠI SVG):
-   - Với MỌI đồ thị hàm số, hình học, mạch điện, hình vẽ minh họa có trong ảnh đề gốc:
-     **TUYỆT ĐỐI KHÔNG tự vẽ lại \`<svg>\` bằng tay!** Thay vào đó, trả về chính xác tọa độ khung hình bao trọn đồ thị (bao gồm cả mũi tên trục $x, y$, nhãn $O$ và mọi con số trên trục) vào \`inlineFigures\` (hoặc block \`figure\`) theo chuẩn:
-     \`{ "pageIndex": 0, "box_2d": [ymin, xmin, ymax, xmax] }\` (trong đó \`pageIndex\` là chỉ số 0-based của trang ảnh trong lượt gửi này; \`ymin, xmin, ymax, xmax\` là số nguyên thang \`0–1000\`).
-   - Backend sẽ cắt (crop) trực tiếp vùng ảnh đó từ ảnh gốc để giữ nguyên 100% nguyên mẫu!
+3. ĐỊNH VỊ CHÍNH XÁC HÌNH VẼ / ĐỒ THỊ / BẢNG BIẾN THIÊN (ĐỂ BỘ CHUYÊN BIỆT PHÓNG TO & DỰNG VECTOR 100% CHÍNH XÁC):
+   - Với MỌI đồ thị hàm số, Bảng biến thiên (BBT), biểu đồ thống kê, hình học, mạch điện, sơ đồ có trong ảnh đề gốc:
+     **KHÔNG tự vẽ \`<svg>\` thô ở lượt đọc trang này!** Thay vào đó, trả về chính xác khung bao trọn hình đó kèm phân loại \`figureKind\` vào \`inlineFigures\` (hoặc block \`figure\`):
+     \`{ "pageIndex": 0, "box_2d": [ymin, xmin, ymax, xmax], "figureKind": "function_graph | variation_table | stat_chart | complex_illustration" }\`
+     (trong đó \`pageIndex\` là chỉ số 0-based của trang ảnh trong lượt gửi này; \`ymin, xmin, ymax, xmax\` là số nguyên thang \`0–1000\`, nới nhẹ để bao trọn mũi tên trục $x, y$, dấu trừ và đường viền BBT).
+   - Hệ thống sẽ tự động cắt phóng to từng hình trong bộ nhớ, chạy bộ AI Vision chuyên biệt đọc cận cảnh từng tọa độ/ô BBT, giải ngược toán học dựng SVG vector chuẩn SGK đen-trắng và tự đối chiếu kiểm chứng với ảnh gốc!
+   - TUYỆT ĐỐI KHÔNG dùng \`type: "table"\` thô cho Bảng biến thiên ($x, f'(x), f(x)$); BBT luôn phải nằm trong \`inlineFigures\` với \`figureKind: "variation_table"\` (kèm \`box_2d\`) và đặt câu hỏi phía sau BBT vào \`stemAfterVisual\`.
    - KHÔNG sinh dòng \`caption\` kiểu "Đồ thị hàm số câu 4" (để chuỗi rỗng \`""\`).
-   - Riêng Bảng biến thiên (BBT) chứa $x, f'(x), f(x)$: có thể trả về \`variationTable: { "xValues": [...], "marksAtX": [...], "signs": [...], "values": [...] }\` HOẶC \`box_2d\` để crop trực tiếp từ ảnh gốc (TUYỆT ĐỐI KHÔNG dùng \`type: "table"\` thô cho BBT).
 4. ĐÁP ÁN:
    - Nếu trong ảnh đề thi CÓ sẵn đáp án (khoanh tròn, gạch chân, bôi đậm, hoặc có bảng đáp án cuối trang): trích xuất vào \`correctAnswer\` và đặt \`answerSource: "inline"\`.
    - Nếu ảnh là ĐỀ TRẮNG (chưa có đáp án): TỰ GIẢI chính xác từng câu để điền \`correctAnswer\` (VD: "A", hoặc mảng ["Đúng","Sai","Đúng","Sai"] cho Đúng/Sai, hoặc đáp số ngắn) kèm \`explanationMarkdown\` ngắn gọn, và BẮT BUỘC đặt \`answerSource: "ai_inferred"\`!
@@ -543,7 +710,7 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
       "stemMarkdown": "Nội dung câu hỏi (dùng LaTeX $...$ nếu có)",
       "stemAfterVisual": "Dòng câu hỏi chính sau bảng biến thiên (chỉ dùng nếu có BBT ở giữa, không thì để rỗng)",
       "inlineFigures": [
-        { "pageIndex": 0, "box_2d": [120, 620, 380, 960] }
+        { "pageIndex": 0, "box_2d": [120, 620, 380, 960], "figureKind": "function_graph" }
       ],
       "options": [
         { "label": "A", "contentMarkdown": "Phương án A" },
@@ -569,6 +736,7 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
       "id": "fig_1",
       "pageIndex": 0,
       "box_2d": [420, 200, 650, 800],
+      "figureKind": "function_graph",
       "align": "center",
       "widthPercent": 65
     }
@@ -607,11 +775,14 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
     }
 
     const batchBlocks = Array.isArray(res.data?.blocks) ? res.data.blocks : [];
-    batchBlocks.forEach((b) => {
-      const normalized = normalizeAstBlock(b, allBlocks.length, batch);
-      if (normalized) {
-        normalized.id = `blk_${allBlocks.length + 1}`;
-        allBlocks.push(normalized);
+    const normalizedBatch = await mapWithConcurrency(batchBlocks, 3, (b, bIdx) =>
+      normalizeAstBlockAsync(b, allBlocks.length + bIdx, batch)
+    );
+    normalizedBatch.forEach((item) => {
+      if (item?.tokensUsed) totalTokens += item.tokensUsed;
+      if (item?.block) {
+        item.block.id = `blk_${allBlocks.length + 1}`;
+        allBlocks.push(item.block);
       }
     });
   }
@@ -742,9 +913,43 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
   };
 }
 
+/**
+ * Vẽ lại 1 hình đơn lẻ từ ảnh cắt gốc (originalCropDataUri) kèm ghi chú chỉnh sửa của giáo viên
+ * (miễn phí trên màn hình Review Sheet, chạy full Pipeline 3 bước + tự kiểm chứng)
+ */
+async function redetectSingleFigure({
+  originalCropDataUri,
+  figureKindHint = '',
+  questionStem = '',
+  userHint = ''
+}) {
+  const inline = dataUriToInlineImage(originalCropDataUri);
+  if (!inline) {
+    throw new Error('Không tìm thấy ảnh gốc của hình vẽ này để AI đọc lại.');
+  }
+  const inspected = await inspectAndRedrawDiagram({
+    croppedImage: {
+      dataUri: originalCropDataUri,
+      base64: inline.base64,
+      mimeType: inline.mimeType
+    },
+    figureKindHint,
+    questionStem,
+    userHint,
+    callVisionJson,
+    enableSelfCheck: true
+  });
+  if (!inspected) {
+    throw new Error('AI không thể dựng lại hình vẽ từ ảnh gốc lúc này.');
+  }
+  const { tokensUsed, ...figure } = inspected;
+  return { figure, tokensUsed: tokensUsed || 0 };
+}
+
 module.exports = {
   sanitizeSvgString,
   parseDocumentImagesToMarkdown,
   parseExamImagesToAst,
-  reconcileAnswersWithExamAst
+  reconcileAnswersWithExamAst,
+  redetectSingleFigure
 };

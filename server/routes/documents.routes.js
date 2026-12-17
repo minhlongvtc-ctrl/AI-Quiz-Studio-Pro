@@ -12,6 +12,7 @@ const {
 } = require('../middleware/upload');
 const { parseDocumentImagesToMarkdown } = require('../services/imageVisionService');
 const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
+const billing = require('../services/billingService');
 const { consumeCompletedUpload, decodeUtf8Filename } = require('../services/chunkUploadService');
 
 function hashFileSha256(filePath) {
@@ -218,15 +219,75 @@ router.post('/upload-images', requireAuth, (req, res) => {
         return res.status(200).json({
           ok: true,
           document: formatDocRow(cachedRow, true, true),
-          cacheHit: true
+          cacheHit: true,
+          chargedAmount: 0,
+          usedFreeTrial: false,
+          freeTrials: billing.getUserFreeTrialInfo(req.user.id),
+          walletBalance: billing.getUserWalletBalance(req.user.id)
         });
       }
 
+      // Tính phí ví nguyên tử theo số trang ảnh (chung công thức: 1-5 trang = 5.000đ hoặc dùng thử miễn phí; từ trang 6 +1.000đ/trang)
+      const pageCount = files.length;
+      let usedFreeTrial = false;
+      if (pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED) {
+        const trialRes = billing.consumeFreeTrialAtomic(req.user.id);
+        usedFreeTrial = trialRes.consumed;
+      }
+      const requiredCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: usedFreeTrial });
+      let chargedAmount = 0;
+
+      if (requiredCost > 0) {
+        try {
+          billing.chargeWalletAtomic(req.user.id, requiredCost, {
+            referenceType: 'image_document_ocr',
+            referenceId: '',
+            note: `OCR tài liệu từ ${pageCount} trang ảnh sang Markdown`
+          });
+          chargedAmount = requiredCost;
+        } catch (billErr) {
+          if (billErr.code === 'INSUFFICIENT_BALANCE') {
+            return res.status(402).json({
+              error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để đọc ${pageCount} trang ảnh tài liệu (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+              code: 'INSUFFICIENT_BALANCE',
+              requiredAmount: requiredCost,
+              currentBalance: billErr.currentBalance,
+              shortfall: billErr.shortfall,
+              pageCount
+            });
+          }
+          throw billErr;
+        }
+      }
+
       const customTitle = String(req.body?.title || '').trim();
-      const parsed = await runWithTelemetryContext(
-        { userId: req.user.id, featureAgent: 'image_document_ocr', metadata: { pageCount: files.length } },
-        () => parseDocumentImagesToMarkdown(files, { titleHint: customTitle })
-      );
+      let parsed;
+      try {
+        parsed = await runWithTelemetryContext(
+          { userId: req.user.id, featureAgent: 'image_document_ocr', metadata: { pageCount } },
+          () => parseDocumentImagesToMarkdown(files, { titleHint: customTitle })
+        );
+      } catch (ocrErr) {
+        if (usedFreeTrial) {
+          try {
+            billing.restoreFreeTrialAtomic(req.user.id);
+          } catch {
+            // ignore
+          }
+        }
+        if (chargedAmount > 0) {
+          try {
+            billing.refundWalletAtomic(req.user.id, chargedAmount, {
+              referenceType: 'image_document_ocr_refund',
+              referenceId: '',
+              note: `Hoàn tiền tự động 100% do lỗi OCR ${pageCount} trang ảnh`
+            });
+          } catch {
+            // ignore
+          }
+        }
+        throw ocrErr;
+      }
 
       const id = newId('doc');
       const now = new Date().toISOString();
@@ -255,7 +316,11 @@ router.post('/upload-images', requireAuth, (req, res) => {
       return res.status(201).json({
         ok: true,
         document: formatDocRow(row, true, false),
-        tokensUsed: parsed.tokensUsed || 0
+        tokensUsed: parsed.tokensUsed || 0,
+        chargedAmount,
+        usedFreeTrial,
+        freeTrials: billing.getUserFreeTrialInfo(req.user.id),
+        walletBalance: billing.getUserWalletBalance(req.user.id)
       });
     } catch (err) {
       console.error('Upload image documents error:', err);

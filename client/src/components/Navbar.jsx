@@ -14,6 +14,7 @@ import {
   Menu,
   ShieldCheck,
   Sparkles,
+  UserCircle,
   UserPlus,
   Wallet,
   X
@@ -281,6 +282,20 @@ export default function Navbar() {
                 <span>{Number(walletBalance || 0).toLocaleString('vi-VN')}đ</span>
               </button>
 
+              <Link
+                to="/account?tab=library"
+                className={`ui-motion hidden min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-xs font-bold lg:inline-flex ${
+                  isActive(location, '/account')
+                    ? 'border-[#008080] bg-[#008080] text-white shadow-xs'
+                    : 'border-[#DCE7E7] bg-white text-[#0F2429] hover:border-[#008080]/45 hover:bg-[#F0F9F8]'
+                }`}
+                aria-current={isActive(location, '/account') ? 'page' : undefined}
+                title="Tài khoản & Thư viện của tôi (file .docx 24h)"
+              >
+                <UserCircle className="h-4 w-4 shrink-0" />
+                <span>Tài khoản</span>
+              </Link>
+
               <div className="hidden text-right 2xl:block">
                 <div className="max-w-[140px] truncate text-xs font-bold leading-tight text-[#0F2429]">
                   {user.fullName}
@@ -390,6 +405,15 @@ export default function Navbar() {
                 >
                   <FileUp className="h-4 w-4 shrink-0" />
                   Nhập Bộ đề
+                </Link>
+                <Link
+                  to="/account?tab=library"
+                  className={linkClass('/account', true)}
+                  aria-current={isActive(location, '/account') ? 'page' : undefined}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <UserCircle className="h-4 w-4 shrink-0" />
+                  Tài khoản &amp; Thư viện 24h
                 </Link>
                 {user.role === 'admin' && (
                   <Link

@@ -58,6 +58,7 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /primary-studio',
       'Disallow: /secondary-studio',
       'Disallow: /highschool-studio',
+      'Disallow: /account',
       'Disallow: /admin',
       'Disallow: /host/',
       'Disallow: /play/'

@@ -1,0 +1,1411 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Liquid Orb Animation Studio — AI Quiz Studio Pro</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: #f1f5f9;
+      color: #0f172a;
+      margin: 0;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* ===== EXACT VIDEO-MATCHED LIQUID GLASS PILL ===== */
+    .orb-pill {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--pill-gap, 18px);
+      padding: var(--pill-py, 14px) var(--pill-pr, 32px) var(--pill-py, 14px) var(--pill-pl, 18px);
+      border-radius: var(--pill-radius, 22px);
+      background: linear-gradient(
+        105deg,
+        rgba(232, 244, 255, 0.96) 0%,
+        rgba(246, 250, 255, 0.98) 28%,
+        rgba(255, 255, 255, 0.99) 62%,
+        rgba(252, 253, 255, 0.98) 100%
+      );
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow:
+        0 1px 2px rgba(15, 23, 42, 0.04),
+        0 8px 24px -4px rgba(15, 23, 42, 0.08),
+        0 18px 42px -12px rgba(37, 99, 235, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 1),
+        inset 0 -1px 2px rgba(148, 163, 184, 0.14);
+      overflow: hidden;
+      isolation: isolate;
+      transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+      will-change: transform;
+    }
+
+    .orb-pill.is-dark {
+      background: linear-gradient(
+        105deg,
+        rgba(18, 36, 68, 0.94) 0%,
+        rgba(15, 23, 42, 0.96) 38%,
+        rgba(15, 23, 42, 0.98) 100%
+      );
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      box-shadow:
+        0 2px 6px rgba(0, 0, 0, 0.3),
+        0 14px 36px -6px rgba(0, 0, 0, 0.55),
+        0 0 28px -8px var(--orb-glow-strong, rgba(37, 99, 235, 0.38)),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    /* Soft ambient color bleed on the left side of the pill behind the orb */
+    .orb-pill::before {
+      content: '';
+      position: absolute;
+      left: -18px;
+      top: 50%;
+      width: 150px;
+      height: 150px;
+      transform: translateY(-50%);
+      background: radial-gradient(
+        circle,
+        var(--orb-bleed-core, rgba(59, 130, 246, 0.24)) 0%,
+        var(--orb-bleed-mid, rgba(96, 165, 250, 0.12)) 42%,
+        rgba(255, 255, 255, 0) 74%
+      );
+      pointer-events: none;
+      z-index: 0;
+      animation: ambientBreathe 4.8s ease-in-out infinite;
+      will-change: transform, opacity;
+    }
+
+    .orb-pill.is-dark::before {
+      background: radial-gradient(
+        circle,
+        var(--orb-bleed-dark, rgba(59, 130, 246, 0.34)) 0%,
+        rgba(37, 99, 235, 0.08) 48%,
+        rgba(15, 23, 42, 0) 75%
+      );
+    }
+
+    @keyframes ambientBreathe {
+      0%, 100% {
+        transform: translateY(-50%) scale(1);
+        opacity: 0.92;
+      }
+      50% {
+        transform: translateY(-50%) scale(1.1);
+        opacity: 1;
+      }
+    }
+
+    /* Orb wrapper with soft outer halo */
+    .orb-wrap {
+      position: relative;
+      z-index: 1;
+      width: var(--orb-size, 48px);
+      height: var(--orb-size, 48px);
+      flex-shrink: 0;
+      border-radius: 9999px;
+      display: grid;
+      place-items: center;
+      filter: drop-shadow(0 4px 12px var(--orb-shadow, rgba(29, 111, 242, 0.34)));
+    }
+
+    .orb-canvas {
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      display: block;
+      transform: translateZ(0);
+    }
+
+    /* Pure-CSS GPU-composited Orb (Alternative / Fallback Mode) */
+    .orb-css {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      overflow: hidden;
+      background: radial-gradient(circle at 38% 35%, var(--css-c2, #2563eb), var(--css-c1, #082f7a) 72%, var(--css-c0, #051d52) 100%);
+      box-shadow:
+        inset 0 0 10px rgba(125, 211, 252, 0.65),
+        inset -4px -5px 12px rgba(4, 24, 72, 0.55);
+      transform: translateZ(0);
+    }
+
+    .orb-css-blob {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(6px);
+      mix-blend-mode: screen;
+      will-change: transform;
+    }
+
+    .orb-css-blob-1 {
+      width: 82%;
+      height: 82%;
+      left: -12%;
+      top: 10%;
+      background: radial-gradient(circle, rgba(240, 249, 255, 0.95) 0%, var(--css-c3, rgba(56, 189, 248, 0.85)) 48%, transparent 72%);
+      animation: cssSwirlA var(--css-dur-1, 4.2s) linear infinite;
+    }
+
+    .orb-css-blob-2 {
+      width: 74%;
+      height: 74%;
+      right: -14%;
+      bottom: -8%;
+      background: radial-gradient(circle, rgba(224, 242, 254, 0.9) 0%, var(--css-c2, rgba(37, 99, 235, 0.85)) 52%, transparent 75%);
+      animation: cssSwirlB var(--css-dur-2, 5.4s) linear infinite;
+    }
+
+    .orb-css-blob-3 {
+      width: 58%;
+      height: 58%;
+      left: 22%;
+      top: -12%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, var(--css-c3, rgba(96, 165, 250, 0.65)) 55%, transparent 78%);
+      animation: cssSwirlC var(--css-dur-3, 3.6s) linear infinite;
+    }
+
+    .orb-css::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background: radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.08) 28%, transparent 55%);
+      box-shadow: inset 0 0 6px 1.5px rgba(147, 197, 253, 0.7);
+      pointer-events: none;
+    }
+
+    @keyframes cssSwirlA {
+      0%   { transform: translate3d(0%, 0%, 0) rotate(0deg) scale(1); }
+      33%  { transform: translate3d(26%, -18%, 0) rotate(120deg) scale(1.12); }
+      66%  { transform: translate3d(12%, 22%, 0) rotate(240deg) scale(0.92); }
+      100% { transform: translate3d(0%, 0%, 0) rotate(360deg) scale(1); }
+    }
+
+    @keyframes cssSwirlB {
+      0%   { transform: translate3d(0%, 0%, 0) rotate(0deg) scale(1.05); }
+      50%  { transform: translate3d(-30%, -22%, 0) rotate(-180deg) scale(0.9); }
+      100% { transform: translate3d(0%, 0%, 0) rotate(-360deg) scale(1.05); }
+    }
+
+    @keyframes cssSwirlC {
+      0%   { transform: translate3d(0%, 0%, 0) scale(0.95); }
+      50%  { transform: translate3d(-18%, 34%, 0) scale(1.15); }
+      100% { transform: translate3d(0%, 0%, 0) scale(0.95); }
+    }
+
+    /* Pill label */
+    .orb-label {
+      position: relative;
+      z-index: 1;
+      font-size: var(--pill-font, 21px);
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      color: #1e293b;
+      white-space: nowrap;
+      user-select: none;
+      transition: opacity 0.24s ease, transform 0.24s ease, color 0.3s ease;
+    }
+
+    .orb-pill.is-dark .orb-label {
+      color: #f1f5f9;
+    }
+
+    .orb-label.is-shimmer {
+      background: linear-gradient(
+        100deg,
+        #1e293b 0%,
+        #1e293b 36%,
+        #2563eb 50%,
+        #1e293b 64%,
+        #1e293b 100%
+      );
+      background-size: 240% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: textShimmer 2.8s linear infinite;
+    }
+
+    .orb-pill.is-dark .orb-label.is-shimmer {
+      background: linear-gradient(
+        100deg,
+        #cbd5e1 0%,
+        #cbd5e1 36%,
+        #ffffff 50%,
+        #cbd5e1 64%,
+        #cbd5e1 100%
+      );
+      background-size: 240% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    @keyframes textShimmer {
+      0%   { background-position: 120% 0; }
+      100% { background-position: -120% 0; }
+    }
+
+    .orb-label.is-switching {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+
+    /* Stage canvas background */
+    .stage-light {
+      background:
+        radial-gradient(circle at 20% 20%, rgba(219, 234, 254, 0.55), transparent 50%),
+        radial-gradient(circle at 80% 80%, rgba(224, 242, 254, 0.5), transparent 55%),
+        #f8fafc;
+    }
+
+    .stage-dark {
+      background:
+        radial-gradient(circle at 20% 20%, rgba(30, 58, 138, 0.32), transparent 50%),
+        radial-gradient(circle at 80% 80%, rgba(14, 116, 144, 0.2), transparent 55%),
+        #0b1120;
+    }
+
+    /* Code block styling */
+    .code-box {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      tab-size: 2;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="bg-white border-b border-slate-200/80 sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-cyan-400 flex items-center justify-center shadow-sm shrink-0">
+          <div class="w-3.5 h-3.5 rounded-full bg-white/90 blur-[1px]"></div>
+        </div>
+        <div class="truncate">
+          <h1 class="text-sm sm:text-base font-semibold text-slate-900 truncate">Liquid Orb Animation Studio</h1>
+          <p class="text-xs text-slate-500 hidden sm:block">GPU 60–120fps WebGL Shader &amp; React Component cho AI Quiz Studio Pro</p>
+        </div>
+      </div>
+
+      <!-- Live Telemetry Badge -->
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-xs font-medium">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span id="fpsReadout">60 FPS</span>
+          <span class="text-emerald-400">·</span>
+          <span id="frameTimeReadout">16.6ms</span>
+        </div>
+        <button
+          id="copyQuickBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-medium transition shadow-sm"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span id="copyQuickLabel">Copy React JSX</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 flex flex-col gap-6">
+
+    <!-- Top Grid: Live Preview Stage + Controls -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+
+      <!-- Left: Live Stage -->
+      <section class="lg:col-span-7 flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Live Preview</span>
+            <span id="engineBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100">
+              WebGL GPU Shader
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button
+              id="cycleStepsBtn"
+              type="button"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 text-slate-700 hover:bg-slate-50 transition"
+            >
+              Chạy luồng AI tự động
+            </button>
+            <button
+              id="surfaceToggleBtn"
+              type="button"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 text-slate-700 hover:bg-slate-50 transition"
+            >
+              Nền Tối
+            </button>
+          </div>
+        </div>
+
+        <!-- Preview Viewport -->
+        <div id="previewStage" class="stage-light flex-1 min-h-[280px] sm:min-h-[340px] flex flex-col items-center justify-center p-8 relative transition-colors duration-300">
+          <!-- The Exact Liquid Orb Pill -->
+          <div id="orbPill" class="orb-pill" role="status" aria-live="polite">
+            <div class="orb-wrap">
+              <canvas id="orbCanvas" class="orb-canvas" aria-hidden="true"></canvas>
+              <div id="orbCssFallback" class="orb-css hidden" aria-hidden="true">
+                <div class="orb-css-blob orb-css-blob-1"></div>
+                <div class="orb-css-blob orb-css-blob-2"></div>
+                <div class="orb-css-blob orb-css-blob-3"></div>
+              </div>
+            </div>
+            <span id="orbLabel" class="orb-label">Applying changes...</span>
+          </div>
+
+          <!-- Mini Contextual Mockup Preview (How it sits in AI Quiz Studio Pro) -->
+          <div id="stageHint" class="mt-10 flex items-center gap-2 text-xs text-slate-400">
+            <svg class="w-3.5 h-3.5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+            <span>Chạy xuyên suốt bằng 3D Domain-Warped Noise trên GPU — không có điểm ngắt vòng lặp</span>
+          </div>
+        </div>
+
+        <!-- Preset Status Pills Bar -->
+        <div class="px-4 py-3 bg-slate-50/80 border-t border-slate-100 flex items-center gap-2 overflow-x-auto">
+          <span class="text-[11px] font-medium text-slate-400 shrink-0">Mẫu chữ:</span>
+          <button type="button" data-preset="Applying changes..." class="preset-btn px-2.5 py-1 rounded-full text-xs font-medium bg-blue-600 text-white shrink-0 transition">
+            Applying changes...
+          </button>
+          <button type="button" data-preset="Đang tạo ma trận đề thi..." class="preset-btn px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-600 border border-slate-200 hover:border-blue-300 shrink-0 transition">
+            Đang tạo ma trận đề thi...
+          </button>
+          <button type="button" data-preset="Đang biên soạn câu hỏi AI..." class="preset-btn px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-600 border border-slate-200 hover:border-blue-300 shrink-0 transition">
+            Đang biên soạn câu hỏi AI...
+          </button>
+          <button type="button" data-preset="Đang xuất file Word (.docx)..." class="preset-btn px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-600 border border-slate-200 hover:border-blue-300 shrink-0 transition">
+            Đang xuất file Word (.docx)...
+          </button>
+        </div>
+      </section>
+
+      <!-- Right: Controls Panel -->
+      <section class="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white shadow-sm p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">Tùy chỉnh hiệu ứng</h2>
+          <button id="resetBtn" type="button" class="text-xs font-medium text-blue-600 hover:text-blue-700">
+            Mặc định giống video
+          </button>
+        </div>
+
+        <!-- Custom Label Input -->
+        <div>
+          <label for="labelInput" class="block text-xs font-medium text-slate-600 mb-1.5">Nội dung hiển thị</label>
+          <input
+            id="labelInput"
+            type="text"
+            value="Applying changes..."
+            maxlength="60"
+            class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition"
+          />
+        </div>
+
+        <!-- Engine Mode -->
+        <div>
+          <span class="block text-xs font-medium text-slate-600 mb-1.5">Chế độ render (Zero-Lag)</span>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="engineWebglBtn" type="button" class="px-3 py-2 rounded-xl border text-xs font-medium transition border-blue-500 bg-blue-50 text-blue-700">
+              WebGL Shader (Mượt nhất)
+            </button>
+            <button id="engineCssBtn" type="button" class="px-3 py-2 rounded-xl border text-xs font-medium transition border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+              Pure CSS GPU (Siêu nhẹ)
+            </button>
+          </div>
+        </div>
+
+        <!-- Size Selector -->
+        <div>
+          <span class="block text-xs font-medium text-slate-600 mb-1.5">Kích thước</span>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" data-size="sm" class="size-btn px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition">
+              Nhỏ (Toast)
+            </button>
+            <button type="button" data-size="md" class="size-btn px-3 py-1.5 rounded-xl border border-blue-500 bg-blue-50 text-xs font-medium text-blue-700 transition">
+              Chuẩn (Video)
+            </button>
+            <button type="button" data-size="lg" class="size-btn px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition">
+              Lớn (Modal)
+            </button>
+          </div>
+        </div>
+
+        <!-- Theme Palette -->
+        <div>
+          <span class="block text-xs font-medium text-slate-600 mb-1.5">Bảng màu quả cầu</span>
+          <div class="grid grid-cols-4 gap-2">
+            <button type="button" data-theme="cobalt" class="theme-btn flex items-center justify-center gap-1.5 py-2 rounded-xl border border-blue-500 bg-blue-50/70 text-xs font-medium text-slate-800 transition">
+              <span class="w-3 h-3 rounded-full bg-gradient-to-tr from-blue-800 via-blue-500 to-cyan-200"></span>
+              Cobalt
+            </button>
+            <button type="button" data-theme="indigo" class="theme-btn flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 transition">
+              <span class="w-3 h-3 rounded-full bg-gradient-to-tr from-indigo-800 via-violet-500 to-fuchsia-200"></span>
+              Indigo
+            </button>
+            <button type="button" data-theme="emerald" class="theme-btn flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 transition">
+              <span class="w-3 h-3 rounded-full bg-gradient-to-tr from-teal-800 via-emerald-500 to-cyan-200"></span>
+              Emerald
+            </button>
+            <button type="button" data-theme="amber" class="theme-btn flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 transition">
+              <span class="w-3 h-3 rounded-full bg-gradient-to-tr from-orange-700 via-amber-500 to-yellow-100"></span>
+              Amber
+            </button>
+          </div>
+        </div>
+
+        <!-- Speed Slider -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label for="speedSlider" class="text-xs font-medium text-slate-600">Tốc độ chuyển động</label>
+            <span id="speedValue" class="text-xs font-mono font-medium text-blue-600">1.0x</span>
+          </div>
+          <input
+            id="speedSlider"
+            type="range"
+            min="0.4"
+            max="2.2"
+            step="0.1"
+            value="1.0"
+            class="w-full accent-blue-600 cursor-pointer"
+          />
+        </div>
+
+        <!-- Shimmer Toggle -->
+        <label class="flex items-center justify-between pt-1 cursor-pointer select-none">
+          <span class="text-xs font-medium text-slate-600">Hiệu ứng ánh sáng lướt qua chữ (Text Shimmer)</span>
+          <input id="shimmerToggle" type="checkbox" class="w-4 h-4 rounded accent-blue-600 cursor-pointer" />
+        </label>
+      </section>
+    </div>
+
+    <!-- Bottom: Ready-to-Integrate Code Export for AI Quiz Studio Pro -->
+    <section class="rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
+      <div class="px-4 sm:px-5 py-3 border-b border-slate-200/80 flex items-center justify-between gap-3 flex-wrap">
+        <div class="flex items-center gap-2">
+          <button id="tabReactBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white transition">
+            React Component (AiStatusPill.jsx)
+          </button>
+          <button id="tabUsageBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 transition">
+            Cách dùng trong AI Quiz Studio Pro
+          </button>
+        </div>
+        <button
+          id="copyCodeBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span id="copyCodeLabel">Sao chép mã nguồn</span>
+        </button>
+      </div>
+
+      <div class="bg-slate-950 text-slate-200 p-4 sm:p-5 overflow-x-auto max-h-[380px]">
+        <pre id="codeDisplay" class="code-box m-0"></pre>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Toast notification -->
+  <div
+    id="toast"
+    class="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg opacity-0 translate-y-2 pointer-events-none transition-all duration-200"
+  >
+    Đã sao chép vào clipboard!
+  </div>
+
+  <script>
+    (function () {
+      // ===== THEME PALETTES =====
+      const THEMES = {
+        cobalt: {
+          c0: [0.025, 0.16, 0.56],
+          c1: [0.06, 0.40, 0.92],
+          c2: [0.22, 0.74, 1.00],
+          c3: [0.95, 0.99, 1.00],
+          rim: [0.44, 0.82, 1.00],
+          bleedCore: 'rgba(59, 130, 246, 0.25)',
+          bleedMid: 'rgba(96, 165, 250, 0.12)',
+          bleedDark: 'rgba(59, 130, 246, 0.36)',
+          shadow: 'rgba(29, 111, 242, 0.36)',
+          glowStrong: 'rgba(37, 99, 235, 0.40)',
+          css0: '#051d52', css1: '#0a3a9c', css2: '#2563eb', css3: 'rgba(56, 189, 248, 0.88)'
+        },
+        indigo: {
+          c0: [0.14, 0.08, 0.48],
+          c1: [0.36, 0.24, 0.92],
+          c2: [0.64, 0.48, 1.00],
+          c3: [0.97, 0.95, 1.00],
+          rim: [0.76, 0.66, 1.00],
+          bleedCore: 'rgba(124, 58, 237, 0.24)',
+          bleedMid: 'rgba(167, 139, 250, 0.12)',
+          bleedDark: 'rgba(139, 92, 246, 0.36)',
+          shadow: 'rgba(109, 40, 217, 0.36)',
+          glowStrong: 'rgba(124, 58, 237, 0.40)',
+          css0: '#241063', css1: '#4c1d95', css2: '#7c3aed', css3: 'rgba(192, 132, 252, 0.88)'
+        },
+        emerald: {
+          c0: [0.02, 0.24, 0.26],
+          c1: [0.04, 0.56, 0.52],
+          c2: [0.18, 0.85, 0.72],
+          c3: [0.94, 1.00, 0.98],
+          rim: [0.42, 0.95, 0.84],
+          bleedCore: 'rgba(16, 185, 129, 0.24)',
+          bleedMid: 'rgba(52, 211, 153, 0.11)',
+          bleedDark: 'rgba(16, 185, 129, 0.35)',
+          shadow: 'rgba(5, 150, 105, 0.35)',
+          glowStrong: 'rgba(16, 185, 129, 0.38)',
+          css0: '#042f2e', css1: '#0f766e', css2: '#10b981', css3: 'rgba(94, 234, 212, 0.88)'
+        },
+        amber: {
+          c0: [0.42, 0.14, 0.02],
+          c1: [0.88, 0.40, 0.04],
+          c2: [1.00, 0.72, 0.18],
+          c3: [1.00, 0.98, 0.90],
+          rim: [1.00, 0.84, 0.44],
+          bleedCore: 'rgba(245, 158, 11, 0.24)',
+          bleedMid: 'rgba(251, 191, 36, 0.12)',
+          bleedDark: 'rgba(245, 158, 11, 0.34)',
+          shadow: 'rgba(217, 119, 6, 0.34)',
+          glowStrong: 'rgba(245, 158, 11, 0.38)',
+          css0: '#451a03', css1: '#b45309', css2: '#f59e0b', css3: 'rgba(253, 224, 71, 0.88)'
+        }
+      };
+
+      const SIZES = {
+        sm: { orb: '32px', font: '15px', py: '10px', pl: '12px', pr: '20px', gap: '12px', radius: '16px' },
+        md: { orb: '48px', font: '21px', py: '14px', pl: '18px', pr: '32px', gap: '18px', radius: '22px' },
+        lg: { orb: '60px', font: '25px', py: '18px', pl: '22px', pr: '38px', gap: '22px', radius: '26px' }
+      };
+
+      const AUTO_STEPS = [
+        'Đang phân tích cấu trúc đề thi...',
+        'Đang tạo ma trận nhận thức...',
+        'Đang biên soạn câu hỏi AI...',
+        'Đang chuẩn hóa công thức toán...',
+        'Applying changes...'
+      ];
+
+      // ===== APP STATE =====
+      const state = {
+        label: 'Applying changes...',
+        engine: 'webgl', // 'webgl' | 'css'
+        size: 'md',
+        theme: 'cobalt',
+        speed: 1.0,
+        dark: false,
+        shimmer: false,
+        cycling: false,
+        codeTab: 'react'
+      };
+
+      // ===== DOM REFS =====
+      const orbPill = document.getElementById('orbPill');
+      const orbCanvas = document.getElementById('orbCanvas');
+      const orbCssFallback = document.getElementById('orbCssFallback');
+      const orbLabel = document.getElementById('orbLabel');
+      const previewStage = document.getElementById('previewStage');
+      const stageHint = document.getElementById('stageHint');
+      const engineBadge = document.getElementById('engineBadge');
+      const fpsReadout = document.getElementById('fpsReadout');
+      const frameTimeReadout = document.getElementById('frameTimeReadout');
+      const labelInput = document.getElementById('labelInput');
+      const speedSlider = document.getElementById('speedSlider');
+      const speedValue = document.getElementById('speedValue');
+      const shimmerToggle = document.getElementById('shimmerToggle');
+      const engineWebglBtn = document.getElementById('engineWebglBtn');
+      const engineCssBtn = document.getElementById('engineCssBtn');
+      const surfaceToggleBtn = document.getElementById('surfaceToggleBtn');
+      const cycleStepsBtn = document.getElementById('cycleStepsBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const tabReactBtn = document.getElementById('tabReactBtn');
+      const tabUsageBtn = document.getElementById('tabUsageBtn');
+      const codeDisplay = document.getElementById('codeDisplay');
+      const copyCodeBtn = document.getElementById('copyCodeBtn');
+      const copyQuickBtn = document.getElementById('copyQuickBtn');
+      const toast = document.getElementById('toast');
+
+      // ===== WEBGL 3D LIQUID ORB SHADER =====
+      const VERT_SRC = `
+        attribute vec2 a_pos;
+        void main() {
+          gl_Position = vec4(a_pos, 0.0, 1.0);
+        }
+      `;
+
+      const FRAG_SRC = `
+        precision highp float;
+        uniform vec2 u_res;
+        uniform float u_time;
+        uniform vec3 u_c0;
+        uniform vec3 u_c1;
+        uniform vec3 u_c2;
+        uniform vec3 u_c3;
+        uniform vec3 u_rim;
+
+        // Smooth 3D Simplex Noise (Ashima / Gustavson) — seamless, continuous forever
+        vec4 permute(vec4 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
+        vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+        float snoise(vec3 v) {
+          const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+          const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+          vec3 i  = floor(v + dot(v, C.yyy));
+          vec3 x0 = v - i + dot(i, C.xxx);
+          vec3 g  = step(x0.yzx, x0.xyz);
+          vec3 l  = 1.0 - g;
+          vec3 i1 = min(g.xyz, l.zxy);
+          vec3 i2 = max(g.xyz, l.zxy);
+          vec3 x1 = x0 - i1 + C.xxx;
+          vec3 x2 = x0 - i2 + C.yyy;
+          vec3 x3 = x0 - D.yyy;
+          i = mod(i, 289.0);
+          vec4 p = permute(permute(permute(
+                    i.z + vec4(0.0, i1.z, i2.z, 1.0))
+                  + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+                  + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+          float n_ = 1.0 / 7.0;
+          vec3 ns = n_ * D.wyz - D.xzx;
+          vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+          vec4 x_ = floor(j * ns.z);
+          vec4 y_ = floor(j - 7.0 * x_);
+          vec4 x = x_ * ns.x + ns.yyyy;
+          vec4 y = y_ * ns.x + ns.yyyy;
+          vec4 h = 1.0 - abs(x) - abs(y);
+          vec4 b0 = vec4(x.xy, y.xy);
+          vec4 b1 = vec4(x.zw, y.zw);
+          vec4 s0 = floor(b0) * 2.0 + 1.0;
+          vec4 s1 = floor(b1) * 2.0 + 1.0;
+          vec4 sh = -step(h, vec4(0.0));
+          vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+          vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+          vec3 p0 = vec3(a0.xy, h.x);
+          vec3 p1 = vec3(a0.zw, h.y);
+          vec3 p2 = vec3(a1.xy, h.z);
+          vec3 p3 = vec3(a1.zw, h.w);
+          vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+          p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+          vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+          m = m * m;
+          return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+        }
+
+        mat2 rot2(float a) {
+          float s = sin(a), c = cos(a);
+          return mat2(c, -s, s, c);
+        }
+
+        void main() {
+          vec2 uv = (gl_FragCoord.xy / u_res) * 2.0 - 1.0;
+          uv *= 1.04;
+          float r2 = dot(uv, uv);
+          float r = sqrt(r2);
+
+          // Anti-aliased circular sphere boundary
+          float alpha = smoothstep(1.01, 0.955, r);
+          if (alpha <= 0.001) {
+            gl_FragColor = vec4(0.0);
+            return;
+          }
+
+          // 3D sphere normal
+          float z = sqrt(max(0.0, 1.0 - min(r2, 1.0)));
+          vec3 n = vec3(uv, z);
+
+          // Ultra-silky, creamy liquid-glass 3D fluid (broad organic waves, zero grain)
+          float t = u_time;
+          vec3 p = n * 0.78;
+          p.xz = rot2(t * 0.45) * p.xz;
+          p.yz = rot2(t * 0.28) * p.yz;
+
+          // Gentle low-frequency single-layer domain warp for velvety fluid ribbons
+          vec3 warp = vec3(
+            snoise(p * 0.85 + vec3(0.0, t * 0.34, t * 0.22)),
+            snoise(p * 0.85 + vec3(3.1, -t * 0.29, t * 0.19)),
+            snoise(p * 0.85 + vec3(-2.4, t * 0.25, -t * 0.31))
+          );
+
+          vec3 wp = p + 0.52 * warp;
+
+          // Broad liquid caustic waves & orbiting soft pearlescent pools
+          float wave1 = snoise(wp * 1.05 + vec3(t * 0.26, -t * 0.18, 0.0));
+          float wave2 = sin(wp.x * 2.6 + wp.y * 2.1 + t * 0.95) * cos(wp.z * 2.2 - wp.y * 1.8 - t * 0.72);
+
+          // Smooth 3D orbiting light blobs inside the sphere
+          vec3 b1 = normalize(vec3(cos(t * 0.78), sin(t * 0.62) * 0.85, 0.65 + 0.25 * sin(t * 0.5)));
+          vec3 b2 = normalize(vec3(sin(t * 0.58 + 2.1), cos(t * 0.74 + 1.2) * 0.8, 0.55 + 0.3 * cos(t * 0.43)));
+          float pool1 = pow(max(0.0, dot(normalize(n + 0.28 * warp), b1)), 2.8);
+          float pool2 = pow(max(0.0, dot(normalize(n - 0.25 * warp), b2)), 3.2);
+
+          float v = clamp(0.46 + 0.34 * wave1 + 0.18 * wave2 + 0.44 * pool1 + 0.34 * pool2, 0.0, 1.0);
+
+          // Velvety color grading: Deep Cobalt -> Vibrant Royal Blue -> Electric Cyan -> Creamy White
+          vec3 col = mix(u_c0, u_c1, smoothstep(0.10, 0.52, v));
+          col = mix(col, u_c2, smoothstep(0.44, 0.78, v));
+          col = mix(col, u_c3, smoothstep(0.66, 0.93, v) * 0.96);
+
+          // Soft spherical glass volume & luminous Fresnel rim
+          float innerShade = mix(0.80, 1.06, z);
+          col *= innerShade;
+
+          float fresnel = pow(1.0 - z, 2.2);
+          col = mix(col, u_rim, fresnel * 0.78);
+          col += u_c3 * pow(1.0 - z, 4.2) * 0.32;
+
+          // Subtle glossy glass specular sheen
+          vec3 lightDir = normalize(vec3(-0.32, 0.52, 0.79));
+          float spec = pow(max(0.0, dot(n, lightDir)), 10.0);
+          col += vec3(1.0) * spec * 0.22;
+
+          gl_FragColor = vec4(col, alpha);
+        }
+      `;
+
+      let gl = null;
+      let program = null;
+      let uniforms = {};
+      let webglReady = false;
+
+      function initWebGL() {
+        try {
+          gl = orbCanvas.getContext('webgl', {
+            alpha: true,
+            antialias: true,
+            premultipliedAlpha: false,
+            powerPreference: 'high-performance'
+          });
+          if (!gl) return false;
+
+          const compile = (type, src) => {
+            const s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+              gl.deleteShader(s);
+              return null;
+            }
+            return s;
+          };
+
+          const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
+          const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
+          if (!vs || !fs) return false;
+
+          program = gl.createProgram();
+          gl.attachShader(program, vs);
+          gl.attachShader(program, fs);
+          gl.linkProgram(program);
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+
+          gl.useProgram(program);
+
+          const buf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.bufferData(
+            gl.ARRAY_BUFFER,
+            new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+            gl.STATIC_DRAW
+          );
+
+          const posLoc = gl.getAttribLocation(program, 'a_pos');
+          gl.enableVertexAttribArray(posLoc);
+          gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+          uniforms = {
+            res: gl.getUniformLocation(program, 'u_res'),
+            time: gl.getUniformLocation(program, 'u_time'),
+            c0: gl.getUniformLocation(program, 'u_c0'),
+            c1: gl.getUniformLocation(program, 'u_c1'),
+            c2: gl.getUniformLocation(program, 'u_c2'),
+            c3: gl.getUniformLocation(program, 'u_c3'),
+            rim: gl.getUniformLocation(program, 'u_rim')
+          };
+
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function syncCanvasResolution() {
+        if (!gl) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = orbCanvas.getBoundingClientRect();
+        const w = Math.max(64, Math.round((rect.width || 48) * dpr));
+        const h = Math.max(64, Math.round((rect.height || 48) * dpr));
+        if (orbCanvas.width !== w || orbCanvas.height !== h) {
+          orbCanvas.width = w;
+          orbCanvas.height = h;
+          gl.viewport(0, 0, w, h);
+        }
+      }
+
+      // ===== CONTINUOUS ZERO-LAG RENDER LOOP =====
+      let simTime = 0;
+      let lastNow = performance.now();
+      let fpsFrames = 0;
+      let fpsLastSample = performance.now();
+      let smoothDt = 16.6;
+      let rafId = null;
+
+      function tick(now) {
+        // Clamp delta so tab switching never causes a jump or stutter
+        const rawDt = now - lastNow;
+        lastNow = now;
+        const clampedSec = Math.min(Math.max(rawDt, 0), 50) * 0.001;
+        simTime += clampedSec * state.speed;
+
+        // Smooth FPS telemetry
+        fpsFrames++;
+        if (rawDt > 0 && rawDt < 100) {
+          smoothDt = smoothDt * 0.9 + rawDt * 0.1;
+        }
+        if (now - fpsLastSample >= 450) {
+          const fps = Math.round((fpsFrames * 1000) / (now - fpsLastSample));
+          fpsReadout.textContent = fps + ' FPS';
+          frameTimeReadout.textContent = smoothDt.toFixed(1) + 'ms';
+          fpsFrames = 0;
+          fpsLastSample = now;
+        }
+
+        if (state.engine === 'webgl' && webglReady && gl) {
+          syncCanvasResolution();
+          const t = THEMES[state.theme];
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.uniform2f(uniforms.res, orbCanvas.width, orbCanvas.height);
+          gl.uniform1f(uniforms.time, simTime);
+          gl.uniform3fv(uniforms.c0, t.c0);
+          gl.uniform3fv(uniforms.c1, t.c1);
+          gl.uniform3fv(uniforms.c2, t.c2);
+          gl.uniform3fv(uniforms.c3, t.c3);
+          gl.uniform3fv(uniforms.rim, t.rim);
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+
+        rafId = requestAnimationFrame(tick);
+      }
+
+      // ===== UI SYNCHRONIZATION =====
+      function applyUI() {
+        const s = SIZES[state.size];
+        const t = THEMES[state.theme];
+
+        orbPill.style.setProperty('--orb-size', s.orb);
+        orbPill.style.setProperty('--pill-font', s.font);
+        orbPill.style.setProperty('--pill-py', s.py);
+        orbPill.style.setProperty('--pill-pl', s.pl);
+        orbPill.style.setProperty('--pill-pr', s.pr);
+        orbPill.style.setProperty('--pill-gap', s.gap);
+        orbPill.style.setProperty('--pill-radius', s.radius);
+
+        orbPill.style.setProperty('--orb-bleed-core', t.bleedCore);
+        orbPill.style.setProperty('--orb-bleed-mid', t.bleedMid);
+        orbPill.style.setProperty('--orb-bleed-dark', t.bleedDark);
+        orbPill.style.setProperty('--orb-shadow', t.shadow);
+        orbPill.style.setProperty('--orb-glow-strong', t.glowStrong);
+
+        orbPill.style.setProperty('--css-c0', t.css0);
+        orbPill.style.setProperty('--css-c1', t.css1);
+        orbPill.style.setProperty('--css-c2', t.css2);
+        orbPill.style.setProperty('--css-c3', t.css3);
+        orbPill.style.setProperty('--css-dur-1', (4.2 / state.speed).toFixed(2) + 's');
+        orbPill.style.setProperty('--css-dur-2', (5.4 / state.speed).toFixed(2) + 's');
+        orbPill.style.setProperty('--css-dur-3', (3.6 / state.speed).toFixed(2) + 's');
+
+        orbPill.classList.toggle('is-dark', state.dark);
+        orbLabel.classList.toggle('is-shimmer', state.shimmer);
+
+        previewStage.classList.toggle('stage-dark', state.dark);
+        previewStage.classList.toggle('stage-light', !state.dark);
+        stageHint.className = state.dark
+          ? 'mt-10 flex items-center gap-2 text-xs text-slate-400'
+          : 'mt-10 flex items-center gap-2 text-xs text-slate-500';
+        surfaceToggleBtn.textContent = state.dark ? 'Nền Sáng' : 'Nền Tối';
+
+        const useWebGL = state.engine === 'webgl' && webglReady;
+        orbCanvas.classList.toggle('hidden', !useWebGL);
+        orbCssFallback.classList.toggle('hidden', useWebGL);
+        engineBadge.textContent = useWebGL ? 'WebGL GPU Shader' : 'Pure CSS GPU';
+
+        engineWebglBtn.className = state.engine === 'webgl'
+          ? 'px-3 py-2 rounded-xl border text-xs font-medium transition border-blue-500 bg-blue-50 text-blue-700'
+          : 'px-3 py-2 rounded-xl border text-xs font-medium transition border-slate-200 bg-white text-slate-600 hover:bg-slate-50';
+
+        engineCssBtn.className = state.engine === 'css'
+          ? 'px-3 py-2 rounded-xl border text-xs font-medium transition border-blue-500 bg-blue-50 text-blue-700'
+          : 'px-3 py-2 rounded-xl border text-xs font-medium transition border-slate-200 bg-white text-slate-600 hover:bg-slate-50';
+
+        document.querySelectorAll('.size-btn').forEach((btn) => {
+          const active = btn.dataset.size === state.size;
+          btn.className = active
+            ? 'size-btn px-3 py-1.5 rounded-xl border border-blue-500 bg-blue-50 text-xs font-medium text-blue-700 transition'
+            : 'size-btn px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition';
+        });
+
+        document.querySelectorAll('.theme-btn').forEach((btn) => {
+          const active = btn.dataset.theme === state.theme;
+          btn.className = active
+            ? 'theme-btn flex items-center justify-center gap-1.5 py-2 rounded-xl border border-blue-500 bg-blue-50/70 text-xs font-medium text-slate-800 transition'
+            : 'theme-btn flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 transition';
+        });
+
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          const active = btn.dataset.preset === state.label;
+          btn.className = active
+            ? 'preset-btn px-2.5 py-1 rounded-full text-xs font-medium bg-blue-600 text-white shrink-0 transition'
+            : 'preset-btn px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-600 border border-slate-200 hover:border-blue-300 shrink-0 transition';
+        });
+
+        speedValue.textContent = state.speed.toFixed(1) + 'x';
+        shimmerToggle.checked = state.shimmer;
+        renderCodePreview();
+      }
+
+      function setLabelSmooth(newText) {
+        state.label = newText;
+        labelInput.value = newText;
+        orbLabel.classList.add('is-switching');
+        setTimeout(() => {
+          orbLabel.textContent = newText || 'Applying changes...';
+          orbLabel.classList.remove('is-switching');
+        }, 160);
+        applyUI();
+      }
+
+      // ===== AUTO-CYCLING WORKFLOW DEMO =====
+      let cycleTimer = null;
+      let cycleIdx = 0;
+
+      function stopCycle() {
+        if (cycleTimer) {
+          clearInterval(cycleTimer);
+          cycleTimer = null;
+        }
+        state.cycling = false;
+        cycleStepsBtn.textContent = 'Chạy luồng AI tự động';
+        cycleStepsBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 text-slate-700 hover:bg-slate-50 transition';
+      }
+
+      function toggleCycle() {
+        if (state.cycling) {
+          stopCycle();
+          return;
+        }
+        state.cycling = true;
+        cycleIdx = 0;
+        cycleStepsBtn.textContent = 'Dừng luồng AI';
+        cycleStepsBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-medium border border-blue-500 bg-blue-50 text-blue-700 transition';
+        setLabelSmooth(AUTO_STEPS[cycleIdx]);
+        cycleTimer = setInterval(() => {
+          cycleIdx = (cycleIdx + 1) % AUTO_STEPS.length;
+          setLabelSmooth(AUTO_STEPS[cycleIdx]);
+        }, 2600);
+      }
+
+      // ===== EXPORTABLE REACT COMPONENT GENERATOR =====
+      function getReactComponentCode() {
+        return `// src/components/AiStatusPill.jsx
+// Zero-dependency GPU WebGL Liquid Orb + Smooth Status Pill cho AI Quiz Studio Pro
+import React, { useEffect, useRef, useState } from 'react';
+
+const PALETTES = {
+  cobalt: {
+    c0: [0.025, 0.16, 0.56], c1: [0.06, 0.40, 0.92],
+    c2: [0.22, 0.74, 1.00],  c3: [0.95, 0.99, 1.00],
+    rim: [0.44, 0.82, 1.00],
+    bleed: 'rgba(59, 130, 246, 0.25)', shadow: 'rgba(29, 111, 242, 0.36)'
+  },
+  indigo: {
+    c0: [0.14, 0.08, 0.48],  c1: [0.36, 0.24, 0.92],
+    c2: [0.64, 0.48, 1.00],  c3: [0.97, 0.95, 1.00],
+    rim: [0.76, 0.66, 1.00],
+    bleed: 'rgba(124, 58, 237, 0.24)', shadow: 'rgba(109, 40, 217, 0.36)'
+  },
+  emerald: {
+    c0: [0.02, 0.24, 0.26],  c1: [0.04, 0.56, 0.52],
+    c2: [0.18, 0.85, 0.72],  c3: [0.94, 1.00, 0.98],
+    rim: [0.42, 0.95, 0.84],
+    bleed: 'rgba(16, 185, 129, 0.24)', shadow: 'rgba(5, 150, 105, 0.35)'
+  }
+};
+
+const SIZES = {
+  sm: { orb: 32, font: 15, py: 10, pl: 12, pr: 20, gap: 12, radius: 16 },
+  md: { orb: 48, font: 21, py: 14, pl: 18, pr: 32, gap: 18, radius: 22 },
+  lg: { orb: 60, font: 25, py: 18, pl: 22, pr: 38, gap: 22, radius: 26 }
+};
+
+const VERT = 'attribute vec2 a_pos; void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }';
+
+const FRAG = \`
+precision highp float;
+uniform vec2 u_res; uniform float u_time;
+uniform vec3 u_c0; uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3; uniform vec3 u_rim;
+vec4 permute(vec4 x){return mod(((x*34.0)+1.0)*x,289.0);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g;
+  vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=mod(i,289.0);
+  vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+  float n_=1.0/7.0; vec3 ns=n_*D.wyz-D.xzx;
+  vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;
+  return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}
+mat2 rot2(float a){float s=sin(a),c=cos(a);return mat2(c,-s,s,c);}
+void main(){
+  vec2 uv=(gl_FragCoord.xy/u_res)*2.0-1.0; uv*=1.04;
+  float r2=dot(uv,uv); float alpha=smoothstep(1.01,0.955,sqrt(r2));
+  if(alpha<=0.001){gl_FragColor=vec4(0.0);return;}
+  float z=sqrt(max(0.0,1.0-min(r2,1.0))); vec3 n=vec3(uv,z);
+  float t=u_time; vec3 p=n*0.78;
+  p.xz=rot2(t*0.45)*p.xz; p.yz=rot2(t*0.28)*p.yz;
+  vec3 warp=vec3(snoise(p*0.85+vec3(0.0,t*0.34,t*0.22)),snoise(p*0.85+vec3(3.1,-t*0.29,t*0.19)),snoise(p*0.85+vec3(-2.4,t*0.25,-t*0.31)));
+  vec3 wp=p+0.52*warp;
+  float wave1=snoise(wp*1.05+vec3(t*0.26,-t*0.18,0.0));
+  float wave2=sin(wp.x*2.6+wp.y*2.1+t*0.95)*cos(wp.z*2.2-wp.y*1.8-t*0.72);
+  vec3 b1=normalize(vec3(cos(t*0.78),sin(t*0.62)*0.85,0.65+0.25*sin(t*0.5)));
+  vec3 b2=normalize(vec3(sin(t*0.58+2.1),cos(t*0.74+1.2)*0.8,0.55+0.3*cos(t*0.43)));
+  float pool1=pow(max(0.0,dot(normalize(n+0.28*warp),b1)),2.8);
+  float pool2=pow(max(0.0,dot(normalize(n-0.25*warp),b2)),3.2);
+  float v=clamp(0.46+0.34*wave1+0.18*wave2+0.44*pool1+0.34*pool2,0.0,1.0);
+  vec3 col=mix(u_c0,u_c1,smoothstep(0.10,0.52,v));
+  col=mix(col,u_c2,smoothstep(0.44,0.78,v));
+  col=mix(col,u_c3,smoothstep(0.66,0.93,v)*0.96);
+  col*=mix(0.80,1.06,z);
+  col=mix(col,u_rim,pow(1.0-z,2.2)*0.78)+u_c3*pow(1.0-z,4.2)*0.32;
+  col+=vec3(1.0)*pow(max(0.0,dot(n,normalize(vec3(-0.32,0.52,0.79)))),10.0)*0.22;
+  gl_FragColor=vec4(col,alpha);
+}\`;
+
+export default function AiStatusPill({
+  text = '${state.label.replace(/'/g, "\\'")}',
+  size = '${state.size}',
+  theme = '${state.theme}',
+  speed = ${state.speed.toFixed(1)},
+  dark = ${state.dark},
+  className = ''
+}) {
+  const canvasRef = useRef(null);
+  const [fallback, setFallback] = useState(false);
+  const cfg = SIZES[size] || SIZES.md;
+  const pal = PALETTES[theme] || PALETTES.cobalt;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const gl = canvas.getContext('webgl', { alpha: true, antialias: true, powerPreference: 'high-performance' });
+    if (!gl) { setFallback(true); return; }
+
+    const makeShader = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    };
+    const vs = makeShader(gl.VERTEX_SHADER, VERT);
+    const fs = makeShader(gl.FRAGMENT_SHADER, FRAG);
+    if (!vs || !fs) { setFallback(true); return; }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+    const pos = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+
+    const uRes = gl.getUniformLocation(prog, 'u_res');
+    const uTime = gl.getUniformLocation(prog, 'u_time');
+    const uC0 = gl.getUniformLocation(prog, 'u_c0');
+    const uC1 = gl.getUniformLocation(prog, 'u_c1');
+    const uC2 = gl.getUniformLocation(prog, 'u_c2');
+    const uC3 = gl.getUniformLocation(prog, 'u_c3');
+    const uRim = gl.getUniformLocation(prog, 'u_rim');
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cfg.orb * dpr);
+    canvas.height = Math.round(cfg.orb * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+
+    let raf = 0, simTime = 0, prev = performance.now();
+    const render = (now) => {
+      const dt = Math.min(Math.max(now - prev, 0), 50) * 0.001;
+      prev = now; simTime += dt * speed;
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform1f(uTime, simTime);
+      gl.uniform3fv(uC0, pal.c0); gl.uniform3fv(uC1, pal.c1);
+      gl.uniform3fv(uC2, pal.c2); gl.uniform3fv(uC3, pal.c3);
+      gl.uniform3fv(uRim, pal.rim);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      raf = requestAnimationFrame(render);
+    };
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, [cfg.orb, pal, speed]);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={className}
+      style={{
+        position: 'relative', display: 'inline-flex', alignItems: 'center',
+        gap: cfg.gap, padding: \`\${cfg.py}px \${cfg.pr}px \${cfg.py}px \${cfg.pl}px\`,
+        borderRadius: cfg.radius, overflow: 'hidden', isolation: 'isolate',
+        background: dark
+          ? 'linear-gradient(105deg, rgba(18,36,68,0.94), rgba(15,23,42,0.98))'
+          : 'linear-gradient(105deg, rgba(232,244,255,0.96) 0%, rgba(246,250,255,0.98) 28%, #fff 65%)',
+        border: dark ? '1px solid rgba(148,163,184,0.18)' : '1px solid rgba(255,255,255,0.92)',
+        boxShadow: dark
+          ? '0 14px 36px -6px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.08)'
+          : '0 8px 24px -4px rgba(15,23,42,0.08), 0 18px 42px -12px rgba(37,99,235,0.14), inset 0 1px 0 #fff'
+      }}
+    >
+      <div style={{
+        position: 'absolute', left: -18, top: '50%', width: 150, height: 150,
+        transform: 'translateY(-50%)', pointerEvents: 'none', zIndex: 0,
+        background: \`radial-gradient(circle, \${pal.bleed} 0%, transparent 74%)\`
+      }} />
+      <div style={{
+        position: 'relative', zIndex: 1, width: cfg.orb, height: cfg.orb,
+        flexShrink: 0, filter: \`drop-shadow(0 4px 12px \${pal.shadow})\`
+      }}>
+        {!fallback ? (
+          <canvas ref={canvasRef} style={{ width: '100%', height: '100%', borderRadius: '9999px', display: 'block' }} />
+        ) : (
+          <div style={{ width: '100%', height: '100%', borderRadius: '9999px', background: 'radial-gradient(circle at 35% 35%, #38bdf8, #1d4ed8 70%)' }} />
+        )}
+      </div>
+      <span style={{
+        position: 'relative', zIndex: 1, fontSize: cfg.font, fontWeight: 500,
+        letterSpacing: '-0.02em', color: dark ? '#f1f5f9' : '#1e293b', whiteSpace: 'nowrap'
+      }}>
+        {text}
+      </span>
+    </div>
+  );
+}`;
+      }
+
+      function getUsageCode() {
+        return `// Ví dụ tích hợp trong PrimaryExamStudioPage.jsx (AI Quiz Studio Pro)
+import AiStatusPill from './components/AiStatusPill';
+
+export function ExamGeneratorOverlay({ isGenerating, currentStep }) {
+  if (!isGenerating) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 backdrop-blur-xs">
+      <AiStatusPill
+        text={currentStep || 'Đang tạo ma trận đề thi...'}
+        size="${state.size}"
+        theme="${state.theme}"
+        speed={${state.speed.toFixed(1)}}
+        dark={${state.dark}}
+      />
+    </div>
+  );
+}
+
+// Lưu ý hiệu năng (Zero-Lag Guarantee):
+// 1. Quả cầu chạy 100% trên GPU qua WebGL Fragment Shader (0% tải CPU main-thread).
+// 2. Delta-time được giới hạn <= 50ms để không bao giờ bị giật/nhảy hình khi chuyển tab.
+// 3. Khi đổi chữ 'text' giữa các bước tạo đề, component KHÔNG re-mount canvas nên hiệu ứng
+//    xoáy lỏng chạy xuyên suốt liên tục không bị khựng.`;
+      }
+
+      function renderCodePreview() {
+        codeDisplay.textContent = state.codeTab === 'react' ? getReactComponentCode() : getUsageCode();
+      }
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.remove('opacity-0', 'translate-y-2');
+        toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => {
+          toast.classList.add('opacity-0', 'translate-y-2');
+          toast.classList.remove('opacity-100', 'translate-y-0');
+        }, 2000);
+      }
+
+      function copyText(text, successMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            () => showToast(successMsg),
+            () => fallbackCopy(text, successMsg)
+          );
+        } else {
+          fallbackCopy(text, successMsg);
+        }
+      }
+
+      function fallbackCopy(text, successMsg) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast(successMsg);
+        } catch (e) {
+          showToast('Không thể sao chép tự động, vui lòng bôi đen mã nguồn.');
+        }
+        document.body.removeChild(ta);
+      }
+
+      // ===== EVENT LISTENERS =====
+      labelInput.addEventListener('input', (e) => {
+        stopCycle();
+        state.label = e.target.value;
+        orbLabel.textContent = state.label || 'Applying changes...';
+        applyUI();
+      });
+
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stopCycle();
+          setLabelSmooth(btn.dataset.preset);
+        });
+      });
+
+      engineWebglBtn.addEventListener('click', () => {
+        state.engine = 'webgl';
+        applyUI();
+      });
+
+      engineCssBtn.addEventListener('click', () => {
+        state.engine = 'css';
+        applyUI();
+      });
+
+      document.querySelectorAll('.size-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.size = btn.dataset.size;
+          applyUI();
+          syncCanvasResolution();
+        });
+      });
+
+      document.querySelectorAll('.theme-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.theme = btn.dataset.theme;
+          applyUI();
+        });
+      });
+
+      speedSlider.addEventListener('input', (e) => {
+        state.speed = parseFloat(e.target.value);
+        applyUI();
+      });
+
+      shimmerToggle.addEventListener('change', (e) => {
+        state.shimmer = e.target.checked;
+        applyUI();
+      });
+
+      surfaceToggleBtn.addEventListener('click', () => {
+        state.dark = !state.dark;
+        applyUI();
+      });
+
+      cycleStepsBtn.addEventListener('click', toggleCycle);
+
+      resetBtn.addEventListener('click', () => {
+        stopCycle();
+        state.label = 'Applying changes...';
+        state.engine = 'webgl';
+        state.size = 'md';
+        state.theme = 'cobalt';
+        state.speed = 1.0;
+        state.dark = false;
+        state.shimmer = false;
+        labelInput.value = state.label;
+        orbLabel.textContent = state.label;
+        speedSlider.value = '1.0';
+        applyUI();
+      });
+
+      tabReactBtn.addEventListener('click', () => {
+        state.codeTab = 'react';
+        tabReactBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white transition';
+        tabUsageBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 transition';
+        renderCodePreview();
+      });
+
+      tabUsageBtn.addEventListener('click', () => {
+        state.codeTab = 'usage';
+        tabUsageBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white transition';
+        tabReactBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 transition';
+        renderCodePreview();
+      });
+
+      copyCodeBtn.addEventListener('click', () => {
+        const text = state.codeTab === 'react' ? getReactComponentCode() : getUsageCode();
+        copyText(text, state.codeTab === 'react' ? 'Đã sao chép AiStatusPill.jsx!' : 'Đã sao chép ví dụ tích hợp!');
+      });
+
+      copyQuickBtn.addEventListener('click', () => {
+        copyText(getReactComponentCode(), 'Đã sao chép component AiStatusPill.jsx!');
+      });
+
+      // ===== BOOT =====
+      webglReady = initWebGL();
+      if (!webglReady) {
+        state.engine = 'css';
+      }
+      applyUI();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

@@ -17,7 +17,7 @@ const {
   PageOrientation
 } = require('docx');
 const JSZip = require('jszip');
-const { buildRichDocxRuns } = require('./formulaToOmml');
+const { buildRichDocxRuns, patchDocxMathSettings } = require('./formulaToOmml');
 const { renderDiagramPngBuffer } = require('./diagramRenderer');
 
 /**
@@ -782,7 +782,8 @@ async function buildSingleExamDocxBuffer(exam, meta, { includeAnswers = true, in
   }
 
   const doc = new Document({ sections });
-  return Packer.toBuffer(doc);
+  const rawBuf = await Packer.toBuffer(doc);
+  return patchDocxMathSettings(rawBuf);
 }
 
 /**

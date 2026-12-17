@@ -76,9 +76,14 @@ function readImageDimensions(buf) {
 
 /**
  * Cắt chính xác vùng hình ảnh theo tọa độ chuẩn hóa box_2d = [ymin, xmin, ymax, xmax] (thang 0..1000)
- * Giữ nguyên 100% điểm ảnh nguyên mẫu đề gốc (thêm padding 1.5% để không cắt mất nhãn trục x, y, O).
+ * Hỗ trợ tùy chỉnh paddingPct và maxWidth (dùng cả cho zoom-in Vision inspection lẫn ảnh đối chiếu gốc).
  */
-function cropImageRegionToDataUri(filePath, mimeType, box2d, { paddingPct = 15 } = {}) {
+function cropImageRegionToDataUri(
+  filePath,
+  mimeType,
+  box2d,
+  { paddingPct = 18, maxWidth = 960 } = {}
+) {
   if (!filePath || !Array.isArray(box2d) || box2d.length !== 4) return null;
   const nums = box2d.map(Number);
   if (nums.some((n) => !Number.isFinite(n))) return null;
@@ -86,7 +91,7 @@ function cropImageRegionToDataUri(filePath, mimeType, box2d, { paddingPct = 15 }
   let [ymin, xmin, ymax, xmax] = nums;
   if (ymax <= ymin || xmax <= xmin) return null;
 
-  // Thêm padding an toàn (15/1000 = 1.5%) tránh cắt sát chữ/mũi tên trục
+  // Thêm padding an toàn tránh cắt sát chữ/mũi tên trục/dấu trừ
   ymin = Math.max(0, ymin - paddingPct);
   xmin = Math.max(0, xmin - paddingPct);
   ymax = Math.min(1000, ymax + paddingPct);
@@ -111,23 +116,34 @@ function cropImageRegionToDataUri(filePath, mimeType, box2d, { paddingPct = 15 }
     <image href="data:${safeMime};base64,${base64}" x="0" y="0" width="${dims.width}" height="${dims.height}"/>
   </svg>`;
 
-  // Giữ độ phân giải tối đa 900px chiều rộng để ảnh sắc nét khi in A4 mà payload vẫn gọn
-  const outWidth = Math.min(900, Math.max(safeW, Math.round(safeW * 1.2)));
+  // Giữ độ phân giải cao (tối đa maxWidth) để AI Vision đọc rõ từng con số nhỏ -1, 1, 3
+  const outWidth = Math.min(maxWidth, Math.max(420, Math.round(safeW * 1.35)));
   const resvg = new Resvg(svgWrapper, {
     fitTo: { mode: 'width', value: outWidth },
     background: '#ffffff'
   });
   const rendered = resvg.render();
   const pngBuf = rendered.asPng();
+  const pngBase64 = pngBuf.toString('base64');
 
   return {
-    dataUri: `data:image/png;base64,${pngBuf.toString('base64')}`,
+    dataUri: `data:image/png;base64,${pngBase64}`,
+    base64: pngBase64,
+    mimeType: 'image/png',
     width: rendered.width,
     height: rendered.height
   };
 }
 
+function dataUriToInlineImage(dataUri) {
+  const s = String(dataUri || '');
+  const m = s.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+  if (!m) return null;
+  return { mimeType: m[1], base64: m[2] };
+}
+
 module.exports = {
   readImageDimensions,
-  cropImageRegionToDataUri
+  cropImageRegionToDataUri,
+  dataUriToInlineImage
 };

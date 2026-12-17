@@ -124,7 +124,11 @@ export default function WalletTopupModal({
       const res = await api.post('/api/billing/orders', {
         amountVnd: amt,
         purpose: shortfallInfo ? 'exam_pack' : 'topup',
-        metadata: shortfallInfo ? { examCount: shortfallInfo.examCount } : {}
+        metadata: shortfallInfo
+          ? shortfallInfo.pageCount
+            ? { pageCount: shortfallInfo.pageCount }
+            : { examCount: shortfallInfo.examCount }
+          : {}
       });
       setOrder(res.order);
       setWalletBalance(Number(res.walletBalance) || 0);
@@ -215,11 +219,15 @@ export default function WalletTopupModal({
               {shortfallInfo && (
                 <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
                   <div className="font-extrabold">
-                    Tạo bộ {shortfallInfo.examCount} đề cần {shortfallInfo.requiredAmount.toLocaleString('vi-VN')}đ
+                    {shortfallInfo.label
+                      ? `${shortfallInfo.label} cần ${Number(shortfallInfo.requiredAmount || 0).toLocaleString('vi-VN')}đ`
+                      : shortfallInfo.pageCount
+                        ? `Xử lý ${shortfallInfo.pageCount} trang ảnh cần ${Number(shortfallInfo.requiredAmount || 0).toLocaleString('vi-VN')}đ`
+                        : `Tạo bộ ${shortfallInfo.examCount} đề cần ${Number(shortfallInfo.requiredAmount || 0).toLocaleString('vi-VN')}đ`}
                   </div>
                   <div>
                     Số dư hiện tại: <strong>{walletBalance.toLocaleString('vi-VN')}đ</strong> — cần nạp thêm tối thiểu{' '}
-                    <strong className="text-amber-800">{shortfallInfo.shortfall.toLocaleString('vi-VN')}đ</strong>.
+                    <strong className="text-amber-800">{Number(shortfallInfo.shortfall || 0).toLocaleString('vi-VN')}đ</strong>.
                     (Nếu AI lỗi sẽ tự hoàn 100% về ví!)
                   </div>
                 </div>
@@ -227,7 +235,7 @@ export default function WalletTopupModal({
 
               <div className="space-y-2">
                 <div className="text-xs font-black uppercase tracking-wider text-slate-500">
-                  Chọn mức nạp nhanh (5.000đ / bộ đề)
+                  Chọn mức nạp nhanh (5.000đ / bộ đề hoặc 1–5 trang ảnh)
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {QUICK_AMOUNTS.map((item) => (

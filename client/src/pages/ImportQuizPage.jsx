@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FileUp,
   FileCheck2,
@@ -12,11 +12,12 @@ import {
   Download,
   X,
   Image as ImageIcon,
-  Loader2
+  Wallet
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
 import ExamErrorModal from '../components/ExamErrorModal';
 import WalletTopupModal from '../components/WalletTopupModal';
+import AiBrainLoader from '../components/primary/AiBrainLoader';
 import ImagePagePreparer, { materializeRotatedImageFile } from '../components/ImagePagePreparer';
 import ImageExamReviewSheet from '../components/ImageExamReviewSheet';
 import { api, getCsrfToken } from '../lib/api';
@@ -28,19 +29,45 @@ import {
 import { shouldUseChunkedUpload, uploadFileInChunks } from '../lib/chunkedUpload';
 import { buildPopupErrorPayload, isSystemBusyError, isWalletError } from '../lib/errorHelper';
 
+const IMAGE_BASE_PAGES_INCLUDED = 5;
+const IMAGE_BASE_PRICE_VND = 5000;
+const IMAGE_EXTRA_PAGE_PRICE_VND = 1000;
+
+function estimateImagePagesBilling(pageCount, freeTrialsRemaining) {
+  const count = Math.max(0, Number(pageCount) || 0);
+  if (count === 0) return { cost: 0, isFreeTrial: false };
+  if (count <= IMAGE_BASE_PAGES_INCLUDED && freeTrialsRemaining > 0) {
+    return { cost: 0, isFreeTrial: true };
+  }
+  const extraPages = Math.max(0, count - IMAGE_BASE_PAGES_INCLUDED);
+  return {
+    cost: IMAGE_BASE_PRICE_VND + extraPages * IMAGE_EXTRA_PAGE_PRICE_VND,
+    isFreeTrial: false
+  };
+}
+
 export default function ImportQuizPage() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('import'); // 'import' | 'image_exam' | 'shuffle'
+  const [searchParams] = useSearchParams();
+  const initialTab = ['import', 'image_exam', 'shuffle'].includes(searchParams.get('tab'))
+    ? searchParams.get('tab')
+    : 'import';
+  const [activeTab, setActiveTab] = useState(initialTab); // 'import' | 'image_exam' | 'shuffle'
 
   // ==================== TAB 2: DIGITIZE IMAGE EXAM -> WEB & DOCX ====================
   const imgAnswerInputRef = useRef(null);
+  const imageParseAbortRef = useRef(null);
   const [examImagePages, setExamImagePages] = useState([]);
   const [imgExamTitle, setImgExamTitle] = useState('');
   const [imgAnswerFiles, setImgAnswerFiles] = useState([]);
   const [imgAnswerKeyText, setImgAnswerKeyText] = useState('');
   const [parsingImageExam, setParsingImageExam] = useState(false);
   const [digitizedAst, setDigitizedAst] = useState(null);
-  const [savingImageQuiz, setSavingImageQuiz] = useState(false);
+  const [savingImageDocx, setSavingImageDocx] = useState(false);
+  const [savedImageFileMeta, setSavedImageFileMeta] = useState(null);
+  const [freeTrialsRemaining, setFreeTrialsRemaining] = useState(0);
+  const [walletShortfall, setWalletShortfall] = useState(null);
+  const [imageBillingNotice, setImageBillingNotice] = useState('');
 
   // ==================== TAB 1: IMPORT INTO APP ====================
   const quizInputRef = useRef(null);
@@ -76,14 +103,44 @@ export default function ImportQuizPage() {
 
   const [error, setError] = useState('');
 
+  const loadBillingInfo = async () => {
+    try {
+      const data = await api.get('/api/billing/me');
+      if (data?.freeTrials && typeof data.freeTrials.remaining === 'number') {
+        setFreeTrialsRemaining(data.freeTrials.remaining);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadBillingInfo();
+    const onWalletUpdated = () => loadBillingInfo();
+    window.addEventListener('wallet:updated', onWalletUpdated);
+    return () => window.removeEventListener('wallet:updated', onWalletUpdated);
+  }, []);
+
+  const handleCancelImageParse = () => {
+    if (imageParseAbortRef.current) {
+      imageParseAbortRef.current.abort();
+      imageParseAbortRef.current = null;
+    }
+    setParsingImageExam(false);
+    setError('Đã hủy tiến trình số hóa ảnh đề thi.');
+  };
+
   const handleParseImageExam = async (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     setError('');
+    setImageBillingNotice('');
     if (examImagePages.length === 0) {
       setError('Vui lòng chọn ít nhất 1 ảnh chụp đề thi (.jpg, .jpeg, .png, .webp).');
       return;
     }
 
+    const controller = new AbortController();
+    imageParseAbortRef.current = controller;
     setParsingImageExam(true);
     try {
       const formData = new FormData();
@@ -102,34 +159,73 @@ export default function ImportQuizPage() {
         method: 'POST',
         credentials: 'include',
         headers: { 'X-CSRF-Token': getCsrfToken() },
-        body: formData
+        body: formData,
+        signal: controller.signal
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Không thể số hóa ảnh đề thi lúc này.');
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 402 || data.code === 'INSUFFICIENT_BALANCE') {
+        const pageCount = data.pageCount || examImagePages.length;
+        setWalletShortfall({
+          label: `Số hóa đề thi từ ${pageCount} trang ảnh`,
+          pageCount,
+          requiredAmount: Number(data.requiredAmount) || estimateImagePagesBilling(pageCount, 0).cost,
+          currentBalance: Number(data.currentBalance) || 0,
+          shortfall: Number(data.shortfall) || Number(data.requiredAmount) || 5000
+        });
+        setWalletModalOpen(true);
+        setError(data.error || 'Số dư ví không đủ để số hóa số trang ảnh này. Vui lòng nạp thêm vào ví.');
+        return;
+      }
+
+      if (!res.ok) {
+        window.dispatchEvent(new Event('wallet:updated'));
+        throw new Error(data.error || 'Không thể số hóa ảnh đề thi lúc này.');
+      }
 
       setDigitizedAst(data.ast);
+      setSavedImageFileMeta(null);
+      if (data.freeTrials && typeof data.freeTrials.remaining === 'number') {
+        setFreeTrialsRemaining(data.freeTrials.remaining);
+      }
+      if (data.usedFreeTrial) {
+        setImageBillingNotice(
+          `Đã dùng 1 lượt miễn phí (còn ${data.freeTrials?.remaining ?? Math.max(0, freeTrialsRemaining - 1)}/3 lượt dùng thử cho gói 1–5 trang).`
+        );
+      } else if (Number(data.chargedAmount) > 0) {
+        setImageBillingNotice(
+          `Đã thanh toán ${Number(data.chargedAmount).toLocaleString('vi-VN')}đ từ ví cho ${examImagePages.length} trang ảnh (đối chiếu đáp án miễn phí).`
+        );
+      }
+      window.dispatchEvent(new Event('wallet:updated'));
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       setError(err.message || 'Lỗi khi số hóa ảnh chụp đề thi.');
     } finally {
+      if (imageParseAbortRef.current === controller) {
+        imageParseAbortRef.current = null;
+      }
       setParsingImageExam(false);
     }
   };
 
-  const handleSaveDigitizedQuiz = async () => {
-    if (!digitizedAst) return;
-    setSavingImageQuiz(true);
+  const handleSaveDigitizedDocx = async ({ includeAnswers = true } = {}) => {
+    if (!digitizedAst) return false;
+    setSavingImageDocx(true);
     setError('');
     try {
-      const data = await api.post('/api/image-exams/save-quiz', {
+      const data = await api.post('/api/image-exams/save-docx', {
         ast: digitizedAst,
         title: digitizedAst.title,
-        roomTheme
+        includeAnswers
       });
-      navigate(`/quizzes/${data.quiz.id}/edit`);
+      setSavedImageFileMeta(data.file || null);
+      return true;
     } catch (err) {
-      setError(err.message || 'Không thể lưu đề thi vào thư viện App.');
+      setError(err.message || 'Không thể lưu file .docx vào Thư viện của tôi.');
+      return false;
     } finally {
-      setSavingImageQuiz(false);
+      setSavingImageDocx(false);
     }
   };
 
@@ -301,6 +397,7 @@ export default function ImportQuizPage() {
 
   const safeCount = Math.min(30, Math.max(1, Number(variantCount) || 1));
   const safeStart = Math.max(1, Number(startCode) || 101);
+  const imageExamPricing = estimateImagePagesBilling(examImagePages.length, freeTrialsRemaining);
 
   return (
     <AppShell className="flex flex-col">
@@ -812,26 +909,53 @@ export default function ImportQuizPage() {
 
         {/* ==================== TAB 2: DIGITIZE IMAGE EXAM -> WEB & DOCX ==================== */}
         {activeTab === 'image_exam' && (
-          digitizedAst ? (
-            <ImageExamReviewSheet
-              ast={digitizedAst}
-              onChangeAst={setDigitizedAst}
-              onSaveToLibrary={handleSaveDigitizedQuiz}
-              savingQuiz={savingImageQuiz}
-              onBack={() => setDigitizedAst(null)}
+          parsingImageExam ? (
+            <AiBrainLoader
+              mode="image_exam_parse"
+              onCancel={handleCancelImageParse}
             />
+          ) : digitizedAst ? (
+            <div className="space-y-3">
+              {imageBillingNotice && (
+                <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-xs font-bold text-teal-800 flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-[#008080] shrink-0" />
+                  <span>{imageBillingNotice}</span>
+                </div>
+              )}
+              <ImageExamReviewSheet
+                ast={digitizedAst}
+                onChangeAst={setDigitizedAst}
+                onSaveDocxToApp={handleSaveDigitizedDocx}
+                savingDocx={savingImageDocx}
+                savedFileMeta={savedImageFileMeta}
+                onBack={() => {
+                  setDigitizedAst(null);
+                  setSavedImageFileMeta(null);
+                  setImageBillingNotice('');
+                }}
+              />
+            </div>
           ) : (
             <form
               onSubmit={handleParseImageExam}
               className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6"
             >
-              <div className="rounded-2xl bg-sky-50 border border-sky-200 p-4 text-xs sm:text-sm text-sky-900 space-y-1">
+              <div className="rounded-2xl bg-sky-50 border border-sky-200 p-4 text-xs sm:text-sm text-sky-900 space-y-2">
                 <div className="font-extrabold">
                   Số hóa Đề thi từ ảnh chụp giữ nguyên bố cục (Web App + .docx Word OMML &amp; SVG vector)
                 </div>
                 <p className="text-xs text-sky-800">
-                  Hỗ trợ tối đa <strong>100 trang ảnh</strong> (.jpg, .jpeg, .png, .webp). AI giữ nguyên Header 2 cột, chia 1–2 cột, lưới đáp án, công thức LaTeX/OMML, bảng biểu và tự dựng lại hình vẽ/đồ thị bằng SVG vector sắc nét. Nếu ảnh là đề trắng, AI sẽ tự giải gợi ý; bạn cũng có thể tải kèm file đáp án ở đây hoặc ở bước xác nhận sau.
+                  Hỗ trợ tối đa <strong>100 trang ảnh</strong> (.jpg, .jpeg, .png, .webp). AI giữ nguyên Header 2 cột, chia 1–2 cột, lưới đáp án, công thức LaTeX/OMML, bảng biểu và tự phóng to đọc cận cảnh để <strong>dựng lại đồ thị, Bảng biến thiên bằng SVG vector chuẩn SGK đen-trắng</strong> (kèm đối chiếu trực quan với ảnh gốc &amp; công cụ chỉnh sửa tức thời). Nếu ảnh là đề trắng, AI sẽ tự giải gợi ý; bạn cũng có thể tải kèm file đáp án ở đây hoặc ở bước xác nhận sau.
                 </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-bold text-teal-900">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-sky-200">
+                    <Wallet className="w-3.5 h-3.5 text-[#008080]" />
+                    Biểu phí: 1–5 trang = 5.000đ{freeTrialsRemaining > 0 ? ` (còn ${freeTrialsRemaining}/3 lượt miễn phí)` : ''} · Từ trang 6: +1.000đ/trang
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-100/80 text-emerald-800">
+                    Đối chiếu đáp án: Miễn phí · Hoàn 100% nếu AI lỗi
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -873,7 +997,7 @@ export default function ImportQuizPage() {
                     2
                   </span>
                   <h2 className="font-extrabold text-emerald-950 text-sm">
-                    Upload đáp án của bộ đề (tùy chọn — hỗ trợ Word, TXT, PDF, Excel, JPG, PNG, WEBP)
+                    Upload đáp án của bộ đề (tùy chọn, miễn phí — hỗ trợ Word, TXT, PDF, Excel, JPG, PNG, WEBP)
                   </h2>
                 </div>
                 <p className="text-xs text-emerald-800">
@@ -911,18 +1035,18 @@ export default function ImportQuizPage() {
               <button
                 type="submit"
                 disabled={parsingImageExam || examImagePages.length === 0}
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#0F2429] to-[#008080] hover:opacity-95 text-white font-extrabold text-sm shadow-md inline-flex flex-wrap items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
               >
-                {parsingImageExam ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    AI đang số hóa {examImagePages.length} trang đề thi &amp; dựng bố cục...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-5 h-5 text-[#EF8823]" />
-                    Số hóa {examImagePages.length || ''} trang ảnh đề thi → Xem trước &amp; Xác nhận
-                  </>
+                <Sparkles className="w-5 h-5 text-[#EF8823]" />
+                <span>
+                  Số hóa {examImagePages.length || ''} trang ảnh đề thi → Xem trước &amp; Xác nhận
+                </span>
+                {examImagePages.length > 0 && (
+                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-black text-[#FDE047]">
+                    {imageExamPricing.isFreeTrial
+                      ? `Miễn phí (${freeTrialsRemaining}/3)`
+                      : `${imageExamPricing.cost.toLocaleString('vi-VN')}đ`}
+                  </span>
                 )}
               </button>
             </form>
@@ -931,10 +1055,16 @@ export default function ImportQuizPage() {
       </main>
       <WalletTopupModal
         open={walletModalOpen}
-        onClose={() => setWalletModalOpen(false)}
+        shortfallInfo={walletShortfall}
+        onClose={() => {
+          setWalletModalOpen(false);
+          setWalletShortfall(null);
+        }}
         onPaidSuccess={() => {
           window.dispatchEvent(new Event('wallet:updated'));
+          loadBillingInfo();
           setWalletModalOpen(false);
+          setWalletShortfall(null);
         }}
       />
 

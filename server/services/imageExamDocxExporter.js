@@ -12,7 +12,7 @@ const {
   ImageRun,
   PageBreak
 } = require('docx');
-const { buildRichDocxRuns } = require('../secondary/formulaToOmml');
+const { buildRichDocxRuns, patchDocxMathSettings } = require('../secondary/formulaToOmml');
 const { svgToPngBuffer } = require('../primary/svgToPngConverter');
 const { sanitizeSvgString } = require('./imageVisionService');
 
@@ -44,11 +44,49 @@ function mapAlignment(align) {
 
 function buildFigureParagraphs(fig, { maxWidthPx = 420, align = 'center', font, size, hideCaption = true }) {
   const out = [];
+  const cleanSvg = sanitizeSvgString(fig?.svg);
+  const preferCrop = fig?.renderMode === 'crop' || !cleanSvg;
 
-  // Ưu tiên ảnh crop trực tiếp từ đề gốc (croppedImageDataUri: data:image/png;base64,...)
-  if (fig?.croppedImageDataUri && String(fig.croppedImageDataUri).startsWith('data:image/')) {
+  // Khi renderMode === 'svg' (mặc định): ưu tiên tuyệt đối vector SVG dựng sắc nét chuẩn SGK đen-trắng 300 DPI!
+  if (!preferCrop && cleanSvg) {
     try {
-      const base64Part = String(fig.croppedImageDataUri).split(',')[1] || '';
+      const png = svgToPngBuffer(cleanSvg, maxWidthPx);
+      const ratio = png.width > 0 ? png.height / png.width : 0.6;
+      const finalW = Math.min(maxWidthPx, Math.max(160, png.width));
+      const finalH = Math.round(finalW * ratio);
+      out.push(
+        new Paragraph({
+          alignment: mapAlignment(align),
+          spacing: { before: 40, after: 60 },
+          children: [
+            new ImageRun({
+              data: png.buffer,
+              transformation: { width: finalW, height: finalH },
+              type: 'png'
+            })
+          ]
+        })
+      );
+      if (!hideCaption && fig?.caption) {
+        out.push(
+          new Paragraph({
+            alignment: mapAlignment(align),
+            spacing: { after: 80 },
+            children: buildRichDocxRuns(fig.caption, { font, size: Math.max(20, size - 2), italics: true })
+          })
+        );
+      }
+      return out;
+    } catch {
+      // fallback to crop if SVG fails to rasterize
+    }
+  }
+
+  // Dùng ảnh gốc khi người dùng chủ động bật chế độ ảnh gốc hoặc hình phức tạp không dựng SVG
+  const cropUri = fig?.croppedImageDataUri || fig?.originalCropDataUri || '';
+  if (cropUri && String(cropUri).startsWith('data:image/')) {
+    try {
+      const base64Part = String(cropUri).split(',')[1] || '';
       const imgBuf = Buffer.from(base64Part, 'base64');
       const origW = Number(fig.width) || maxWidthPx;
       const origH = Number(fig.height) || Math.round(maxWidthPx * 0.72);
@@ -70,43 +108,10 @@ function buildFigureParagraphs(fig, { maxWidthPx = 420, align = 'center', font, 
       );
       return out;
     } catch {
-      // fallback to SVG if data URI malformed
+      // ignore malformed data URI
     }
   }
 
-  const cleanSvg = sanitizeSvgString(fig?.svg);
-  if (cleanSvg) {
-    try {
-      const png = svgToPngBuffer(cleanSvg, maxWidthPx);
-      const ratio = png.width > 0 ? png.height / png.width : 0.6;
-      const finalW = Math.min(maxWidthPx, Math.max(160, png.width));
-      const finalH = Math.round(finalW * ratio);
-      out.push(
-        new Paragraph({
-          alignment: mapAlignment(align),
-          spacing: { before: 60, after: 60 },
-          children: [
-            new ImageRun({
-              data: png.buffer,
-              transformation: { width: finalW, height: finalH },
-              type: 'png'
-            })
-          ]
-        })
-      );
-    } catch {
-      // ignore invalid SVG rendering error
-    }
-  }
-  if (!hideCaption && fig?.caption) {
-    out.push(
-      new Paragraph({
-        alignment: mapAlignment(align),
-        spacing: { after: 80 },
-        children: buildRichDocxRuns(fig.caption, { font, size: Math.max(20, size - 2), italics: true })
-      })
-    );
-  }
   return out;
 }
 
@@ -488,8 +493,8 @@ async function exportImageExamAstToDocx(ast, { includeAnswers = true } = {}) {
       );
     } else if (block.type === 'question') {
       const inlineFigs = Array.isArray(block.inlineFigures) ? block.inlineFigures : [];
-      const bbtFigs = inlineFigs.filter((f) => f.isVariationTable);
-      const sideFigs = inlineFigs.filter((f) => !f.isVariationTable);
+      const bbtFigs = inlineFigs.filter((f) => f.isVariationTable || f.figureKind === 'variation_table');
+      const sideFigs = inlineFigs.filter((f) => !f.isVariationTable && f.figureKind !== 'variation_table');
 
       const stemPara = new Paragraph({
         keepNext: true,
@@ -546,7 +551,7 @@ async function exportImageExamAstToDocx(ast, { includeAnswers = true } = {}) {
         for (const fig of [...bbtFigs, ...sideFigs]) {
           bodyChildren.push(
             ...buildFigureParagraphs(fig, {
-              maxWidthPx: fig.isVariationTable ? 440 : Math.round(maxImgWidthPx * 0.75),
+              maxWidthPx: fig.isVariationTable || fig.figureKind === 'variation_table' ? 440 : Math.round(maxImgWidthPx * 0.75),
               align: 'center',
               font,
               size,
@@ -641,8 +646,8 @@ async function exportImageExamAstToDocx(ast, { includeAnswers = true } = {}) {
   }
 
   const doc = new Document({ sections });
-  const buffer = await Packer.toBuffer(doc);
-  return buffer;
+  const rawBuffer = await Packer.toBuffer(doc);
+  return patchDocxMathSettings(rawBuffer);
 }
 
 module.exports = {

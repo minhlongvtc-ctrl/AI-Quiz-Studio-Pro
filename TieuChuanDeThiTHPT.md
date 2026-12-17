@@ -160,7 +160,7 @@ Bộ tài liệu chuẩn gồm 3 hợp phần tách biệt về khổ giấy, b�
 
 ## 5. QUY CHUẨN KỸ THUẬT HIỂN THỊ CÔNG THỨC, KÝ HIỆU VECTƠ & BẢNG BIẾN THIÊN (BẮT BUỘC TUÂN THỦ)
 
-Để loại bỏ hoàn toàn các lỗi hiển thị khi render trên Web UI (KaTeX/MathJax), xuất file Word (`.docx`) và biên dịch PDF (`.tex` / HTML-to-PDF), hệ thống phải tuân thủ nghiêm ngặt 5 quy tắc sau:
+Để loại bỏ các lỗi hiển thị khi render trên Web UI (KaTeX/MathJax), xuất file Word (`.docx`) và biên dịch PDF (`.tex` / HTML-to-PDF), hệ thống phải tuân thủ nghiêm ngặt 5 quy tắc sau:
 
 ### 5.1. Quy chuẩn Ký hiệu Vectơ (Sửa lỗi mũi tên nằm dưới đáy chữ)
 - **TUYỆT ĐỐI CẤM** dùng `\underrightarrow{...}`, `\underline{...}`, hoặc các macro tự định nghĩa kiểu `\vt{...}` đặt mũi tên bên dưới ký tự.
@@ -172,12 +172,26 @@ Bộ tài liệu chuẩn gồm 3 hợp phần tách biệt về khổ giấy, b�
     - Ví dụ đúng: `\vec{a}`, `\vec{b}`, `\vec{u}`, `\vec{v}`, `\vec{i}`, `\vec{j}`, `\vec{k}`, `\vec{0}`, `\vec{F}_1`.
 - *Lưu ý khi xuất ra Word (`.docx`)*: Chuyển đổi trực tiếp chuỗi LaTeX chuẩn (`\overrightarrow{AB}`, `\vec{u}`) sang **OMML (Office Math Markup Language)** bằng `latex2mathml` + `mml2omml.xsl` (hoặc `pandoc`). Không thay thế bằng ký tự Unicode ghép lỗi hoặc gạch chân.
 
-### 5.2. Quy chuẩn Cỡ chữ & Tỉ lệ Công thức Toán (Sửa lỗi công thức quá nhỏ)
-- **Thống nhất cỡ chữ**: Văn bản tiếng Việt sử dụng font có chân chuẩn in ấn (`Times New Roman` / `Liberation Serif` / `Computer Modern`) cỡ **`12pt`** (`16px` trên màn hình), giãn dòng `1.35`.
-- **Tỉ lệ công thức toán**:
-  - Công thức toán phải có chiều cao chữ cái thường (`x-height`) tương đương **100%–110%** chữ văn bản (`12pt` – `13pt` trong Word/PDF; `.katex, .MathJax { font-size: 1.1em !important; }` trên Web UI).
-  - **Phân số trong dòng văn bản (Inline Fractions)**: Bắt buộc dùng `\dfrac{tu}{mau}` (hoặc bật `\everymath{\displaystyle}`) đối với các hàm phân thức và phân số chứa biểu thức đại số (ví dụ: `y = \dfrac{2x - 1}{x + 3}`, `x = \dfrac{1}{2}`) để tử số và mẫu số không bị thu nhỏ li ti.
-  - **Dấu ngoặc tự co giãn**: Luôn dùng `\left( ... \right)`, `\left[ ... \right]` khi bên trong có phân số hoặc lũy thừa cao.
+### 5.2. Quy chuẩn Cỡ chữ & Tỉ lệ Công thức Toán (Đồng bộ với cỡ chữ đề thi)
+- **Font & cỡ chữ nền của đề thi**: Văn bản tiếng Việt dùng font có chân chuẩn in ấn (`Times New Roman` / `Liberation Serif`) cỡ **`12pt`** (`16px` trên Web), giãn dòng `1.35`.
+- **Đồng bộ kích thước công thức toán (Bắt buộc trên mọi định dạng xuất)**:
+  - **Trên Web UI & HTML-to-PDF (KaTeX / MathJax)**:
+    - Ép hệ số phóng đại công thức lên **`1.2em`** (`19.2px`) để chiều cao thân chữ (*x-height*) khớp với `Times New Roman 12pt`:
+      ```css
+      .katex, .MathJax, mjx-container {
+        font-size: 1.2em !important;
+        line-height: 1.4 !important;
+      }
+      ```
+    - Bật chế độ hiển thị đầy đủ kích thước cho mọi công thức nằm trong dòng văn bản (tránh thu nhỏ phân số, tích phân, giới hạn, tổng sigma): cấu hình macro tự động chèn `\displaystyle` ở đầu mọi biểu thức inline hoặc chuyển đổi toàn bộ `\frac{...}{...}` thành `\dfrac{...}{...}` trước khi render.
+  - **Khi xuất file Word (`.docx` – OMML)**:
+    - Mọi khối công thức `<m:oMath>` và `<m:oMathPara>` bắt buộc gắn kèm thẻ định dạng font chữ `Cambria Math` cỡ **`12pt`** (`<w:sz w:val="24"/><w:szCs w:val="24"/>`) ngay trong `<w:rPr>` của từng `<m:r>` để Word không tự hạ cỡ chữ về `10pt`/`11pt`.
+    - Toàn bộ phân số trong dòng văn bản phải chuyển sang dạng phân số đầy đủ (`\dfrac`), không dùng thuộc tính thu nhỏ phân số (`smallFrac`).
+  - **Khi biên dịch LaTeX (`.tex` / PDF)**:
+    - Khai báo `\documentclass[12pt,a4paper]{article}`, thêm `\everymath{\displaystyle}` và khóa kích thước toán học đồng bộ bằng `\DeclareMathSizes{12}{12.5}{9.5}{7.5}`.
+- **Quy tắc viết LaTeX chuẩn hóa**:
+  - **Phân số**: Bắt buộc dùng `\dfrac{tu}{mau}` cho mọi phân số (kể cả phân số số học như `x = \dfrac{1}{2}` hay hàm phân thức `y = \dfrac{2x-1}{x+3}`). Cấm dùng `\frac` ở chế độ inline.
+  - **Dấu ngoặc & ký hiệu lớn**: Luôn dùng `\left( ... \right)`, `\left[ ... \right]`, `\left| ... \right|` khi bên trong có phân số hoặc số mũ.
 
 ### 5.3. Quy chuẩn Dựng Bảng Biến Thiên (Sửa lỗi dùng `<table>` thô & mất mũi tên)
 - **TUYỆT ĐỐI CẤM** dựng Bảng biến thiên (BBT) hoặc Bảng xét dấu $f'(x)$ bằng thẻ `<table>` HTML thông thường, bảng Markdown `|---|---|`, hoặc ký tự ASCII.
@@ -230,11 +244,11 @@ Mỗi đề thi đi kèm một bộ **Đáp án và Hướng dẫn giải** dài
 
 ## 7. CHECKLIST KIỂM THỬ TỰ ĐỘNG (QA RULES) CHO ANTIGRAVITY
 
-Trước khi hoàn tất xuất file, AI Agent / Script kiểm thử phải xác nhận **100% PASS** các điều kiện sau:
+Trước khi hoàn tất xuất file, AI Agent / Script kiểm thử phải xác nhận **PASS** các điều kiện sau:
 
 - [ ] **Kiểm tra ký hiệu vectơ**: Regex toàn bộ mã nguồn đề & đáp án — không tồn tại `\underrightarrow` hay `\vec{[A-Z]{2,}}`; mọi vectơ 2 điểm đều dùng `\overrightarrow{...}`.
 - [ ] **Kiểm tra Bảng biến thiên**: Không có thẻ `<table>` nào chứa chuỗi `f'(x)` hoặc `+\infty`; mọi BBT đều được render qua SVG / `tkz-tab` / ảnh 300 DPI có đầy đủ mũi tên chéo và nằm *giữa* phần dẫn đề với phần câu hỏi/đáp án.
-- [ ] **Kiểm tra cỡ chữ công thức**: Toàn bộ phân số nằm trong dòng văn bản dùng `\dfrac`; kích thước công thức toán cân đối với chữ `12pt`.
+- [ ] **Kiểm tra cỡ chữ công thức**: Toàn bộ `\frac` inline đã được chuẩn hóa thành `\dfrac`; CSS render đặt `.katex / .MathJax / mjx-container` ở mức `1.2em`; file `.docx` xuất ra có `<w:sz w:val="24"/><w:szCs w:val="24"/>` (`12pt`, `Cambria Math`) trong mọi thẻ `<m:oMath>` và không bật `smallFrac`.
 - [ ] **Kiểm tra chuỗi sạch**: Không còn ký tự `\n` thô hoặc nhãn `(0.25 điểm)` trong thân đề thi.
 - [ ] **Kiểm tra cấu trúc Ma trận**: Đủ 22 câu (`12 TNKQ` + `4 Đúng–Sai` + `6 Trả lời ngắn`), phân bổ đúng `16 Biết – 12 Hiểu – 6 Vận dụng`, tổng điểm `3,0 + 5,0 + 2,0 = 10,0`.
 - [ ] **Kiểm tra định dạng đáp án Phần III**: Tất cả 6 đáp án của Câu 17–22 đều có độ dài **tối đa 4 ký tự** (tính cả dấu `-` và dấu phẩy `,`).

@@ -91,6 +91,40 @@ const STAGE_SETS = {
       title: 'Đang đồng bộ đáp án & cấu trúc đề chuẩn Bộ GD&ĐT...',
       sub: 'Kiểm định tính duy nhất của các phương án và cập nhật bản in A4.'
     }
+  ],
+  image_exam_parse: [
+    {
+      title: 'Hệ thống AI Vision đang đọc bố cục & định vị hình vẽ từng trang đề thi...',
+      sub: 'Nhận diện tiêu đề 2 cột, số câu hỏi, lưới đáp án và cắt phóng to cận cảnh từng đồ thị / bảng biến thiên.'
+    },
+    {
+      title: 'Đang giải ngược phương trình toán học & dựng lại đồ thị, BBT vector sắc nét...',
+      sub: 'Đọc điểm cực trị, tiệm cận, giao trục rồi đối chiếu trực quan ngược với ảnh gốc để tự hiệu chỉnh chính xác.'
+    },
+    {
+      title: 'Đang kiểm định đáp án & hoàn thiện bản xem trước Web + .docx...',
+      sub: 'Chuẩn hóa công thức \\dfrac, vectơ chuẩn SGK và chuẩn bị giao diện xác nhận lần cuối.'
+    }
+  ],
+  image_apply_answers: [
+    {
+      title: 'Hệ thống AI đang đọc file đáp án bạn vừa tải lên...',
+      sub: 'Hỗ trợ trích xuất đáp án từ Word, PDF, Excel, TXT hoặc ảnh chụp bảng đáp án.'
+    },
+    {
+      title: 'Đang đối chiếu & cập nhật trực tiếp lên bản đề Web App...',
+      sub: 'Ưu tiên 100% đáp án người dùng tải lên và đánh dấu câu còn thiếu để bạn kiểm tra.'
+    }
+  ],
+  image_doc_ocr: [
+    {
+      title: 'Hệ thống AI Vision đang đọc nội dung từng trang ảnh tài liệu...',
+      sub: 'Nhận diện tiêu đề, bảng biểu, danh sách và công thức Toán–Lí–Hóa chuẩn LaTeX.'
+    },
+    {
+      title: 'Đang ghép nối các trang & biên tập Markdown cô đọng...',
+      sub: 'Tối ưu hóa ngữ cảnh học liệu để bạn nhập Prompt và tạo bộ đề chính xác nhất.'
+    }
   ]
 };
 
@@ -102,19 +136,12 @@ export default function AiBrainLoader({
   compact = false
 }) {
   const stages =
-    mode === 'highschool_reroll'
-      ? STAGE_SETS.highschool_reroll
-      : mode === 'highschool_generate'
-        ? STAGE_SETS.highschool_generate
-        : mode === 'secondary_reroll'
-          ? STAGE_SETS.secondary_reroll
-          : mode === 'secondary_generate'
-            ? STAGE_SETS.secondary_generate
-            : mode === 'reroll'
-              ? STAGE_SETS.reroll
-              : subject === 'math'
-                ? STAGE_SETS.math_generate
-                : STAGE_SETS.vietnamese_generate;
+    STAGE_SETS[mode] ||
+    (mode === 'reroll'
+      ? STAGE_SETS.reroll
+      : subject === 'math'
+        ? STAGE_SETS.math_generate
+        : STAGE_SETS.vietnamese_generate);
 
   const [stageIdx, setStageIdx] = useState(0);
   const [burstSignal, setBurstSignal] = useState(0);

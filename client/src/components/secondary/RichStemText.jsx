@@ -29,11 +29,14 @@ export default function RichStemText({ text, className = '' }) {
       const token = match[0];
       const displayMode = token.startsWith('$$');
       const rawExpr = displayMode ? token.slice(2, -2).trim() : token.slice(1, -1).trim();
-      // Mục 5.1 & 5.2 TieuChuanDeThiTHPT.md: mũi tên vectơ trên đầu + phân số \dfrac rõ nét
-      const expr = rawExpr
+      // Mục 5.1 & 5.2 TieuChuanDeThiTHPT.md: mũi tên vectơ trên đầu + phân số \dfrac + \displaystyle đầy đủ kích thước
+      let expr = rawExpr
         .replace(/\\underrightarrow\{([^{}]+)\}/g, '\\overrightarrow{$1}')
         .replace(/\\vec\{([A-Za-z0-9']{2,})\}/g, '\\overrightarrow{$1}')
         .replace(/\\frac(?=\{)/g, '\\dfrac');
+      if (!displayMode && !/\\(?:display|text|script)style\b/.test(expr)) {
+        expr = `\\displaystyle ${expr}`;
+      }
       let html = '';
       try {
         html = katex.renderToString(expr, {

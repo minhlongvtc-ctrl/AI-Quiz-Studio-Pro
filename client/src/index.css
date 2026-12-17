@@ -300,9 +300,19 @@
     border: 0 !important;
     box-shadow: none !important;
   }
+
+  .katex,
+  .MathJax,
+  mjx-container {
+    font-size: 1.2em !important;
+    line-height: 1.4 !important;
+  }
 }
 
-/* Quy chuẩn Mục 5.2 TieuChuanDeThiTHPT.md: Tỉ lệ công thức KaTeX cân đối 110% với chữ 12pt */
-.katex {
-  font-size: 1.1em !important;
+/* Quy chuẩn Mục 5.2 TieuChuanDeThiTHPT.md: Đồng bộ cỡ chữ công thức toán 1.2em với Times New Roman 12pt */
+.katex,
+.MathJax,
+mjx-container {
+  font-size: 1.2em !important;
+  line-height: 1.4 !important;
 }

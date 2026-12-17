@@ -6,6 +6,10 @@ const ORDER_CODE_PREFIX = 'AIQUIZ';
 const ORDER_EXPIRE_MINUTES = 20;
 
 const MAX_FREE_TRIALS = 3;
+const IMAGE_BASE_PAGES_INCLUDED = 5;
+const IMAGE_BASE_PRICE_VND = 5000;
+const IMAGE_EXTRA_PAGE_PRICE_VND = 1000;
+const IMAGE_MAX_PAGES = 100;
 const SECONDARY_REROLL_PRICE_VND = 1000;
 const HIGHSCHOOL_REROLL_PRICE_VND = 1000;
 const PRIMARY_VIET_SECTION_REROLL_PRICE_VND = 2500;
@@ -38,6 +42,19 @@ function runAtomic(fn) {
  *   hết 3 lượt dùng thử: 5.000đ / đề.
  * - Từ 2 đến 10 đề: 5.000đ / đề, tối đa 50.000đ cho trọn gói 10 đề.
  */
+/**
+ * Tính phí xử lý ảnh (Số hóa đề thi từ ảnh / OCR tài liệu ảnh -> Markdown):
+ * - 1–5 trang đầu: 5.000đ (miễn phí nếu còn lượt trong 3 lượt dùng thử đầu tiên của tài khoản)
+ * - Từ trang thứ 6 trở đi (tối đa 100 trang): 5.000đ + (số trang - 5) × 1.000đ (tối đa 100.000đ cho 100 trang)
+ */
+function calculateImagePagesCost(pageCount, { useFreeTrial = false } = {}) {
+  const n = Math.max(1, Math.min(IMAGE_MAX_PAGES, Math.floor(Number(pageCount) || 1)));
+  if (n <= IMAGE_BASE_PAGES_INCLUDED) {
+    return useFreeTrial ? 0 : IMAGE_BASE_PRICE_VND;
+  }
+  return IMAGE_BASE_PRICE_VND + (n - IMAGE_BASE_PAGES_INCLUDED) * IMAGE_EXTRA_PAGE_PRICE_VND;
+}
+
 function calculateExamPackCost(examCount, { useFreeTrial = false } = {}) {
   const n = Math.max(1, Math.min(10, Number(examCount) || 1));
   if (n <= 1 && useFreeTrial) return 0;
@@ -641,12 +658,17 @@ function adminToggleUserLock({ adminId, userId, isLocked, reason, ipAddress = ''
 module.exports = {
   runAtomic,
   MAX_FREE_TRIALS,
+  IMAGE_BASE_PAGES_INCLUDED,
+  IMAGE_BASE_PRICE_VND,
+  IMAGE_EXTRA_PAGE_PRICE_VND,
+  IMAGE_MAX_PAGES,
   SECONDARY_REROLL_PRICE_VND,
   HIGHSCHOOL_REROLL_PRICE_VND,
   PRIMARY_VIET_SECTION_REROLL_PRICE_VND,
   PRIMARY_VIET_ALL_REROLL_PRICE_VND,
   PRIMARY_MATH_FREE_REROLLS_PER_EXAM,
   PRIMARY_MATH_REROLL_PRICE_VND,
+  calculateImagePagesCost,
   calculateExamPackCost,
   getUserFreeTrialInfo,
   consumeFreeTrialAtomic,
