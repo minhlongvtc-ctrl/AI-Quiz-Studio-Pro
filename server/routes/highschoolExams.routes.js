@@ -14,6 +14,7 @@ const { generateHighSchoolBatch, rerollHighSchoolQuestion } = require('../highsc
 const { validateSecondaryExam } = require('../secondary/secondaryValidator');
 const { exportSecondaryExamsBundle } = require('../secondary/secondaryDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { persistDiagramSpecToMedia } = require('../services/quizMediaPersister');
 const billing = require('../services/billingService');
 const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 
@@ -527,18 +528,26 @@ router.post('/:id/convert-to-quiz', requireAuth, async (req, res) => {
 
     const quizId = newId('quiz');
     const now = new Date().toISOString();
-    const questions = mcqs.map((q, idx) => ({
-      id: newId('q'),
-      orderIndex: idx,
-      section: q.topic || detail.subjectName,
-      difficulty: q.level === 'apply' ? 'hard' : q.level === 'understand' ? 'medium' : 'easy',
-      timeLimitSec: q.level === 'apply' ? 45 : q.level === 'understand' ? 30 : 20,
-      revealDurationSec: 5,
-      questionText: q.stem,
-      options: normalizeQuestionOptions(q.options, q.correctIndex),
-      correctIndex: q.correctIndex,
-      explanation: q.explanation || ''
-    }));
+    const questions = [];
+    for (let idx = 0; idx < mcqs.length; idx += 1) {
+      const q = mcqs[idx];
+      const qId = newId('q');
+      const diagSpec = q.diagramSpec || q.diagram || null;
+      const questionImage = diagSpec ? await persistDiagramSpecToMedia(req.user.id, diagSpec) : '';
+      questions.push({
+        id: qId,
+        orderIndex: idx,
+        section: q.topic || detail.subjectName,
+        difficulty: q.level === 'apply' ? 'hard' : q.level === 'understand' ? 'medium' : 'easy',
+        timeLimitSec: q.level === 'apply' ? 45 : q.level === 'understand' ? 30 : 20,
+        revealDurationSec: 5,
+        questionText: q.stem,
+        questionImage,
+        options: normalizeQuestionOptions(q.options, q.correctIndex, qId),
+        correctIndex: q.correctIndex,
+        explanation: q.explanation || ''
+      });
+    }
 
     const estSec = computeEstimatedDuration(questions);
 
@@ -564,9 +573,9 @@ router.post('/:id/convert-to-quiz', requireAuth, async (req, res) => {
         await tx.query(
           `INSERT INTO questions (
             id, quiz_set_id, order_index, section, source_ref, difficulty,
-            time_limit_sec, reveal_duration_sec, question_text, options_json,
+            time_limit_sec, reveal_duration_sec, question_text, question_image, options_json,
             correct_index, explanation
-          ) VALUES ($1, $2, $3, $4, '', $5, $6, $7, $8, $9, $10, $11)`,
+          ) VALUES ($1, $2, $3, $4, '', $5, $6, $7, $8, $9, $10, $11, $12)`,
           [
             q.id,
             quizId,
@@ -576,6 +585,7 @@ router.post('/:id/convert-to-quiz', requireAuth, async (req, res) => {
             q.timeLimitSec,
             q.revealDurationSec,
             q.questionText,
+            q.questionImage || '',
             JSON.stringify(q.options),
             q.correctIndex,
             q.explanation

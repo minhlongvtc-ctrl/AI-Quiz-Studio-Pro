@@ -18,6 +18,7 @@ const {
 } = require('../services/imageVisionService');
 const { exportImageExamAstToDocx } = require('../services/imageExamDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { persistImageExamFigureToMedia } = require('../services/quizMediaPersister');
 const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 const billing = require('../services/billingService');
 const {
@@ -394,7 +395,9 @@ router.post('/save-quiz', requireAuth, async (req, res) => {
     const now = new Date().toISOString();
     const title = String(req.body?.title || ast.title || 'Đề thi số hóa từ ảnh').trim();
 
-    const mappedQuestions = questionBlocks.map((qb, idx) => {
+    const mappedQuestions = [];
+    for (let idx = 0; idx < questionBlocks.length; idx += 1) {
+      const qb = questionBlocks[idx];
       const rawOpts = Array.isArray(qb.options) && qb.options.length >= 2
         ? qb.options.map((o) => String(o.contentMarkdown || '').trim() || '(Trống)')
         : ['Đáp án đúng', 'Phương án khác'];
@@ -412,20 +415,26 @@ router.post('/save-quiz', requireAuth, async (req, res) => {
         }
       }
 
-      return {
+      const primaryFig = Array.isArray(qb.figures) && qb.figures.length > 0 ? qb.figures[0] : null;
+      const questionImage = primaryFig
+        ? await persistImageExamFigureToMedia(req.user.id, primaryFig, { maxWidthPx: 460 })
+        : '';
+
+      mappedQuestions.push({
         section: qb.questionType === 'essay' ? 'Tự luận' : qb.questionType === 'true_false' ? 'Đúng / Sai' : 'Trắc nghiệm',
         sourceRef: qb.questionNumber || `Câu ${idx + 1}`,
         difficulty: 'medium',
         timeLimitSec: qb.questionType === 'essay' ? 60 : 25,
         revealDurationSec: 5,
         question: qb.stemMarkdown || `(Câu ${idx + 1})`,
+        questionImage,
         options: rawOpts,
         correctIndex,
         explanation:
           qb.explanationMarkdown ||
           (qb.correctAnswer ? `Đáp án: ${Array.isArray(qb.correctAnswer) ? qb.correctAnswer.join(', ') : qb.correctAnswer}` : '')
-      };
-    });
+      });
+    }
 
     const estSec = computeEstimatedDuration(mappedQuestions);
 
@@ -451,8 +460,8 @@ router.post('/save-quiz', requireAuth, async (req, res) => {
         const qId = newId('q');
         const normalizedOpts = normalizeQuestionOptions(q.options, q.correctIndex, qId);
         await tx.query(
-          `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, options_json, correct_index, explanation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [
             qId,
             quizId,
@@ -463,6 +472,7 @@ router.post('/save-quiz', requireAuth, async (req, res) => {
             q.timeLimitSec,
             q.revealDurationSec,
             q.question,
+            q.questionImage || '',
             JSON.stringify(normalizedOpts),
             q.correctIndex,
             q.explanation

@@ -536,7 +536,7 @@ export default function PlayRoomPage() {
                     <img
                       src={currentQ.questionImage}
                       alt="Hình minh họa câu hỏi"
-                      className="max-h-48 w-auto object-contain rounded-2xl border border-slate-200 bg-white p-2"
+                      className="max-h-60 w-auto object-contain rounded-2xl border border-slate-200 bg-white p-2"
                     />
                   </div>
                 )}

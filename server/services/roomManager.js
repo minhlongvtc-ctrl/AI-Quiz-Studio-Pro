@@ -114,9 +114,35 @@ function roomMediaUrl(value) {
   return match ? signedMediaUrl(decodeURIComponent(match[1])) : String(value || '');
 }
 
+function stripMediaToken(value) {
+  const match = String(value || '').match(/\/api\/media\/([^/?#]+)/);
+  return match ? `/api/media/${decodeURIComponent(match[1])}` : String(value || '');
+}
+
+/**
+ * Ký tươi token ảnh cho 1 câu hỏi (cả questionImage lẫn từng opt.image) ngay lúc trả API phòng Live
+ * -> đảm bảo học sinh không đăng nhập luôn tải được ảnh và token không bao giờ bị hết hạn 2 giờ.
+ */
+function signQuestionMedia(q) {
+  if (!q || typeof q !== 'object') return q;
+  return {
+    ...q,
+    questionImage: roomMediaUrl(q.questionImage),
+    options: Array.isArray(q.options)
+      ? q.options.map((o) => ({
+          ...o,
+          image: roomMediaUrl(o?.image)
+        }))
+      : []
+  };
+}
+
 function normalizeSnapshotQuestion(q, idx) {
   const questionId = String(q.questionId || q.id || `q_${idx + 1}`);
-  const options = normalizeQuestionOptions(q.options, q.correct, questionId);
+  const options = normalizeQuestionOptions(q.options, q.correct, questionId).map((o) => ({
+    ...o,
+    image: stripMediaToken(o.image)
+  }));
   const correctOpt = options.find((o) => o.isCorrect) || options[0];
   return {
     id: idx + 1,
@@ -129,7 +155,7 @@ function normalizeSnapshotQuestion(q, idx) {
     revealDurationSec: Number(q.revealDurationSec) || env.DEFAULT_REVEAL_DURATION_SEC,
     content: q.content || q.question,
     question: q.content || q.question,
-    questionImage: roomMediaUrl(q.questionImage),
+    questionImage: stripMediaToken(q.questionImage),
     questionType: q.questionType || 'mcq',
     options,
     correctOptionId: correctOpt ? correctOpt.id : '',
@@ -295,7 +321,10 @@ async function createRoomFromQuiz(hostUserId, quizSetId) {
     .filter((r) => (r.question_type || 'mcq') !== 'essay')
     .map((r, idx) => {
       const rawOpts = JSON.parse(r.options_json || '[]');
-      const options = normalizeQuestionOptions(rawOpts, r.correct_index, r.id);
+      const options = normalizeQuestionOptions(rawOpts, r.correct_index, r.id).map((o) => ({
+        ...o,
+        image: stripMediaToken(o.image)
+      }));
       const correctOpt = options.find((o) => o.isCorrect) || options[0];
       return {
         id: idx + 1,
@@ -308,7 +337,7 @@ async function createRoomFromQuiz(hostUserId, quizSetId) {
         revealDurationSec: Number(r.reveal_duration_sec) || env.DEFAULT_REVEAL_DURATION_SEC,
         content: r.question_text,
         question: r.question_text,
-        questionImage: roomMediaUrl(r.question_image),
+        questionImage: stripMediaToken(r.question_image),
         questionType: r.question_type || 'mcq',
         options,
         correctOptionId: correctOpt ? correctOpt.id : '',
@@ -528,6 +557,8 @@ module.exports = {
   getQrDataUrl,
   getLocalIPv4,
   normalizeBaseUrl,
+  roomMediaUrl,
+  signQuestionMedia,
   sortLeaderboard,
   sortLiveScores
 };

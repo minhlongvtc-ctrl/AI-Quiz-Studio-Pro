@@ -305,21 +305,27 @@ router.get('/:roomCode/session', loadPublicRoom, async (req, res) => {
   }
 });
 
-// Danh sách câu hỏi gốc cho Host preview (ẨN isCorrect & explanation)
+// Danh sách câu hỏi gốc cho Host preview (ẨN isCorrect & explanation, ký tươi token ảnh)
 router.get('/:roomCode/questions', loadPublicRoom, (req, res) => {
-  const safeQuestions = req.room.questions.map(
-    ({ id, questionId, section, sourceRef, difficulty, timeLimitSec, revealDurationSec, question, options }) => ({
-      id,
-      questionId,
-      section,
-      sourceRef,
-      difficulty,
-      timeLimitSec,
-      revealDurationSec,
-      question,
-      options: options.map(({ id: optId, text }) => ({ id: optId, text }))
-    })
-  );
+  const safeQuestions = req.room.questions.map((q) => {
+    const signed = roomMgr.signQuestionMedia(q);
+    return {
+      id: signed.id,
+      questionId: signed.questionId,
+      section: signed.section,
+      sourceRef: signed.sourceRef,
+      difficulty: signed.difficulty,
+      timeLimitSec: signed.timeLimitSec,
+      revealDurationSec: signed.revealDurationSec,
+      question: signed.question,
+      questionImage: signed.questionImage || '',
+      options: (signed.options || []).map(({ id: optId, text, image }) => ({
+        id: optId,
+        text,
+        image: image || ''
+      }))
+    };
+  });
   res.json(safeQuestions);
 });
 
@@ -422,7 +428,7 @@ router.get('/:roomCode/exam', loadPublicRoom, (req, res) => {
     startedAt: room.startedAt,
     serverNow: now,
     clock: clockSvc.getStudentClock(room, bundle.timeline, now),
-    questions: bundle.questions, // Đã đảo thứ tự & cắt bỏ hoàn toàn isCorrect / pinToBottom / explanation
+    questions: (bundle.questions || []).map((q) => roomMgr.signQuestionMedia(q)), // Đã đảo thứ tự, cắt bỏ isCorrect/explanation và ký tươi token cho cả questionImage lẫn opt.image
     savedAnswers,
     submitted: state.submitted,
     finalRecord: state.finalRecord

@@ -14,6 +14,7 @@ const {
 } = require('../primary/promptParser');
 const { exportPrimaryExamsBundle } = require('../primary/primaryDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { persistPrimaryVisualToMedia } = require('../services/quizMediaPersister');
 const billing = require('../services/billingService');
 const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 
@@ -540,28 +541,49 @@ router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
     const subjLabel = row.subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán';
     const quizTitle = `${subjLabel} Lớp ${targetExam.grade} – Đề số ${targetExam.examNumber} (Trắc nghiệm)`;
 
-    const mapped = mcqs.map((q, idx) => {
+    const shapeVnMap = {
+      circle: 'Hình tròn',
+      triangle: 'Hình tam giác',
+      square: 'Hình vuông',
+      rectangle: 'Hình chữ nhật',
+      cube: 'Khối lập phương',
+      box: 'Khối hộp chữ nhật'
+    };
+
+    const mapped = [];
+    for (let idx = 0; idx < mcqs.length; idx += 1) {
+      const q = mcqs[idx];
       const qId = newId('q');
-      const shapeVnMap = {
-        circle: 'Hình tròn',
-        triangle: 'Hình tam giác',
-        square: 'Hình vuông',
-        rectangle: 'Hình chữ nhật',
-        cube: 'Khối lập phương',
-        box: 'Khối hộp chữ nhật'
-      };
-      const opts = (q.options || []).map((o, oi) => {
-        if (typeof o === 'string') return o;
-        if (o && typeof o === 'object') {
-          if (o.text && String(o.text).trim()) return String(o.text).trim();
-          if (o.visual?.shape) return shapeVnMap[o.visual.shape] || `Hình ${o.visual.shape}`;
+      const questionImage = q.visual
+        ? await persistPrimaryVisualToMedia(req.user.id, q.visual, { targetWidth: 440 })
+        : '';
+
+      const opts = [];
+      for (let oi = 0; oi < (q.options || []).length; oi += 1) {
+        const o = q.options[oi];
+        if (typeof o === 'string') {
+          opts.push(o);
+        } else if (o && typeof o === 'object') {
+          const optImage = o.visual
+            ? await persistPrimaryVisualToMedia(req.user.id, o.visual, { targetWidth: 180 })
+            : '';
+          let optText = o.text && String(o.text).trim() ? String(o.text).trim() : '';
+          if (!optText && !optImage && o.visual?.shape) {
+            optText = shapeVnMap[o.visual.shape] || `Hình ${o.visual.shape}`;
+          }
+          if (!optText && !optImage) {
+            optText = `Đáp án ${String.fromCharCode(65 + oi)}`;
+          }
+          opts.push({ text: optText, image: optImage });
+        } else {
+          opts.push(`Đáp án ${String.fromCharCode(65 + oi)}`);
         }
-        return `Đáp án ${String.fromCharCode(65 + oi)}`;
-      });
-      // Live Quiz hỗ trợ tốt cả 3 hoặc 4 đáp án
+      }
+
+      // Live Quiz hỗ trợ tốt cả 3 hoặc 4 đáp án (kèm ảnh đáp án nếu có)
       const normalizedOpts = normalizeQuestionOptions(opts, q.correctIndex || 0, qId);
       const correctIdx = Math.max(0, normalizedOpts.findIndex((o) => o.isCorrect));
-      return {
+      mapped.push({
         id: qId,
         orderIndex: idx,
         section: q.strand || `Phần I • ${subjLabel} Lớp ${targetExam.grade}`,
@@ -570,11 +592,12 @@ router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
         timeLimitSec: targetExam.grade <= 2 ? 25 : 20,
         revealDurationSec: 5,
         question: q.question || '',
+        questionImage,
         options: normalizedOpts,
         correctIndex: correctIdx,
         explanation: q.explanation || ''
-      };
-    });
+      });
+    }
 
     const estSec = computeEstimatedDuration(mapped);
     const now = new Date().toISOString();
@@ -602,7 +625,7 @@ router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
         await tx.query(
           `INSERT INTO questions
             (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, question_type, options_json, correct_index, explanation)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', 'mcq', $10, $11, $12)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'mcq', $11, $12, $13)`,
           [
             q.id,
             quizId,
@@ -613,6 +636,7 @@ router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
             q.timeLimitSec,
             q.revealDurationSec,
             q.question,
+            q.questionImage || '',
             JSON.stringify(q.options),
             q.correctIndex,
             q.explanation
