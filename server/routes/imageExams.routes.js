@@ -122,40 +122,36 @@ router.post('/parse', requireAuth, (req, res) => {
       const customTitle = String(req.body?.title || '').trim();
       const answerKeyText = String(req.body?.answerKeyText || '').trim();
 
-      // Tính phí ví nguyên tử theo số trang ảnh:
-      // - 1–5 trang: 5.000đ (miễn phí nếu còn lượt trong 3 lượt dùng thử đầu tiên)
+      // Tạm giữ nguyên tử qua wallet_holds:
+      // - 1–5 trang: miễn phí nếu còn lượt trong 3 lượt dùng thử đầu tiên (free_trial -> 0đ), hết lượt tính 5.000đ
       // - Từ trang 6 trở đi: 5.000đ + (số trang - 5) × 1.000đ
       const pageCount = examImages.length;
-      let usedFreeTrial = false;
-      if (pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED) {
-        const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
-        usedFreeTrial = trialRes.consumed;
-      }
-      const requiredCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: usedFreeTrial });
-      let chargedAmount = 0;
-
-      if (requiredCost > 0) {
-        try {
-          await billing.chargeWalletAtomic(req.user.id, requiredCost, {
-            referenceType: 'image_exam_parse',
-            referenceId: '',
-            note: `Số hóa đề thi từ ${pageCount} trang ảnh`
+      const fullCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: false });
+      let hold;
+      try {
+        hold = await billing.beginBillableOperation(req.user.id, {
+          allowFreeTrial: pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED,
+          costVnd: fullCost,
+          referenceType: 'image_exam_parse',
+          referenceId: '',
+          note: `Số hóa đề thi từ ${pageCount} trang ảnh`
+        });
+      } catch (billErr) {
+        if (billErr.code === 'INSUFFICIENT_BALANCE') {
+          return res.status(402).json({
+            error: `Cần ${fullCost.toLocaleString('vi-VN')}đ để số hóa ${pageCount} trang ảnh đề thi (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+            code: 'INSUFFICIENT_BALANCE',
+            requiredAmount: fullCost,
+            currentBalance: billErr.currentBalance,
+            shortfall: billErr.shortfall,
+            pageCount
           });
-          chargedAmount = requiredCost;
-        } catch (billErr) {
-          if (billErr.code === 'INSUFFICIENT_BALANCE') {
-            return res.status(402).json({
-              error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để số hóa ${pageCount} trang ảnh đề thi (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-              code: 'INSUFFICIENT_BALANCE',
-              requiredAmount: requiredCost,
-              currentBalance: billErr.currentBalance,
-              shortfall: billErr.shortfall,
-              pageCount
-            });
-          }
-          throw billErr;
         }
+        throw billErr;
       }
+
+      const usedFreeTrial = hold.usedFreeTrial;
+      const chargedAmount = hold.chargedAmount;
 
       let finalAst;
       let totalTokens = 0;
@@ -170,6 +166,13 @@ router.post('/parse', requireAuth, (req, res) => {
 
         finalAst = parsedRes.ast;
         totalTokens = parsedRes.tokensUsed || 0;
+
+        if (!finalAst || !Array.isArray(finalAst.blocks) || finalAst.blocks.length === 0) {
+          const emptyErr = new Error('AI không nhận diện được nội dung đề thi hợp lệ từ ảnh tải lên.');
+          emptyErr.statusCode = 503;
+          emptyErr.code = 'EMPTY_EXAM_AST';
+          throw emptyErr;
+        }
 
         if (answerFiles.length > 0 || answerKeyText) {
           const { answerMarkdown, answerImageFiles } = await extractAnswerSources(answerFiles);
@@ -188,26 +191,18 @@ router.post('/parse', requireAuth, (req, res) => {
           matchedCount = recRes.matchedCount;
           missingQuestionIds = recRes.missingQuestionIds;
         }
+
+        await billing.settleBillableOperation(hold.holdId);
       } catch (aiErr) {
-        // AI xử lý thất bại -> tự động hoàn 100% tiền hoặc lượt dùng thử!
-        if (usedFreeTrial) {
-          try {
-            await billing.restoreFreeTrialAtomic(req.user.id);
-          } catch {
-            // ignore
-          }
+        // Lỗi AI / AST rỗng -> tự động nhả hold (free_trial chỉ hoàn lượt 0đ; wallet hoàn 100% tiền)
+        try {
+          await billing.releaseBillableOperation(hold.holdId, {
+            reason: `Hoàn tự động 100% do lỗi số hóa ${pageCount} trang ảnh đề thi`
+          });
+        } catch (relErr) {
+          console.error('Image exam release hold error:', relErr?.message || relErr);
         }
-        if (chargedAmount > 0) {
-          try {
-            await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-              referenceType: 'image_exam_parse_refund',
-              referenceId: '',
-              note: `Hoàn tiền tự động 100% do lỗi số hóa ${pageCount} trang ảnh đề thi`
-            });
-          } catch {
-            // ignore
-          }
-        }
+        aiErr.walletNote = billing.buildFailureWalletNote(hold);
         throw aiErr;
       }
 
@@ -232,6 +227,7 @@ router.post('/parse', requireAuth, (req, res) => {
       console.error('Parse image exam error:', err);
       return res.status(err.statusCode || 503).json({
         error: err.message || 'Không thể số hóa ảnh đề thi lúc này. Vui lòng thử lại.',
+        walletNote: err.walletNote || 'Tác vụ chưa hoàn tất — số dư ví & lượt dùng thử của bạn được bảo toàn.',
         code: err.code || 'AI_BUSY'
       });
     } finally {

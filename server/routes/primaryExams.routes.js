@@ -111,45 +111,40 @@ router.post('/generate', requireAuth, async (req, res) => {
     const academicYear = String(req.body?.academicYear || '2026 – 2027').trim();
     const enableSkinning = Boolean(req.body?.enableSkinning);
 
-    // Kiểm tra phí ví theo quy mô bộ đề:
-    // - 1 đề: miễn phí trong 3 lượt dùng thử đầu tiên của tài khoản; hết 3 lượt tính 5.000đ/đề
-    // - 2–10 đề: 5.000đ/đề, tối đa 50.000đ
-    let usedFreeTrial = false;
-    if (rawCount === 1) {
-      const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
-      usedFreeTrial = trialRes.consumed;
-    }
-    const requiredCost = billing.calculateExamPackCost(rawCount, { useFreeTrial: usedFreeTrial });
-    let chargedAmount = 0;
-
-    if (requiredCost > 0) {
-      try {
-        await billing.chargeWalletAtomic(req.user.id, requiredCost, {
-          referenceType: 'primary_exam_generate',
-          referenceId: '',
-          note: `Tạo bộ ${rawCount} đề ${subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán'} Lớp ${rawGrade}`
+    // Tạm giữ nguyên tử qua wallet_holds (khóa cứng phân tách free_trial 0đ vs wallet >0đ)
+    const fullPackCost = billing.calculateExamPackCost(rawCount, { useFreeTrial: false });
+    let hold;
+    try {
+      hold = await billing.beginBillableOperation(req.user.id, {
+        allowFreeTrial: rawCount === 1,
+        costVnd: fullPackCost,
+        referenceType: 'primary_exam_generate',
+        referenceId: '',
+        note: `Tạo bộ ${rawCount} đề ${subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán'} Lớp ${rawGrade}`
+      });
+    } catch (billErr) {
+      if (billErr.code === 'INSUFFICIENT_BALANCE') {
+        return res.status(402).json({
+          error: `Cần ${fullPackCost.toLocaleString('vi-VN')}đ để tạo bộ ${rawCount} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+          code: 'INSUFFICIENT_BALANCE',
+          requiredAmount: fullPackCost,
+          currentBalance: billErr.currentBalance,
+          shortfall: billErr.shortfall,
+          examCount: rawCount
         });
-        chargedAmount = requiredCost;
-      } catch (billErr) {
-        if (billErr.code === 'INSUFFICIENT_BALANCE') {
-          return res.status(402).json({
-            error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để tạo bộ ${rawCount} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-            code: 'INSUFFICIENT_BALANCE',
-            requiredAmount: requiredCost,
-            currentBalance: billErr.currentBalance,
-            shortfall: billErr.shortfall,
-            examCount: rawCount
-          });
-        }
-        throw billErr;
       }
+      throw billErr;
     }
+
+    const usedFreeTrial = hold.usedFreeTrial;
+    let chargedAmount = hold.chargedAmount;
 
     let exams = [];
     let tokensUsed = 0;
     let finalGrade = rawGrade;
     let finalTerm = rawTerm;
     let notes = [];
+    let setId = '';
 
     try {
       if (subject === 'math') {
@@ -217,83 +212,84 @@ router.post('/generate', requireAuth, async (req, res) => {
         tokensUsed = result.tokensUsed;
         notes = result.fixes.slice(0, 6);
       }
+
+      if (!Array.isArray(exams) || exams.length === 0) {
+        const emptyErr = new Error('Hệ thống AI không trả về được đề thi hợp lệ.');
+        emptyErr.statusCode = 503;
+        emptyErr.code = 'EMPTY_EXAM_RESULT';
+        throw emptyErr;
+      }
+
+      const profile = getCurriculumProfile(subject, finalGrade, finalTerm);
+      const subjName = subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán';
+      const title =
+        String(req.body?.title || '').trim() ||
+        `Bộ ${exams.length} đề ${subjName} Lớp ${finalGrade} – ${profile.termShort}`;
+
+      setId = newId('pex');
+      const now = new Date().toISOString();
+      const finalSchoolName = String(exams[0]?.meta?.schoolName || schoolName || '').trim();
+      const finalAcademicYear = String(exams[0]?.meta?.academicYear || academicYear || '2026 – 2027').trim();
+      const finalDuration = Number(exams[0]?.meta?.durationMinutes || profile.durationMinutes) || 40;
+
+      await query(
+        `INSERT INTO primary_exam_sets (
+          id, user_id, subject, grade, term, exam_term_code, schema_version,
+          title, exam_term, academic_year, duration_minutes, school_name,
+          exam_count, exams_json, prompt_used, tokens_used, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+        [
+          setId,
+          req.user.id,
+          subject,
+          finalGrade,
+          finalTerm,
+          finalTerm,
+          2,
+          title,
+          profile.termLabel,
+          finalAcademicYear,
+          finalDuration,
+          finalSchoolName,
+          exams.length,
+          JSON.stringify(exams),
+          prompt,
+          tokensUsed,
+          now,
+          now
+        ]
+      );
+
+      // Chốt hold sau khi đã lưu đề thành công (tự động hoàn chênh lệch nếu trả ít đề hơn số đặt)
+      const actualCost = usedFreeTrial
+        ? 0
+        : billing.calculateExamPackCost(exams.length, { useFreeTrial: false });
+      const settled = await billing.settleBillableOperation(hold.holdId, {
+        actualCostVnd: actualCost,
+        referenceId: setId,
+        note:
+          !usedFreeTrial && exams.length < rawCount
+            ? `Hoàn chênh lệch tự động (tạo thành công ${exams.length}/${rawCount} đề)`
+            : ''
+      });
+      chargedAmount = settled.settledAmount;
+      if (settled.refundedAmount > 0) {
+        notes.push(
+          `Đã tự động hoàn lại ${settled.refundedAmount.toLocaleString('vi-VN')}đ vào ví cho các đề chưa tạo được.`
+        );
+      }
     } catch (genErr) {
-      // AI lỗi hoàn toàn -> Tự động hoàn 100% số tiền đã khấu trừ hoặc hoàn lượt dùng thử!
-      if (usedFreeTrial) {
-        try {
-          await billing.restoreFreeTrialAtomic(req.user.id);
-        } catch {
-          // ignore
-        }
+      // Lỗi AI / đề rỗng / lỗi lưu DB -> tự động nhả hold (free_trial chỉ hoàn lượt 0đ; wallet hoàn 100% tiền)
+      try {
+        await billing.releaseBillableOperation(hold.holdId, {
+          reason: `Hoàn tự động 100% do lỗi tạo bộ ${rawCount} đề ${subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán'} Lớp ${rawGrade}`
+        });
+      } catch (relErr) {
+        console.error('Primary release hold error:', relErr?.message || relErr);
       }
-      if (chargedAmount > 0) {
-        try {
-          await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-            referenceType: 'primary_exam_generate',
-            referenceId: '',
-            note: `Hoàn tiền tự động 100% do lỗi tạo bộ ${rawCount} đề`
-          });
-        } catch {
-          // ignore
-        }
-      }
+      genErr.walletNote = billing.buildFailureWalletNote(hold);
       throw genErr;
     }
-
-    // Nếu AI chỉ tạo được một phần số đề đã trả tiền -> tự hoàn lại phần chênh lệch!
-    if (chargedAmount > 0 && exams.length < rawCount) {
-      const actualCost = billing.calculateExamPackCost(exams.length);
-      const refundDiff = Math.max(0, chargedAmount - actualCost);
-      if (refundDiff > 0) {
-        await billing.refundWalletAtomic(req.user.id, refundDiff, {
-          referenceType: 'primary_exam_generate',
-          referenceId: '',
-          note: `Hoàn chênh lệch (tạo thành công ${exams.length}/${rawCount} đề)`
-        });
-        chargedAmount = actualCost;
-        notes.push(`Đã tự động hoàn lại ${refundDiff.toLocaleString('vi-VN')}đ vào ví cho các đề chưa tạo được.`);
-      }
-    }
-
-    const profile = getCurriculumProfile(subject, finalGrade, finalTerm);
-    const subjName = subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán';
-    const title =
-      String(req.body?.title || '').trim() ||
-      `Bộ ${exams.length} đề ${subjName} Lớp ${finalGrade} – ${profile.termShort}`;
-
-    const setId = newId('pex');
-    const now = new Date().toISOString();
-    const finalSchoolName = String(exams[0]?.meta?.schoolName || schoolName || '').trim();
-    const finalAcademicYear = String(exams[0]?.meta?.academicYear || academicYear || '2026 – 2027').trim();
-    const finalDuration = Number(exams[0]?.meta?.durationMinutes || profile.durationMinutes) || 40;
-
-    await query(
-      `INSERT INTO primary_exam_sets (
-        id, user_id, subject, grade, term, exam_term_code, schema_version,
-        title, exam_term, academic_year, duration_minutes, school_name,
-        exam_count, exams_json, prompt_used, tokens_used, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-      [
-        setId,
-        req.user.id,
-        subject,
-        finalGrade,
-        finalTerm,
-        finalTerm,
-        2,
-        title,
-        profile.termLabel,
-        finalAcademicYear,
-        finalDuration,
-        finalSchoolName,
-        exams.length,
-        JSON.stringify(exams),
-        prompt,
-        tokensUsed,
-        now,
-        now
-      ]
-    );
 
     const [saved, freeTrials, walletBalance] = await Promise.all([
       queryOne('SELECT * FROM primary_exam_sets WHERE id = $1', [setId]),
@@ -314,6 +310,7 @@ router.post('/generate', requireAuth, async (req, res) => {
     console.error('Primary exam generate error:', err);
     return res.status(err.statusCode || 500).json({
       error: err.message || 'Hệ thống AI tạm thời chưa phản hồi. Vui lòng bấm Thử lại.',
+      walletNote: err.walletNote || 'Tác vụ chưa hoàn tất — số dư ví & lượt dùng thử của bạn được bảo toàn.',
       retryable: err.retryable !== false,
       code: err.code || 'PRIMARY_GENERATE_ERROR'
     });
@@ -386,32 +383,32 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
       mathRerollsUsed: currentMathRerolls
     });
 
-    let chargedAmount = 0;
-    if (rerollCost > 0) {
-      try {
-        await billing.chargeWalletAtomic(req.user.id, rerollCost, {
-          referenceType: 'primary_reroll',
-          referenceId: row.id,
-          note:
-            row.subject === 'math'
-              ? `Đổi bài Toán Lớp ${row.grade} (lượt #${currentMathRerolls + 1})`
-              : `AI viết lại Tiếng Việt Lớp ${row.grade} (${scope})`
+    let hold;
+    try {
+      hold = await billing.beginBillableOperation(req.user.id, {
+        allowFreeTrial: false,
+        costVnd: rerollCost,
+        referenceType: 'primary_reroll',
+        referenceId: row.id,
+        note:
+          row.subject === 'math'
+            ? `Đổi bài Toán Lớp ${row.grade} (lượt #${currentMathRerolls + 1})`
+            : `AI viết lại Tiếng Việt Lớp ${row.grade} (${scope})`
+      });
+    } catch (billErr) {
+      if (billErr.code === 'INSUFFICIENT_BALANCE') {
+        return res.status(402).json({
+          error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi nội dung này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+          code: 'INSUFFICIENT_BALANCE',
+          requiredAmount: rerollCost,
+          currentBalance: billErr.currentBalance,
+          shortfall: billErr.shortfall
         });
-        chargedAmount = rerollCost;
-      } catch (billErr) {
-        if (billErr.code === 'INSUFFICIENT_BALANCE') {
-          return res.status(402).json({
-            error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi nội dung này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-            code: 'INSUFFICIENT_BALANCE',
-            requiredAmount: rerollCost,
-            currentBalance: billErr.currentBalance,
-            shortfall: billErr.shortfall
-          });
-        }
-        throw billErr;
       }
+      throw billErr;
     }
 
+    const chargedAmount = hold.chargedAmount;
     let tokensAdded = 0;
     try {
       if (row.subject === 'math') {
@@ -427,31 +424,33 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
           { userId: req.user.id, featureAgent: 'primary_reroll', metadata: { setId: row.id, scope } },
           () => rerollVietnameseBlock(exams[examIndex], scope, instruction)
         );
+        if (!result?.exam) {
+          throw new Error('AI không trả về nội dung đổi đề hợp lệ.');
+        }
         exams[examIndex] = result.exam;
         tokensAdded = result.tokensUsed || 0;
       }
+
+      const now = new Date().toISOString();
+      await query(
+        `UPDATE primary_exam_sets
+         SET exams_json = $1, tokens_used = COALESCE(tokens_used, 0) + $2, updated_at = $3
+         WHERE id = $4 AND user_id = $5`,
+        [JSON.stringify(exams), tokensAdded, now, row.id, req.user.id]
+      );
+
+      await billing.settleBillableOperation(hold.holdId, { referenceId: row.id });
     } catch (rerollErr) {
-      if (chargedAmount > 0) {
-        try {
-          await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-            referenceType: 'primary_reroll_refund',
-            referenceId: row.id,
-            note: `Hoàn tiền tự động 100% do lỗi đổi nội dung ${row.subject}`
-          });
-        } catch {
-          // ignore
-        }
+      try {
+        await billing.releaseBillableOperation(hold.holdId, {
+          reason: `Hoàn tiền tự động 100% do lỗi đổi nội dung ${row.subject}`
+        });
+      } catch {
+        // ignore
       }
+      rerollErr.walletNote = billing.buildFailureWalletNote(hold);
       throw rerollErr;
     }
-
-    const now = new Date().toISOString();
-    await query(
-      `UPDATE primary_exam_sets
-       SET exams_json = $1, tokens_used = COALESCE(tokens_used, 0) + $2, updated_at = $3
-       WHERE id = $4 AND user_id = $5`,
-      [JSON.stringify(exams), tokensAdded, now, row.id, req.user.id]
-    );
 
     const [updated, walletBalance] = await Promise.all([
       queryOne('SELECT * FROM primary_exam_sets WHERE id = $1', [row.id]),
@@ -468,6 +467,7 @@ router.post('/:id/reroll-block', requireAuth, async (req, res) => {
     console.error('Primary reroll error:', err);
     return res.status(err.statusCode || 500).json({
       error: err.message || 'Hệ thống AI tạm thời chưa phản hồi. Vui lòng thử lại.',
+      walletNote: err.walletNote || 'Tác vụ chưa hoàn tất — số dư ví của bạn được bảo toàn.',
       retryable: err.retryable !== false,
       code: err.code || 'PRIMARY_REROLL_ERROR'
     });

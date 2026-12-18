@@ -609,4 +609,98 @@ router.put('/token-pricing', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/admin/webhook-logs — Nhật ký mọi request gọi vào /api/billing/sepay-webhook (200/401/500)
+ */
+router.get('/webhook-logs', async (req, res) => {
+  try {
+    const limit = Math.min(200, Math.max(10, Number(req.query?.limit) || 80));
+    const rows = await queryAll(
+      `SELECT id, http_status, auth_ok, auth_scheme, matched, outcome, error_message,
+              sepay_tx_id, order_code, amount_vnd, gateway, account_number, transfer_content,
+              ip_address, created_at
+       FROM sepay_webhook_logs
+       ORDER BY created_at DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return res.json({
+      ok: true,
+      logs: rows.map((r) => ({
+        id: r.id,
+        httpStatus: Number(r.http_status) || 200,
+        authOk: Boolean(r.auth_ok),
+        authScheme: r.auth_scheme || '',
+        matched: Boolean(r.matched),
+        outcome: r.outcome || '',
+        errorMessage: r.error_message || '',
+        sepayTxId: r.sepay_tx_id || '',
+        orderCode: r.order_code || '',
+        amountVnd: Number(r.amount_vnd) || 0,
+        gateway: r.gateway || '',
+        accountNumber: r.account_number || '',
+        transferContent: r.transfer_content || '',
+        ipAddress: r.ip_address || '',
+        createdAt: r.created_at
+      }))
+    });
+  } catch (err) {
+    console.error('Admin webhook-logs error:', err);
+    return res.status(500).json({ error: 'Không thể tải nhật ký Webhook SePay.' });
+  }
+});
+
+/**
+ * GET /api/admin/wallet-holds — Danh sách lệnh tạm giữ, chốt & hoàn tự động (phân tách free_trial vs wallet)
+ */
+router.get('/wallet-holds', async (req, res) => {
+  try {
+    const limit = Math.min(200, Math.max(10, Number(req.query?.limit) || 100));
+    const rows = await queryAll(
+      `SELECT h.*, u.email AS user_email, u.full_name AS user_name
+       FROM wallet_holds h
+       LEFT JOIN users u ON u.id = h.user_id
+       ORDER BY h.created_at DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return res.json({
+      ok: true,
+      holds: rows.map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        userEmail: r.user_email || '',
+        userName: r.user_name || '',
+        holdKind: r.hold_kind,
+        heldAmountVnd: Number(r.held_amount_vnd) || 0,
+        settledAmountVnd: Number(r.settled_amount_vnd) || 0,
+        refundedAmountVnd: Number(r.refunded_amount_vnd) || 0,
+        status: r.status,
+        referenceType: r.reference_type || '',
+        referenceId: r.reference_id || '',
+        note: r.note || '',
+        createdAt: r.created_at,
+        expiresAt: r.expires_at,
+        resolvedAt: r.resolved_at || null
+      }))
+    });
+  } catch (err) {
+    console.error('Admin wallet-holds error:', err);
+    return res.status(500).json({ error: 'Không thể tải danh sách lệnh tạm giữ & hoàn tự động.' });
+  }
+});
+
+/**
+ * POST /api/admin/wallet-holds/recover — Quét ngay các lệnh tạm giữ quá hạn và tự động hoàn tiền/lượt
+ */
+router.post('/wallet-holds/recover', async (req, res) => {
+  try {
+    const recovered = await billing.recoverExpiredWalletHolds();
+    return res.json({ ok: true, ...recovered });
+  } catch (err) {
+    console.error('Admin recover wallet-holds error:', err);
+    return res.status(500).json({ error: 'Không thể quét hoàn các lệnh tạm giữ.' });
+  }
+});
+
 module.exports = router;

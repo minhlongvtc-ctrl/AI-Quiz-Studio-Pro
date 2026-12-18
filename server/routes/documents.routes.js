@@ -234,91 +234,86 @@ router.post('/upload-images', requireAuth, (req, res) => {
         });
       }
 
-      // Tính phí ví nguyên tử theo số trang ảnh (chung công thức: 1-5 trang = 5.000đ hoặc dùng thử miễn phí; từ trang 6 +1.000đ/trang)
+      // Tạm giữ nguyên tử qua wallet_holds (1-5 trang = free_trial 0đ hoặc 5.000đ; từ trang 6 +1.000đ/trang)
       const pageCount = files.length;
-      let usedFreeTrial = false;
-      if (pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED) {
-        const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
-        usedFreeTrial = trialRes.consumed;
-      }
-      const requiredCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: usedFreeTrial });
-      let chargedAmount = 0;
-
-      if (requiredCost > 0) {
-        try {
-          await billing.chargeWalletAtomic(req.user.id, requiredCost, {
-            referenceType: 'image_document_ocr',
-            referenceId: '',
-            note: `OCR tài liệu từ ${pageCount} trang ảnh sang Markdown`
+      const fullCost = billing.calculateImagePagesCost(pageCount, { useFreeTrial: false });
+      let hold;
+      try {
+        hold = await billing.beginBillableOperation(req.user.id, {
+          allowFreeTrial: pageCount <= billing.IMAGE_BASE_PAGES_INCLUDED,
+          costVnd: fullCost,
+          referenceType: 'image_document_ocr',
+          referenceId: '',
+          note: `OCR tài liệu từ ${pageCount} trang ảnh sang Markdown`
+        });
+      } catch (billErr) {
+        if (billErr.code === 'INSUFFICIENT_BALANCE') {
+          return res.status(402).json({
+            error: `Cần ${fullCost.toLocaleString('vi-VN')}đ để đọc ${pageCount} trang ảnh tài liệu (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+            code: 'INSUFFICIENT_BALANCE',
+            requiredAmount: fullCost,
+            currentBalance: billErr.currentBalance,
+            shortfall: billErr.shortfall,
+            pageCount
           });
-          chargedAmount = requiredCost;
-        } catch (billErr) {
-          if (billErr.code === 'INSUFFICIENT_BALANCE') {
-            return res.status(402).json({
-              error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để đọc ${pageCount} trang ảnh tài liệu (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-              code: 'INSUFFICIENT_BALANCE',
-              requiredAmount: requiredCost,
-              currentBalance: billErr.currentBalance,
-              shortfall: billErr.shortfall,
-              pageCount
-            });
-          }
-          throw billErr;
         }
+        throw billErr;
       }
+
+      const usedFreeTrial = hold.usedFreeTrial;
+      const chargedAmount = hold.chargedAmount;
 
       const customTitle = String(req.body?.title || '').trim();
       let parsed;
+      let id = '';
       try {
         parsed = await runWithTelemetryContext(
           { userId: req.user.id, featureAgent: 'image_document_ocr', metadata: { pageCount } },
           () => parseDocumentImagesToMarkdown(files, { titleHint: customTitle })
         );
+
+        if (!parsed || !String(parsed.extractedMarkdown || '').trim()) {
+          const emptyErr = new Error('AI không trích xuất được nội dung văn bản từ ảnh tải lên.');
+          emptyErr.statusCode = 503;
+          throw emptyErr;
+        }
+
+        id = newId('doc');
+        const now = new Date().toISOString();
+        const docName = customTitle || parsed.title || `Tài liệu ảnh (${files.length} trang)`;
+
+        await query(
+          `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13)`,
+          [
+            id,
+            req.user.id,
+            docName,
+            'image',
+            totalSize,
+            parsed.unitCount,
+            parsed.unitLabel,
+            `# ${docName}\n\n${parsed.extractedMarkdown}`,
+            parsed.summaryMarkdown,
+            JSON.stringify(parsed.outline),
+            parsed.charCount,
+            combinedHash,
+            now
+          ]
+        );
+
+        await billing.settleBillableOperation(hold.holdId, { referenceId: id });
       } catch (ocrErr) {
-        if (usedFreeTrial) {
-          try {
-            await billing.restoreFreeTrialAtomic(req.user.id);
-          } catch {
-            // ignore
-          }
+        try {
+          await billing.releaseBillableOperation(hold.holdId, {
+            reason: `Hoàn tự động 100% do lỗi OCR ${pageCount} trang ảnh`
+          });
+        } catch (relErr) {
+          console.error('OCR release hold error:', relErr?.message || relErr);
         }
-        if (chargedAmount > 0) {
-          try {
-            await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-              referenceType: 'image_document_ocr_refund',
-              referenceId: '',
-              note: `Hoàn tiền tự động 100% do lỗi OCR ${pageCount} trang ảnh`
-            });
-          } catch {
-            // ignore
-          }
-        }
+        ocrErr.walletNote = billing.buildFailureWalletNote(hold);
         throw ocrErr;
       }
-
-      const id = newId('doc');
-      const now = new Date().toISOString();
-      const docName = customTitle || parsed.title || `Tài liệu ảnh (${files.length} trang)`;
-
-      await query(
-        `INSERT INTO documents (id, user_id, original_name, file_type, file_size, unit_count, unit_label, extracted_markdown, summary_markdown, outline_json, char_count, content_hash, ai_summarized, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13)`,
-        [
-          id,
-          req.user.id,
-          docName,
-          'image',
-          totalSize,
-          parsed.unitCount,
-          parsed.unitLabel,
-          `# ${docName}\n\n${parsed.extractedMarkdown}`,
-          parsed.summaryMarkdown,
-          JSON.stringify(parsed.outline),
-          parsed.charCount,
-          combinedHash,
-          now
-        ]
-      );
 
       const [row, freeTrials, walletBalance] = await Promise.all([
         queryOne('SELECT * FROM documents WHERE id = $1', [id]),
@@ -338,6 +333,7 @@ router.post('/upload-images', requireAuth, (req, res) => {
       console.error('Upload image documents error:', err);
       return res.status(err.statusCode || 503).json({
         error: err.message || 'Không thể đọc nội dung ảnh tài liệu lúc này. Vui lòng thử lại.',
+        walletNote: err.walletNote || 'Tác vụ chưa hoàn tất — số dư ví & lượt dùng thử của bạn được bảo toàn.',
         code: err.code || 'AI_BUSY'
       });
     } finally {

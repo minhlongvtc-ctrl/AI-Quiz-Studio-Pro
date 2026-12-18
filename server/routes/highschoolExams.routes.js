@@ -187,41 +187,33 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
   const policy = resolveHighSchoolPolicy(input);
   const { matrix, specification } = buildHighSchoolMatrixAndSpec(policy);
 
-  let usedFreeTrial = false;
-  let chargedAmount = 0;
+  const fullPackCost = billing.calculateExamPackCost(input.count, { useFreeTrial: false });
+  let hold;
   try {
-    if (input.count === 1) {
-      const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
-      usedFreeTrial = trialRes.consumed;
+    hold = await billing.beginBillableOperation(req.user.id, {
+      allowFreeTrial: input.count === 1,
+      costVnd: fullPackCost,
+      referenceType: 'highschool_exam_generate',
+      referenceId: '',
+      note: `Tạo bộ ${input.count} đề THPT ${policy.shortName} Lớp ${policy.grade}`
+    });
+  } catch (billErr) {
+    if (billErr.code === 'INSUFFICIENT_BALANCE') {
+      return res.status(402).json({
+        error: `Cần ${fullPackCost.toLocaleString('vi-VN')}đ để tạo bộ ${input.count} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+        code: 'INSUFFICIENT_BALANCE',
+        requiredAmount: fullPackCost,
+        currentBalance: billErr.currentBalance,
+        shortfall: billErr.shortfall,
+        requestId: req.requestId
+      });
     }
-    const requiredCost = billing.calculateExamPackCost(input.count, { useFreeTrial: usedFreeTrial });
-
-    if (requiredCost > 0) {
-      try {
-        await billing.chargeWalletAtomic(req.user.id, requiredCost, {
-          referenceType: 'highschool_exam_generate',
-          referenceId: '',
-          note: `Tạo bộ ${input.count} đề THPT ${policy.shortName} Lớp ${policy.grade}`
-        });
-        chargedAmount = requiredCost;
-      } catch (billErr) {
-        if (billErr.code === 'INSUFFICIENT_BALANCE') {
-          return res.status(402).json({
-            error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để tạo bộ ${input.count} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-            code: 'INSUFFICIENT_BALANCE',
-            requiredAmount: requiredCost,
-            currentBalance: billErr.currentBalance,
-            shortfall: billErr.shortfall,
-            requestId: req.requestId
-          });
-        }
-        return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
-      }
-    }
-  } catch (preErr) {
-    console.error(`[${req.requestId}] HighSchool pre-billing error:`, preErr.message);
+    console.error(`[${req.requestId}] HighSchool pre-billing error:`, billErr.message);
     return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
   }
+
+  const usedFreeTrial = hold.usedFreeTrial;
+  let chargedAmount = hold.chargedAmount;
 
   try {
     const genRes = await runWithTelemetryContext(
@@ -234,6 +226,12 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
           userNote: input.prompt
         })
     );
+
+    if (!Array.isArray(genRes?.exams) || genRes.exams.length === 0) {
+      const emptyErr = new Error('Hệ thống AI không trả về được bộ đề THPT hợp lệ.');
+      emptyErr.statusCode = 503;
+      throw emptyErr;
+    }
 
     const id = newId('hsx');
     const now = new Date().toISOString();
@@ -269,6 +267,19 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
       ]
     );
 
+    const actualCost = usedFreeTrial
+      ? 0
+      : billing.calculateExamPackCost(genRes.exams.length, { useFreeTrial: false });
+    const settled = await billing.settleBillableOperation(hold.holdId, {
+      actualCostVnd: actualCost,
+      referenceId: id,
+      note:
+        !usedFreeTrial && genRes.exams.length < input.count
+          ? `Hoàn chênh lệch tự động THPT (${genRes.exams.length}/${input.count} đề)`
+          : ''
+    });
+    chargedAmount = settled.settledAmount;
+
     const [savedRow, freeTrials, walletBalance] = await Promise.all([
       queryOne('SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2', [id, req.user.id]),
       billing.getUserFreeTrialInfo(req.user.id),
@@ -285,27 +296,18 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
       walletBalance
     });
   } catch (err) {
-    if (usedFreeTrial) {
-      try {
-        await billing.restoreFreeTrialAtomic(req.user.id);
-      } catch {
-        // ignore
-      }
+    try {
+      await billing.releaseBillableOperation(hold.holdId, {
+        reason: `Hoàn tự động 100% do lỗi sinh đề THPT ${policy.shortName} Lớp ${policy.grade}`
+      });
+    } catch (refundErr) {
+      console.error(`[${req.requestId}] HighSchool release hold error:`, refundErr.message);
     }
-    if (chargedAmount > 0) {
-      try {
-        await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-          referenceType: 'highschool_exam_refund',
-          referenceId: '',
-          note: `Hoàn tiền tự động 100% do lỗi sinh đề THPT ${policy.shortName} Lớp ${policy.grade}`
-        });
-      } catch (refundErr) {
-        console.error(`[${req.requestId}] HighSchool refund error:`, refundErr.message);
-      }
-    }
+    const walletNote = billing.buildFailureWalletNote(hold);
     console.error(`[${req.requestId}] HighSchool generate error:`, err.message);
     return res.status(err.statusCode || 503).json({
-      error: 'Không thể tạo bộ đề THPT lúc này. Nếu đã trừ ví, hệ thống đã tự động hoàn tiền.',
+      error: `Không thể tạo bộ đề THPT lúc này. ${walletNote}`,
+      walletNote,
       code: 'HIGHSCHOOL_GENERATE_FAILED',
       requestId: req.requestId
     });
@@ -344,29 +346,29 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
   }
 
   const rerollCost = billing.calculateHighSchoolRerollCost();
-  let chargedAmount = 0;
-  if (rerollCost > 0) {
-    try {
-      await billing.chargeWalletAtomic(req.user.id, rerollCost, {
-        referenceType: 'highschool_reroll',
-        referenceId: row.id,
-        note: `Đổi 1 câu THPT ${row.subject} Lớp ${row.grade} (${section} #${questionIndex + 1})`
+  let hold;
+  try {
+    hold = await billing.beginBillableOperation(req.user.id, {
+      allowFreeTrial: false,
+      costVnd: rerollCost,
+      referenceType: 'highschool_reroll',
+      referenceId: row.id,
+      note: `Đổi 1 câu THPT ${row.subject} Lớp ${row.grade} (${section} #${questionIndex + 1})`
+    });
+  } catch (billErr) {
+    if (billErr.code === 'INSUFFICIENT_BALANCE') {
+      return res.status(402).json({
+        error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi câu hỏi này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+        code: 'INSUFFICIENT_BALANCE',
+        requiredAmount: rerollCost,
+        currentBalance: billErr.currentBalance,
+        shortfall: billErr.shortfall,
+        requestId: req.requestId
       });
-      chargedAmount = rerollCost;
-    } catch (billErr) {
-      if (billErr.code === 'INSUFFICIENT_BALANCE') {
-        return res.status(402).json({
-          error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi câu hỏi này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-          code: 'INSUFFICIENT_BALANCE',
-          requiredAmount: rerollCost,
-          currentBalance: billErr.currentBalance,
-          shortfall: billErr.shortfall,
-          requestId: req.requestId
-        });
-      }
-      return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
     }
+    return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
   }
+  const chargedAmount = hold.chargedAmount;
 
   try {
     const policy = resolveHighSchoolPolicy({
@@ -389,6 +391,10 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
         })
     );
 
+    if (!rerollRes?.question) {
+      throw new Error('AI không trả về câu hỏi thay thế hợp lệ.');
+    }
+
     targetExam[section][questionIndex] = rerollRes.question;
     const validation = validateSecondaryExam(targetExam, policy);
     exams[examIndex] = validation.exam;
@@ -398,6 +404,8 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
       'UPDATE highschool_exam_sets SET exams_json = $1, tokens_used = COALESCE(tokens_used, 0) + $2, updated_at = $3 WHERE id = $4 AND user_id = $5',
       [JSON.stringify(exams), rerollRes.tokensUsed, now, row.id, req.user.id]
     );
+
+    await billing.settleBillableOperation(hold.holdId, { referenceId: row.id });
 
     const [updated, walletBalance] = await Promise.all([
       queryOne('SELECT * FROM highschool_exam_sets WHERE id = $1 AND user_id = $2', [row.id, req.user.id]),
@@ -412,20 +420,18 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
       walletBalance
     });
   } catch (err) {
-    if (chargedAmount > 0) {
-      try {
-        await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-          referenceType: 'highschool_reroll_refund',
-          referenceId: row.id,
-          note: `Hoàn tiền tự động 100% do lỗi đổi câu THPT ${row.subject} Lớp ${row.grade}`
-        });
-      } catch (refundErr) {
-        console.error(`[${req.requestId}] HighSchool reroll refund error:`, refundErr.message);
-      }
+    try {
+      await billing.releaseBillableOperation(hold.holdId, {
+        reason: `Hoàn tiền tự động 100% do lỗi đổi câu THPT ${row.subject} Lớp ${row.grade}`
+      });
+    } catch (refundErr) {
+      console.error(`[${req.requestId}] HighSchool reroll release error:`, refundErr.message);
     }
+    const walletNote = billing.buildFailureWalletNote(hold);
     console.error(`[${req.requestId}] HighSchool reroll error:`, err.message);
     return res.status(503).json({
-      error: 'Không thể đổi câu hỏi lúc này. Hệ thống đã tự động hoàn tiền về ví.',
+      error: `Không thể đổi câu hỏi lúc này. ${walletNote}`,
+      walletNote,
       requestId: req.requestId
     });
   }

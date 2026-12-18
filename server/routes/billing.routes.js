@@ -110,17 +110,90 @@ router.get('/orders/:id', requireAuth, async (req, res) => {
 
 /**
  * POST /api/billing/sepay-webhook — Nhận biến động số dư tự động từ SePay
- * Xác thực bằng Header: Authorization: Apikey <SEPAY_WEBHOOK_SECRET>
+ * Ghi nhật ký đầy đủ mọi request (200/401/500) vào sepay_webhook_logs để Admin chẩn đoán tức thì
  */
 router.post('/sepay-webhook', async (req, res) => {
+  const payload = req.body && typeof req.body === 'object' ? req.body : {};
+  const ipAddress = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+  const txId = String(payload?.id || payload?.referenceCode || '').trim();
+  const transferContent = String(payload?.content || payload?.description || '').trim();
+  const parsedCode =
+    billing.extractOrderCodeFromContent(payload?.code) ||
+    billing.extractOrderCodeFromContent(transferContent) ||
+    '';
+  const amountVnd = Math.round(Number(payload?.transferAmount || payload?.amount || 0));
+  const gateway = String(payload?.gateway || '').trim();
+  const accountNumber = String(payload?.accountNumber || '').trim();
+
   try {
-    if (!billing.verifySepayWebhookAuth(req)) {
+    const auth = billing.verifySepayWebhookAuthDetailed(req);
+    if (!auth.ok) {
+      await billing.recordSepayWebhookLog({
+        httpStatus: 401,
+        authOk: false,
+        authScheme: auth.scheme,
+        matched: false,
+        outcome: 'auth_failed',
+        errorMessage: auth.reason,
+        sepayTxId: txId,
+        orderCode: parsedCode,
+        amountVnd,
+        gateway,
+        accountNumber,
+        transferContent,
+        rawPayload: payload,
+        ipAddress
+      });
       return res.status(401).json({ success: false, error: 'Unauthorized SePay webhook signature.' });
     }
-    const result = await billing.processSepayWebhook(req.body || {});
+
+    const result = await billing.processSepayWebhook(payload);
+    const outcome = result.ignored
+      ? `ignored:${result.reason || 'unknown'}`
+      : result.duplicate
+        ? result.alreadySettled
+          ? 'duplicate_already_settled'
+          : 'duplicate'
+        : result.matched
+          ? `credited:${result.status || 'paid'}`
+          : 'unmatched';
+
+    await billing.recordSepayWebhookLog({
+      httpStatus: 200,
+      authOk: true,
+      authScheme: auth.scheme,
+      matched: Boolean(result.matched),
+      outcome,
+      errorMessage: '',
+      sepayTxId: result.txId || txId,
+      orderCode: result.orderCode || parsedCode,
+      amountVnd,
+      gateway,
+      accountNumber,
+      transferContent,
+      rawPayload: payload,
+      ipAddress
+    });
+
     return res.status(200).json({ success: true, ...result });
   } catch (err) {
     console.error('SePay webhook error:', err);
+    await billing.recordSepayWebhookLog({
+      httpStatus: 500,
+      authOk: true,
+      authScheme: 'verified',
+      matched: false,
+      outcome: 'server_error',
+      errorMessage: err?.message || 'Webhook processing failed',
+      sepayTxId: txId,
+      orderCode: parsedCode,
+      amountVnd,
+      gateway,
+      accountNumber,
+      transferContent,
+      rawPayload: payload,
+      ipAddress
+    });
     return res.status(500).json({ success: false, error: err.message || 'Webhook processing failed' });
   }
 });

@@ -60,6 +60,9 @@ export default function AdminDashboardPage() {
   const [ledger, setLedger] = useState([]);
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState('all');
   const [auditLogs, setAuditLogs] = useState([]);
+  const [webhookLogs, setWebhookLogs] = useState([]);
+  const [walletHolds, setWalletHolds] = useState([]);
+  const [recoveringHolds, setRecoveringHolds] = useState(false);
 
   // User Detail Drawer
   const [drawerUser, setDrawerUser] = useState(null);
@@ -96,17 +99,44 @@ export default function AdminDashboardPage() {
   };
 
   const loadUnmatched = async () => {
-    const res = await api.get('/api/admin/unmatched');
-    if (res?.ok) setUnmatched(res.unmatched || []);
+    const [uRes, whRes] = await Promise.all([
+      api.get('/api/admin/unmatched'),
+      api.get('/api/admin/webhook-logs?limit=60')
+    ]);
+    if (uRes?.ok) setUnmatched(uRes.unmatched || []);
+    if (whRes?.ok) setWebhookLogs(whRes.logs || []);
   };
 
   const loadLedgerAndAudit = async (t = ledgerTypeFilter) => {
-    const [lRes, aRes] = await Promise.all([
+    const [lRes, aRes, hRes] = await Promise.all([
       api.get(`/api/admin/ledger?type=${encodeURIComponent(t)}`),
-      api.get('/api/admin/audit-logs')
+      api.get('/api/admin/audit-logs'),
+      api.get('/api/admin/wallet-holds?limit=80')
     ]);
     if (lRes?.ok) setLedger(lRes.ledger || []);
     if (aRes?.ok) setAuditLogs(aRes.logs || []);
+    if (hRes?.ok) setWalletHolds(hRes.holds || []);
+  };
+
+  const handleRecoverWalletHolds = async () => {
+    setRecoveringHolds(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.post('/api/admin/wallet-holds/recover', {});
+      if (res?.ok) {
+        setNotice(
+          res.releasedCount > 0
+            ? `Đã tự động hoàn ${res.releasedCount} lệnh treo (${(res.refundedVndTotal || 0).toLocaleString('vi-VN')}đ, ${res.restoredTrialsCount || 0} lượt miễn phí).`
+            : 'Không có lệnh tạm giữ quá hạn nào bị treo.'
+        );
+        await refreshAll();
+      }
+    } catch (err) {
+      setError(err.message || 'Không thể quét hoàn các lệnh tạm giữ.');
+    } finally {
+      setRecoveringHolds(false);
+    }
   };
 
   const refreshAll = async () => {
@@ -753,6 +783,77 @@ export default function AdminDashboardPage() {
                 ))}
               </div>
             )}
+
+            {/* Nhật ký gọi Webhook SePay để chẩn đoán tức thì (200 / 401 / 500) */}
+            <div className="pt-4 mt-4 border-t border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    Nhật ký gọi Webhook SePay ({webhookLogs.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Ghi nhận mọi request tới <code>/api/billing/sepay-webhook</code> (kể cả lỗi 401 sai API Key hoặc lạc mã) để soi nguyên nhân không tự cộng ví.
+                  </p>
+                </div>
+              </div>
+              {webhookLogs.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400">
+                  Chưa có request nào gọi vào endpoint <code>/api/billing/sepay-webhook</code>. Nếu đã chuyển khoản mà bảng này vẫn trống, hãy kiểm tra lại URL Webhook trên my.sepay.vn.
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[300px]">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-600 text-left">
+                        <th className="p-2">Thời gian</th>
+                        <th className="p-2">HTTP</th>
+                        <th className="p-2">Kết quả</th>
+                        <th className="p-2">Mã đơn</th>
+                        <th className="p-2 text-right">Số tiền</th>
+                        <th className="p-2">Nội dung / Lý do lỗi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {webhookLogs.map((w) => (
+                        <tr key={w.id} className="hover:bg-slate-50">
+                          <td className="p-2 text-slate-500 whitespace-nowrap">
+                            {new Date(w.createdAt).toLocaleString('vi-VN')}
+                          </td>
+                          <td className="p-2 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-black text-[11px] ${
+                                w.httpStatus === 200
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : w.httpStatus === 401
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {w.httpStatus}
+                            </span>
+                          </td>
+                          <td className="p-2 font-mono text-[11px] text-slate-700">
+                            {w.outcome || (w.matched ? 'matched' : 'unmatched')}
+                            {w.authScheme ? ` (${w.authScheme})` : ''}
+                          </td>
+                          <td className="p-2 font-mono font-bold text-slate-800">{w.orderCode || '—'}</td>
+                          <td className="p-2 text-right font-bold text-emerald-700 whitespace-nowrap">
+                            {w.amountVnd > 0 ? `+${w.amountVnd.toLocaleString('vi-VN')}đ` : '—'}
+                          </td>
+                          <td className="p-2 text-slate-600">
+                            {w.errorMessage ? (
+                              <span className="text-rose-600 font-semibold">{w.errorMessage}</span>
+                            ) : (
+                              w.transferContent || '—'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -822,6 +923,98 @@ export default function AdminDashboardPage() {
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            {/* Wallet Holds — Theo dõi Tạm giữ, Chốt & Hoàn tự động (Free Trial ≠ Hoàn tiền) */}
+            <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    Lệnh Tạm giữ &amp; Hoàn tự động (Wallet Holds — {walletHolds.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Mọi tác vụ AI đều tạm giữ trước và chỉ chốt khi trả đề hợp lệ. Lượt miễn phí lỗi chỉ hoàn lượt (0đ), tiền ví lỗi tự động hoàn 100% (kể cả khi server restart sau 5 phút).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={recoveringHolds}
+                  onClick={handleRecoverWalletHolds}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  {recoveringHolds ? 'Đang quét...' : 'Quét hoàn lệnh treo ngay'}
+                </button>
+              </div>
+              {walletHolds.length === 0 ? (
+                <p className="text-xs text-slate-400">Chưa có lệnh tạm giữ nào được ghi nhận.</p>
+              ) : (
+                <div className="overflow-x-auto max-h-[300px]">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-600 text-left">
+                        <th className="p-2">Thời gian</th>
+                        <th className="p-2">Người dùng</th>
+                        <th className="p-2">Loại nguồn</th>
+                        <th className="p-2">Trạng thái</th>
+                        <th className="p-2 text-right">Tạm giữ</th>
+                        <th className="p-2 text-right">Đã chốt</th>
+                        <th className="p-2 text-right">Đã tự hoàn</th>
+                        <th className="p-2">Ghi chú</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {walletHolds.map((h) => (
+                        <tr key={h.id} className="hover:bg-slate-50">
+                          <td className="p-2 text-slate-500 whitespace-nowrap">
+                            {new Date(h.createdAt).toLocaleString('vi-VN')}
+                          </td>
+                          <td className="p-2 font-semibold">{h.userEmail}</td>
+                          <td className="p-2 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                h.holdKind === 'free_trial'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {h.holdKind === 'free_trial' ? 'Lượt miễn phí (0đ)' : 'Tiền ví'}
+                            </span>
+                          </td>
+                          <td className="p-2 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                h.status === 'settled'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : h.status === 'held'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {h.status === 'settled'
+                                ? 'Đã chốt'
+                                : h.status === 'held'
+                                  ? 'Đang xử lý'
+                                  : h.status === 'expired_released'
+                                    ? 'Quá hạn → Tự hoàn'
+                                    : 'Lỗi → Đã tự hoàn'}
+                            </span>
+                          </td>
+                          <td className="p-2 text-right font-semibold whitespace-nowrap">
+                            {h.heldAmountVnd.toLocaleString('vi-VN')}đ
+                          </td>
+                          <td className="p-2 text-right font-bold text-slate-800 whitespace-nowrap">
+                            {h.settledAmountVnd.toLocaleString('vi-VN')}đ
+                          </td>
+                          <td className="p-2 text-right font-black text-amber-700 whitespace-nowrap">
+                            {h.refundedAmountVnd > 0 ? `+${h.refundedAmountVnd.toLocaleString('vi-VN')}đ` : '0đ'}
+                          </td>
+                          <td className="p-2 text-slate-600">{h.note || h.referenceType}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Admin Audit Logs */}

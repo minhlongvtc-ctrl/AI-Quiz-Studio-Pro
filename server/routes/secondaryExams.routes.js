@@ -179,41 +179,33 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
   const policy = resolveExamPolicy(input);
   const { matrix, specification } = buildMatrixAndSpec(policy);
 
-  let usedFreeTrial = false;
-  let chargedAmount = 0;
+  const fullPackCost = billing.calculateExamPackCost(input.count, { useFreeTrial: false });
+  let hold;
   try {
-    if (input.count === 1) {
-      const trialRes = await billing.consumeFreeTrialAtomic(req.user.id);
-      usedFreeTrial = trialRes.consumed;
+    hold = await billing.beginBillableOperation(req.user.id, {
+      allowFreeTrial: input.count === 1,
+      costVnd: fullPackCost,
+      referenceType: 'secondary_exam_generate',
+      referenceId: '',
+      note: `Tạo bộ ${input.count} đề THCS ${policy.shortName} Lớp ${policy.grade}`
+    });
+  } catch (billErr) {
+    if (billErr.code === 'INSUFFICIENT_BALANCE') {
+      return res.status(402).json({
+        error: `Cần ${fullPackCost.toLocaleString('vi-VN')}đ để tạo bộ ${input.count} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+        code: 'INSUFFICIENT_BALANCE',
+        requiredAmount: fullPackCost,
+        currentBalance: billErr.currentBalance,
+        shortfall: billErr.shortfall,
+        requestId: req.requestId
+      });
     }
-    const requiredCost = billing.calculateExamPackCost(input.count, { useFreeTrial: usedFreeTrial });
-
-    if (requiredCost > 0) {
-      try {
-        await billing.chargeWalletAtomic(req.user.id, requiredCost, {
-          referenceType: 'secondary_exam_generate',
-          referenceId: '',
-          note: `Tạo bộ ${input.count} đề THCS ${policy.shortName} Lớp ${policy.grade}`
-        });
-        chargedAmount = requiredCost;
-      } catch (billErr) {
-        if (billErr.code === 'INSUFFICIENT_BALANCE') {
-          return res.status(402).json({
-            error: `Cần ${requiredCost.toLocaleString('vi-VN')}đ để tạo bộ ${input.count} đề (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-            code: 'INSUFFICIENT_BALANCE',
-            requiredAmount: requiredCost,
-            currentBalance: billErr.currentBalance,
-            shortfall: billErr.shortfall,
-            requestId: req.requestId
-          });
-        }
-        return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
-      }
-    }
-  } catch (preErr) {
-    console.error(`[${req.requestId}] Secondary pre-billing error:`, preErr.message);
+    console.error(`[${req.requestId}] Secondary pre-billing error:`, billErr.message);
     return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
   }
+
+  const usedFreeTrial = hold.usedFreeTrial;
+  let chargedAmount = hold.chargedAmount;
 
   try {
     const genRes = await runWithTelemetryContext(
@@ -226,6 +218,12 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
           userNote: input.prompt
         })
     );
+
+    if (!Array.isArray(genRes?.exams) || genRes.exams.length === 0) {
+      const emptyErr = new Error('Hệ thống AI không trả về được bộ đề THCS hợp lệ.');
+      emptyErr.statusCode = 503;
+      throw emptyErr;
+    }
 
     const id = newId('sec');
     const now = new Date().toISOString();
@@ -260,6 +258,19 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
       ]
     );
 
+    const actualCost = usedFreeTrial
+      ? 0
+      : billing.calculateExamPackCost(genRes.exams.length, { useFreeTrial: false });
+    const settled = await billing.settleBillableOperation(hold.holdId, {
+      actualCostVnd: actualCost,
+      referenceId: id,
+      note:
+        !usedFreeTrial && genRes.exams.length < input.count
+          ? `Hoàn chênh lệch tự động THCS (${genRes.exams.length}/${input.count} đề)`
+          : ''
+    });
+    chargedAmount = settled.settledAmount;
+
     const [savedRow, freeTrials, walletBalance] = await Promise.all([
       queryOne('SELECT * FROM secondary_exam_sets WHERE id = $1 AND user_id = $2', [id, req.user.id]),
       billing.getUserFreeTrialInfo(req.user.id),
@@ -276,28 +287,18 @@ router.post('/generate', requireAuth, generateRateLimit, async (req, res) => {
       walletBalance
     });
   } catch (err) {
-    // Hoàn lượt dùng thử hoặc hoàn tiền tự động nếu AI thất bại
-    if (usedFreeTrial) {
-      try {
-        await billing.restoreFreeTrialAtomic(req.user.id);
-      } catch {
-        // ignore
-      }
+    try {
+      await billing.releaseBillableOperation(hold.holdId, {
+        reason: `Hoàn tự động 100% do lỗi sinh đề THCS ${policy.shortName} Lớp ${policy.grade}`
+      });
+    } catch (refundErr) {
+      console.error(`[${req.requestId}] Secondary release hold error:`, refundErr.message);
     }
-    if (chargedAmount > 0) {
-      try {
-        await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-          referenceType: 'secondary_exam_refund',
-          referenceId: '',
-          note: `Hoàn tiền tự động do lỗi sinh đề THCS ${policy.shortName} Lớp ${policy.grade}`
-        });
-      } catch (refundErr) {
-        console.error(`[${req.requestId}] Refund error:`, refundErr.message);
-      }
-    }
+    const walletNote = billing.buildFailureWalletNote(hold);
     console.error(`[${req.requestId}] Secondary generate error:`, err.message);
     return res.status(err.statusCode || 503).json({
-      error: 'Không thể tạo bộ đề THCS lúc này. Nếu đã trừ ví, hệ thống đã tự động hoàn tiền.',
+      error: `Không thể tạo bộ đề THCS lúc này. ${walletNote}`,
+      walletNote,
       code: 'SECONDARY_GENERATE_FAILED',
       requestId: req.requestId
     });
@@ -335,31 +336,31 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
     return res.status(404).json({ error: 'Không tìm thấy câu hỏi cần đổi.', requestId: req.requestId });
   }
 
-  // Thu phí 1.000đ / lần đổi câu THCS (trừ ví nguyên tử trước khi gọi AI; tự hoàn tiền nếu lỗi)
+  // Thu phí 1.000đ / lần đổi câu THCS qua wallet_holds (tự động hoàn 100% nếu AI lỗi hoặc treo)
   const rerollCost = billing.calculateSecondaryRerollCost();
-  let chargedAmount = 0;
-  if (rerollCost > 0) {
-    try {
-      await billing.chargeWalletAtomic(req.user.id, rerollCost, {
-        referenceType: 'secondary_reroll',
-        referenceId: row.id,
-        note: `Đổi 1 câu THCS ${row.subject} Lớp ${row.grade} (${section} #${questionIndex + 1})`
+  let hold;
+  try {
+    hold = await billing.beginBillableOperation(req.user.id, {
+      allowFreeTrial: false,
+      costVnd: rerollCost,
+      referenceType: 'secondary_reroll',
+      referenceId: row.id,
+      note: `Đổi 1 câu THCS ${row.subject} Lớp ${row.grade} (${section} #${questionIndex + 1})`
+    });
+  } catch (billErr) {
+    if (billErr.code === 'INSUFFICIENT_BALANCE') {
+      return res.status(402).json({
+        error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi câu hỏi này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
+        code: 'INSUFFICIENT_BALANCE',
+        requiredAmount: rerollCost,
+        currentBalance: billErr.currentBalance,
+        shortfall: billErr.shortfall,
+        requestId: req.requestId
       });
-      chargedAmount = rerollCost;
-    } catch (billErr) {
-      if (billErr.code === 'INSUFFICIENT_BALANCE') {
-        return res.status(402).json({
-          error: `Cần ${rerollCost.toLocaleString('vi-VN')}đ để đổi câu hỏi này (số dư hiện tại: ${billErr.currentBalance.toLocaleString('vi-VN')}đ).`,
-          code: 'INSUFFICIENT_BALANCE',
-          requiredAmount: rerollCost,
-          currentBalance: billErr.currentBalance,
-          shortfall: billErr.shortfall,
-          requestId: req.requestId
-        });
-      }
-      return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
     }
+    return res.status(500).json({ error: 'Không thể xử lý giao dịch ví.', requestId: req.requestId });
   }
+  const chargedAmount = hold.chargedAmount;
 
   try {
     const policy = resolveExamPolicy({
@@ -381,6 +382,10 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
         })
     );
 
+    if (!rerollRes?.question) {
+      throw new Error('AI không trả về câu hỏi thay thế hợp lệ.');
+    }
+
     targetExam[section][questionIndex] = rerollRes.question;
     const validation = validateSecondaryExam(targetExam, policy);
     exams[examIndex] = validation.exam;
@@ -390,6 +395,8 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
       'UPDATE secondary_exam_sets SET exams_json = $1, tokens_used = COALESCE(tokens_used, 0) + $2, updated_at = $3 WHERE id = $4 AND user_id = $5',
       [JSON.stringify(exams), rerollRes.tokensUsed, now, row.id, req.user.id]
     );
+
+    await billing.settleBillableOperation(hold.holdId, { referenceId: row.id });
 
     const [updated, walletBalance] = await Promise.all([
       queryOne('SELECT * FROM secondary_exam_sets WHERE id = $1 AND user_id = $2', [row.id, req.user.id]),
@@ -404,20 +411,18 @@ router.post('/:id/reroll-question', requireAuth, generateRateLimit, async (req, 
       walletBalance
     });
   } catch (err) {
-    if (chargedAmount > 0) {
-      try {
-        await billing.refundWalletAtomic(req.user.id, chargedAmount, {
-          referenceType: 'secondary_reroll_refund',
-          referenceId: row.id,
-          note: `Hoàn tiền tự động 100% do lỗi đổi câu THCS ${row.subject} Lớp ${row.grade}`
-        });
-      } catch (refundErr) {
-        console.error(`[${req.requestId}] Secondary reroll refund error:`, refundErr.message);
-      }
+    try {
+      await billing.releaseBillableOperation(hold.holdId, {
+        reason: `Hoàn tiền tự động 100% do lỗi đổi câu THCS ${row.subject} Lớp ${row.grade}`
+      });
+    } catch (refundErr) {
+      console.error(`[${req.requestId}] Secondary reroll release error:`, refundErr.message);
     }
+    const walletNote = billing.buildFailureWalletNote(hold);
     console.error(`[${req.requestId}] Secondary reroll error:`, err.message);
     return res.status(503).json({
-      error: 'Không thể đổi câu hỏi lúc này. Hệ thống đã tự động hoàn tiền về ví.',
+      error: `Không thể đổi câu hỏi lúc này. ${walletNote}`,
+      walletNote,
       requestId: req.requestId
     });
   }

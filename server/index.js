@@ -8,6 +8,7 @@ const dbApi = require('./db/database');
 const { initDatabase, closeDatabase, query } = dbApi;
 const { requestId, securityHeaders, csrfProtection, rateLimit, errorHandler } = require('./middleware/security');
 const roomMgr = require('./services/roomManager');
+const billing = require('./services/billingService');
 
 const authRoutes = require('./routes/auth.routes');
 const uploadsRoutes = require('./routes/uploads.routes');
@@ -133,6 +134,18 @@ app.use((err, req, res, _next) => {
 
 async function startServer() {
   await initDatabase();
+
+  // Tự động quét hoàn mọi lệnh tạm giữ bị treo từ phiên chạy trước (nếu server từng restart/OOM giữa chừng)
+  try {
+    const recovered = await billing.recoverExpiredWalletHolds();
+    if (recovered.releasedCount > 0) {
+      console.log(
+        `[WalletHolds] Đã tự động hoàn ${recovered.releasedCount} lệnh treo (${recovered.refundedVndTotal.toLocaleString('vi-VN')}đ, ${recovered.restoredTrialsCount} lượt miễn phí).`
+      );
+    }
+  } catch (err) {
+    console.warn('[WalletHolds] Startup recovery warning:', err?.message || err);
+  }
 
   const server = app.listen(env.PORT, '0.0.0.0', () => {
     const ip = roomMgr.getLocalIPv4();

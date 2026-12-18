@@ -1,9 +1,10 @@
 const crypto = require('crypto');
 const env = require('../config/env');
-const { query, queryOne, withTransaction, newId } = require('../db/database');
+const { query, queryOne, queryAll, withTransaction, newId } = require('../db/database');
 
 const ORDER_CODE_PREFIX = 'AIQUIZ';
 const ORDER_EXPIRE_MINUTES = 20;
+const DEFAULT_HOLD_TTL_MS = 5 * 60 * 1000;
 
 const MAX_FREE_TRIALS = 3;
 const IMAGE_BASE_PAGES_INCLUDED = 5;
@@ -38,7 +39,9 @@ function calculateImagePagesCost(pageCount, { useFreeTrial = false } = {}) {
 }
 
 function calculateExamPackCost(examCount, { useFreeTrial = false } = {}) {
-  const n = Math.max(1, Math.min(10, Number(examCount) || 1));
+  const raw = Math.floor(Number(examCount) || 0);
+  if (raw <= 0) return 0;
+  const n = Math.min(10, raw);
   if (n <= 1 && useFreeTrial) return 0;
   return Math.min(env.MAX_PACK_PRICE_VND, n * env.PRICE_PER_EXAM_VND);
 }
@@ -321,20 +324,414 @@ async function refundWalletAtomic(
   );
 }
 
-function verifySepayWebhookAuth(req) {
+function verifySepayWebhookAuthDetailed(req) {
   const secret = String(env.SEPAY_WEBHOOK_SECRET || '').trim();
-  if (!secret) return false;
+  if (!secret) {
+    return { ok: false, scheme: 'missing_server_secret', reason: 'SEPAY_WEBHOOK_SECRET chưa được cấu hình trên server.' };
+  }
   const authHeader = String(req.get('authorization') || '').trim();
   let token = '';
+  let scheme = 'none';
+
   if (/^apikey\s+/i.test(authHeader)) {
     token = authHeader.replace(/^apikey\s+/i, '').trim();
+    scheme = 'authorization_apikey';
   } else if (/^bearer\s+/i.test(authHeader)) {
     token = authHeader.replace(/^bearer\s+/i, '').trim();
+    scheme = 'authorization_bearer';
+  } else if (authHeader && !/\s/.test(authHeader)) {
+    token = authHeader;
+    scheme = 'authorization_raw';
   } else if (req.get('x-sepay-apikey')) {
     token = String(req.get('x-sepay-apikey')).trim();
+    scheme = 'x-sepay-apikey';
+  } else if (req.get('x-api-key')) {
+    token = String(req.get('x-api-key')).trim();
+    scheme = 'x-api-key';
   }
-  if (!token || token.length !== secret.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(secret));
+
+  if (!token) {
+    return { ok: false, scheme, reason: 'Thiếu header chứng thực API Key (Authorization: Apikey <key>).' };
+  }
+
+  const tokenBuf = Buffer.from(token, 'utf8');
+  const secretBuf = Buffer.from(secret, 'utf8');
+  if (tokenBuf.length !== secretBuf.length) {
+    return { ok: false, scheme, reason: 'API Key không khớp độ dài với SEPAY_WEBHOOK_SECRET trên server.' };
+  }
+  const ok = crypto.timingSafeEqual(tokenBuf, secretBuf);
+  return {
+    ok,
+    scheme,
+    reason: ok ? 'ok' : 'API Key không khớp với SEPAY_WEBHOOK_SECRET trên server.'
+  };
+}
+
+function verifySepayWebhookAuth(req) {
+  return verifySepayWebhookAuthDetailed(req).ok;
+}
+
+/**
+ * Ghi nhật ký mọi request gọi vào /api/billing/sepay-webhook (fail-safe, không làm gián đoạn phản hồi)
+ */
+async function recordSepayWebhookLog({
+  httpStatus = 200,
+  authOk = false,
+  authScheme = '',
+  matched = false,
+  outcome = '',
+  errorMessage = '',
+  sepayTxId = '',
+  orderCode = '',
+  amountVnd = 0,
+  gateway = '',
+  accountNumber = '',
+  transferContent = '',
+  rawPayload = null,
+  ipAddress = ''
+} = {}) {
+  try {
+    let rawJson = '';
+    if (rawPayload !== null && rawPayload !== undefined) {
+      rawJson = typeof rawPayload === 'string' ? rawPayload : JSON.stringify(rawPayload);
+      if (rawJson.length > 8000) rawJson = rawJson.slice(0, 8000);
+    }
+    await query(
+      `INSERT INTO sepay_webhook_logs (
+        id, http_status, auth_ok, auth_scheme, matched, outcome, error_message,
+        sepay_tx_id, order_code, amount_vnd, gateway, account_number, transfer_content,
+        raw_payload_json, ip_address, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+      [
+        newId('whk'),
+        Number(httpStatus) || 200,
+        authOk ? 1 : 0,
+        String(authScheme || '').slice(0, 60),
+        matched ? 1 : 0,
+        String(outcome || '').slice(0, 80),
+        String(errorMessage || '').slice(0, 300),
+        String(sepayTxId || '').slice(0, 120),
+        String(orderCode || '').slice(0, 40),
+        Math.round(Number(amountVnd) || 0),
+        String(gateway || '').slice(0, 80),
+        String(accountNumber || '').slice(0, 60),
+        String(transferContent || '').slice(0, 300),
+        rawJson,
+        String(ipAddress || '').slice(0, 80),
+        new Date().toISOString()
+      ]
+    );
+  } catch (err) {
+    console.warn('[sepay_webhook_logs] Failed to persist log:', err?.message || err);
+  }
+}
+
+/**
+ * Cơ chế Tạm giữ & Chốt nguyên tử (wallet_holds):
+ * - Khóa cứng phân tách: hold_kind = 'free_trial' (0đ, lỗi chỉ hoàn lượt, TUYỆT ĐỐI không hoàn tiền)
+ *   vs hold_kind = 'wallet' (>0đ, lỗi tự động hoàn 100% về ví).
+ */
+async function beginBillableOperation(
+  userId,
+  {
+    allowFreeTrial = false,
+    costVnd = 0,
+    referenceType = '',
+    referenceId = '',
+    note = '',
+    ttlMs = DEFAULT_HOLD_TTL_MS
+  } = {}
+) {
+  const safeCost = Math.max(0, Math.round(Number(costVnd) || 0));
+  const now = Date.now();
+  const createdAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + Math.max(30_000, Number(ttlMs) || DEFAULT_HOLD_TTL_MS)).toISOString();
+
+  return runAtomic(async (tx) => {
+    const user = await tx.queryOne(
+      'SELECT id, wallet_balance, free_trials_used FROM users WHERE id = $1 FOR UPDATE',
+      [userId]
+    );
+    if (!user) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const usedTrials = Math.max(0, Number(user.free_trials_used) || 0);
+    const currentBalance = Number(user.wallet_balance) || 0;
+
+    if (allowFreeTrial && usedTrials < MAX_FREE_TRIALS) {
+      const nextUsed = usedTrials + 1;
+      await tx.query('UPDATE users SET free_trials_used = $1 WHERE id = $2', [nextUsed, userId]);
+      const holdId = newId('hld');
+      await tx.query(
+        `INSERT INTO wallet_holds (
+          id, user_id, hold_kind, held_amount_vnd, settled_amount_vnd, refunded_amount_vnd,
+          status, reference_type, reference_id, note, created_at, expires_at, resolved_at
+        ) VALUES ($1, $2, 'free_trial', 0, 0, 0, 'held', $3, $4, $5, $6, $7, NULL)`,
+        [holdId, userId, referenceType, referenceId, note || 'Dùng 1 lượt dùng thử miễn phí', createdAt, expiresAt]
+      );
+      return {
+        holdId,
+        holdKind: 'free_trial',
+        usedFreeTrial: true,
+        chargedAmount: 0,
+        balanceAfter: currentBalance
+      };
+    }
+
+    if (safeCost <= 0) {
+      return {
+        holdId: null,
+        holdKind: 'none',
+        usedFreeTrial: false,
+        chargedAmount: 0,
+        balanceAfter: currentBalance
+      };
+    }
+
+    const mutation = await applyWalletMutationInTx(tx, {
+      userId,
+      type: 'exam_charge',
+      deltaVnd: -safeCost,
+      referenceType,
+      referenceId,
+      note: note || `Khấu trừ phí tác vụ AI (${safeCost.toLocaleString('vi-VN')}đ)`,
+      actorId: userId,
+      allowNegative: false
+    });
+
+    const holdId = newId('hld');
+    await tx.query(
+      `INSERT INTO wallet_holds (
+        id, user_id, hold_kind, held_amount_vnd, settled_amount_vnd, refunded_amount_vnd,
+        status, reference_type, reference_id, note, created_at, expires_at, resolved_at
+      ) VALUES ($1, $2, 'wallet', $3, 0, 0, 'held', $4, $5, $6, $7, $8, NULL)`,
+      [holdId, userId, safeCost, referenceType, referenceId, note || '', createdAt, expiresAt]
+    );
+
+    return {
+      holdId,
+      holdKind: 'wallet',
+      usedFreeTrial: false,
+      chargedAmount: safeCost,
+      balanceAfter: mutation.balanceAfter
+    };
+  });
+}
+
+async function settleBillableOperation(
+  holdId,
+  { actualCostVnd = null, referenceId = '', note = '' } = {}
+) {
+  if (!holdId) {
+    return { settled: false, holdKind: 'none', settledAmount: 0, refundedAmount: 0 };
+  }
+
+  return runAtomic(async (tx) => {
+    const hold = await tx.queryOne('SELECT * FROM wallet_holds WHERE id = $1 FOR UPDATE', [holdId]);
+    if (!hold || hold.status !== 'held') {
+      return {
+        settled: false,
+        alreadyResolved: true,
+        holdKind: hold?.hold_kind || 'none',
+        settledAmount: Number(hold?.settled_amount_vnd) || 0,
+        refundedAmount: Number(hold?.refunded_amount_vnd) || 0
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const finalRefId = String(referenceId || hold.reference_id || '');
+
+    if (hold.hold_kind === 'free_trial') {
+      await tx.query(
+        `UPDATE wallet_holds
+         SET status = 'settled', settled_amount_vnd = 0, refunded_amount_vnd = 0,
+             reference_id = $1, resolved_at = $2
+         WHERE id = $3`,
+        [finalRefId, nowIso, hold.id]
+      );
+      return { settled: true, holdKind: 'free_trial', settledAmount: 0, refundedAmount: 0 };
+    }
+
+    const held = Math.max(0, Number(hold.held_amount_vnd) || 0);
+    const finalCost =
+      actualCostVnd === null || actualCostVnd === undefined
+        ? held
+        : Math.max(0, Math.min(held, Math.round(Number(actualCostVnd) || 0)));
+    const refundDiff = Math.max(0, held - finalCost);
+
+    if (refundDiff > 0) {
+      await applyWalletMutationInTx(tx, {
+        userId: hold.user_id,
+        type: 'ai_refund',
+        deltaVnd: refundDiff,
+        referenceType: `${hold.reference_type || 'ai'}_partial_refund`,
+        referenceId: finalRefId || hold.id,
+        note: note || `Hoàn chênh lệch tự động (${refundDiff.toLocaleString('vi-VN')}đ)`,
+        actorId: 'system',
+        allowNegative: true
+      });
+    }
+
+    await tx.query(
+      `UPDATE wallet_holds
+       SET status = 'settled', settled_amount_vnd = $1, refunded_amount_vnd = $2,
+           reference_id = $3, note = COALESCE(NULLIF($4, ''), note), resolved_at = $5
+       WHERE id = $6`,
+      [finalCost, refundDiff, finalRefId, note || '', nowIso, hold.id]
+    );
+
+    return {
+      settled: true,
+      holdKind: 'wallet',
+      settledAmount: finalCost,
+      refundedAmount: refundDiff
+    };
+  });
+}
+
+async function releaseBillableOperation(holdId, { reason = '', expired = false } = {}) {
+  if (!holdId) {
+    return { released: false, holdKind: 'none', refundedAmount: 0, restoredTrial: false };
+  }
+
+  return runAtomic(async (tx) => {
+    const hold = await tx.queryOne('SELECT * FROM wallet_holds WHERE id = $1 FOR UPDATE', [holdId]);
+    if (!hold || hold.status !== 'held') {
+      return {
+        released: false,
+        alreadyResolved: true,
+        holdKind: hold?.hold_kind || 'none',
+        refundedAmount: Number(hold?.refunded_amount_vnd) || 0,
+        restoredTrial: false
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextStatus = expired ? 'expired_released' : 'released';
+    const cleanReason =
+      String(reason || '').trim() ||
+      (expired
+        ? 'Tự động hoàn do quá thời gian xử lý (server timeout/restart)'
+        : 'Tự động hoàn do AI không trả về kết quả hợp lệ');
+
+    // KHÓA CỨNG: hold_kind === 'free_trial' CHỈ hoàn lại lượt dùng thử, TUYỆT ĐỐI KHÔNG hoàn tiền vào ví!
+    if (hold.hold_kind === 'free_trial') {
+      const user = await tx.queryOne(
+        'SELECT free_trials_used FROM users WHERE id = $1 FOR UPDATE',
+        [hold.user_id]
+      );
+      if (user) {
+        const nextUsed = Math.max(0, (Number(user.free_trials_used) || 0) - 1);
+        await tx.query('UPDATE users SET free_trials_used = $1 WHERE id = $2', [nextUsed, hold.user_id]);
+      }
+
+      await tx.query(
+        `UPDATE wallet_holds
+         SET status = $1, settled_amount_vnd = 0, refunded_amount_vnd = 0,
+             note = $2, resolved_at = $3
+         WHERE id = $4`,
+        [nextStatus, `Hoàn lượt dùng thử miễn phí: ${cleanReason}`, nowIso, hold.id]
+      );
+
+      return {
+        released: true,
+        holdKind: 'free_trial',
+        refundedAmount: 0,
+        restoredTrial: true
+      };
+    }
+
+    const held = Math.max(0, Number(hold.held_amount_vnd) || 0);
+    if (held > 0) {
+      await applyWalletMutationInTx(tx, {
+        userId: hold.user_id,
+        type: 'ai_refund',
+        deltaVnd: held,
+        referenceType: `${hold.reference_type || 'ai'}_refund`,
+        referenceId: hold.reference_id || hold.id,
+        note: cleanReason,
+        actorId: 'system',
+        allowNegative: true
+      });
+    }
+
+    await tx.query(
+      `UPDATE wallet_holds
+       SET status = $1, settled_amount_vnd = 0, refunded_amount_vnd = $2,
+           note = $3, resolved_at = $4
+       WHERE id = $5`,
+      [nextStatus, held, cleanReason, nowIso, hold.id]
+    );
+
+    return {
+      released: true,
+      holdKind: 'wallet',
+      refundedAmount: held,
+      restoredTrial: false
+    };
+  });
+}
+
+function buildFailureWalletNote(hold) {
+  if (!hold || hold.holdKind === 'none') {
+    return 'Tác vụ chưa hoàn tất — số dư ví của bạn không bị trừ.';
+  }
+  if (hold.holdKind === 'free_trial') {
+    return 'Lượt dùng thử miễn phí của bạn đã được hoàn lại nguyên vẹn (không trừ và không hoàn tiền ví).';
+  }
+  if (hold.holdKind === 'wallet' && Number(hold.chargedAmount) > 0) {
+    return `Hệ thống đã tự động hoàn 100% (${Number(hold.chargedAmount).toLocaleString('vi-VN')}đ) về ví của bạn.`;
+  }
+  return 'Tác vụ chưa hoàn tất — số dư ví của bạn được bảo toàn.';
+}
+
+/**
+ * Quét & tự động hoàn toàn bộ các lệnh tạm giữ bị treo quá hạn (VD: server crash/OOM/restart giữa chừng)
+ */
+async function recoverExpiredWalletHolds(nowDate = new Date()) {
+  const nowIso = nowDate.toISOString();
+  const expiredRows = await queryAll(
+    `SELECT id FROM wallet_holds WHERE status = 'held' AND expires_at <= $1 ORDER BY created_at ASC LIMIT 100`,
+    [nowIso]
+  );
+
+  let releasedCount = 0;
+  let refundedVndTotal = 0;
+  let restoredTrialsCount = 0;
+
+  for (const row of expiredRows) {
+    try {
+      const res = await releaseBillableOperation(row.id, {
+        reason: 'Hoàn tự động do quá thời gian xử lý (server timeout/restart)',
+        expired: true
+      });
+      if (res.released) {
+        releasedCount += 1;
+        refundedVndTotal += Number(res.refundedAmount) || 0;
+        if (res.restoredTrial) restoredTrialsCount += 1;
+      }
+    } catch (err) {
+      console.warn('[wallet_holds] Failed to recover expired hold:', row.id, err?.message || err);
+    }
+  }
+
+  return {
+    scanned: expiredRows.length,
+    releasedCount,
+    refundedVndTotal,
+    restoredTrialsCount
+  };
+}
+
+// Quét nền mỗi 60 giây để bảo đảm không lệnh tạm giữ nào bị kẹt quá 5 phút
+const holdRecoveryTimer = setInterval(() => {
+  recoverExpiredWalletHolds().catch(() => {});
+}, 60 * 1000);
+if (typeof holdRecoveryTimer.unref === 'function') {
+  holdRecoveryTimer.unref();
 }
 
 /**
@@ -369,7 +766,8 @@ async function processSepayWebhook(payload) {
       return { duplicate: true, matched: false, unmatchedId: dupUnmatched.id };
     }
 
-    const orderCode = extractOrderCodeFromContent(content);
+    const orderCode =
+      extractOrderCodeFromContent(payload?.code) || extractOrderCodeFromContent(content);
     const order = orderCode
       ? await tx.queryOne('SELECT * FROM payment_orders WHERE order_code = $1 FOR UPDATE', [orderCode])
       : null;
@@ -384,7 +782,29 @@ async function processSepayWebhook(payload) {
         [uId, txId, gateway, accountNumber, amount, content, JSON.stringify(payload || {}), now]
       );
 
-      return { matched: false, unmatchedId: uId, amount, content };
+      return { matched: false, unmatchedId: uId, orderCode: orderCode || '', amount, content, txId };
+    }
+
+    // Chống cộng trùng tuyệt đối nếu đơn đã được duyệt tay (manual_approved) hoặc đã thanh toán đủ (paid/overpaid)
+    if (order.status === 'paid' || order.status === 'manual_approved' || order.status === 'overpaid') {
+      if (!order.sepay_tx_id) {
+        await tx.query(
+          `UPDATE payment_orders
+           SET sepay_tx_id = $1, transfer_content = COALESCE(NULLIF(transfer_content, ''), $2),
+               raw_webhook_json = COALESCE(NULLIF(raw_webhook_json, ''), $3), updated_at = $4
+           WHERE id = $5`,
+          [txId, content, JSON.stringify(payload || {}), now, order.id]
+        );
+      }
+      return {
+        duplicate: true,
+        alreadySettled: true,
+        matched: true,
+        orderId: order.id,
+        orderCode: order.order_code,
+        status: order.status,
+        txId
+      };
     }
 
     const newReceived = (Number(order.received_amount) || 0) + amount;
@@ -713,7 +1133,14 @@ module.exports = {
   formatOrderRow,
   chargeWalletAtomic,
   refundWalletAtomic,
+  beginBillableOperation,
+  settleBillableOperation,
+  releaseBillableOperation,
+  buildFailureWalletNote,
+  recoverExpiredWalletHolds,
   verifySepayWebhookAuth,
+  verifySepayWebhookAuthDetailed,
+  recordSepayWebhookLog,
   processSepayWebhook,
   recordAdminAudit,
   adminAdjustWallet,

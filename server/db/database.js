@@ -435,6 +435,41 @@ const SCHEMA_STATEMENTS = [
     version INTEGER NOT NULL DEFAULT 1,
     updated_by TEXT NOT NULL DEFAULT 'admin',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS sepay_webhook_logs (
+    id TEXT PRIMARY KEY,
+    http_status INTEGER NOT NULL DEFAULT 200,
+    auth_ok INTEGER NOT NULL DEFAULT 0,
+    auth_scheme TEXT NOT NULL DEFAULT '',
+    matched INTEGER NOT NULL DEFAULT 0,
+    outcome TEXT NOT NULL DEFAULT '',
+    error_message TEXT NOT NULL DEFAULT '',
+    sepay_tx_id TEXT NOT NULL DEFAULT '',
+    order_code TEXT NOT NULL DEFAULT '',
+    amount_vnd BIGINT NOT NULL DEFAULT 0,
+    gateway TEXT NOT NULL DEFAULT '',
+    account_number TEXT NOT NULL DEFAULT '',
+    transfer_content TEXT NOT NULL DEFAULT '',
+    raw_payload_json TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS wallet_holds (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hold_kind TEXT NOT NULL,
+    held_amount_vnd BIGINT NOT NULL DEFAULT 0,
+    settled_amount_vnd BIGINT NOT NULL DEFAULT 0,
+    refunded_amount_vnd BIGINT NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'held',
+    reference_type TEXT NOT NULL DEFAULT '',
+    reference_id TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    resolved_at TEXT
   )`
 ];
 
@@ -463,7 +498,10 @@ const ALTER_AND_INDEX_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_ai_token_usage_agent ON ai_token_usage(feature_agent, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_ai_token_usage_model ON ai_token_usage(model, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_saved_img_files_user ON saved_image_exam_files(user_id, expires_at)`,
-  `CREATE INDEX IF NOT EXISTS idx_saved_img_files_exp ON saved_image_exam_files(expires_at)`
+  `CREATE INDEX IF NOT EXISTS idx_saved_img_files_exp ON saved_image_exam_files(expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_sepay_webhook_logs_created ON sepay_webhook_logs(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_wallet_holds_user_created ON wallet_holds(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_wallet_holds_status_exp ON wallet_holds(status, expires_at)`
 ];
 
 const DEFAULT_AI_MODELS = [
