@@ -42,6 +42,7 @@ export default function AuthModal() {
   const [resendingFromAuth, setResendingFromAuth] = useState(false);
   const [pendingRedirect, setPendingRedirect] = useState(null);
   const [liveActiveEvent, setLiveActiveEvent] = useState(null);
+  const [requireEmailVerification, setRequireEmailVerification] = useState(false);
 
   const mode = authModal.mode;
 
@@ -63,6 +64,11 @@ export default function AuthModal() {
         if (!active) return;
         const ev = data?.activeEvent ?? data?.event ?? null;
         setLiveActiveEvent(ev);
+        if (typeof data?.requireEmailVerification === 'boolean') {
+          setRequireEmailVerification(data.requireEmailVerification);
+        } else if (typeof ev?.requireEmailVerification === 'boolean') {
+          setRequireEmailVerification(ev.requireEmailVerification);
+        }
       })
       .catch(() => {});
 
@@ -175,7 +181,12 @@ export default function AuthModal() {
           });
           return;
         }
-        setPendingRedirect(target);
+        const bonus = Number(res?.bonusCreditedVnd) || 0;
+        const nextTarget =
+          bonus > 0 && target === '/dashboard'
+            ? `/dashboard?verified=1&bonus=${bonus}`
+            : target;
+        setPendingRedirect(nextTarget);
       }
     } catch (err) {
       if (err?.data?.code === 'EMAIL_NOT_VERIFIED') {
@@ -199,7 +210,9 @@ export default function AuthModal() {
       description={
         mode === 'login'
           ? 'Đăng nhập để quản lý thư viện bộ đề, tạo đề AI và mở phòng thi QR.'
-          : 'Sử dụng email thật để kích hoạt tài khoản và nhận sẵn bộ đề mẫu cùng 3 lượt trải nghiệm.'
+          : requireEmailVerification
+            ? 'Sử dụng email thật để kích hoạt tài khoản và nhận sẵn bộ đề mẫu cùng 3 lượt trải nghiệm.'
+            : 'Tạo tài khoản miễn phí để nhận sẵn bộ đề mẫu cùng 3 lượt tạo đề AI trải nghiệm.'
       }
     >
       <div className="space-y-4">
@@ -252,7 +265,9 @@ export default function AuthModal() {
           <div className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-[#0F766E]">
             <Gift className="mt-0.5 h-4 w-4 shrink-0 text-[#0D9488]" />
             <span>
-              Hoàn tất đăng ký &amp; kích hoạt email để nhận ngay{' '}
+              {requireEmailVerification
+                ? 'Hoàn tất đăng ký & kích hoạt email để nhận ngay '
+                : 'Hoàn tất đăng ký để nhận ngay '}
               <strong className="tabular-num font-semibold">
                 {promoRewardVnd.toLocaleString('vi-VN')}đ
               </strong>{' '}
@@ -385,7 +400,9 @@ export default function AuthModal() {
               ? 'Đang xử lý...'
               : mode === 'login'
                 ? 'Đăng nhập vào Studio'
-                : 'Đăng ký & Nhận mã kích hoạt'}
+                : requireEmailVerification
+                  ? 'Đăng ký & Nhận mã kích hoạt'
+                  : 'Đăng ký & Vào Studio'}
           </button>
         </form>
       </div>

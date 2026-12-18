@@ -71,6 +71,10 @@ module.exports = {
   PRICE_PER_EXAM_VND: Number(process.env.PRICE_PER_EXAM_VND) || 5000,
   MAX_PACK_PRICE_VND: Number(process.env.MAX_PACK_PRICE_VND) || 50000,
   // Email Verification & Promotional Event configuration
+  // Tạm tắt bắt buộc kích hoạt email mặc định (false); bật thành true khi đã lên domain & mail server riêng
+  REQUIRE_EMAIL_VERIFICATION: ['true', '1', 'yes'].includes(
+    (process.env.REQUIRE_EMAIL_VERIFICATION || 'false').trim().toLowerCase()
+  ),
   EMAIL_PROVIDER: (
     process.env.EMAIL_PROVIDER || (NODE_ENV === 'production' ? 'resend' : 'console')
   )

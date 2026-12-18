@@ -133,6 +133,10 @@ export function AuthProvider({ children }) {
     if (!data.requiresVerification && data.user) {
       setUser(data.user);
       setLoading(false);
+      try {
+        sessionStorage.removeItem('ai_quiz_pending_event');
+      } catch {}
+      window.dispatchEvent(new Event('wallet:updated'));
     }
     return data;
   };

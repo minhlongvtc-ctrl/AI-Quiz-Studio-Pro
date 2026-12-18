@@ -158,7 +158,7 @@ function PopupRightIllustration({ preset = 'wallet_gift_3d', imageUrl = '', rewa
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-1 text-[11px] font-medium text-emerald-200">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Xác thực Email
+            Cộng ví tự động
           </span>
         </div>
 

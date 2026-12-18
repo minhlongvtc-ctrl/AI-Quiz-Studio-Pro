@@ -1,5 +1,6 @@
 const express = require('express');
 const { z } = require('zod');
+const env = require('../config/env');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/security');
 const { getClientIp } = require('../services/adminSecurity');
@@ -112,13 +113,19 @@ router.get('/events/active', publicEventsLimiter, async (req, res) => {
     const activeEvent = await eventService.getActivePublicEvent();
     return res.json({
       ok: true,
+      requireEmailVerification: Boolean(env.REQUIRE_EMAIL_VERIFICATION),
       activeEvent,
       // Giữ tương thích trực tiếp cho cả các component đọc data.event
       event: activeEvent
     });
   } catch (err) {
     console.error('[GET /api/events/active]', err?.message || err);
-    return res.json({ ok: true, activeEvent: null, event: null });
+    return res.json({
+      ok: true,
+      requireEmailVerification: Boolean(env.REQUIRE_EMAIL_VERIFICATION),
+      activeEvent: null,
+      event: null
+    });
   }
 });
 
@@ -143,11 +150,19 @@ router.get('/events/active/stream', async (req, res) => {
   try {
     const activeEvent = await eventService.getActivePublicEvent();
     res.write(
-      `event: events_updated\ndata: ${JSON.stringify({ ok: true, activeEvent })}\n\n`
+      `event: events_updated\ndata: ${JSON.stringify({
+        ok: true,
+        activeEvent,
+        requireEmailVerification: Boolean(env.REQUIRE_EMAIL_VERIFICATION)
+      })}\n\n`
     );
   } catch {
     res.write(
-      `event: events_updated\ndata: ${JSON.stringify({ ok: true, activeEvent: null })}\n\n`
+      `event: events_updated\ndata: ${JSON.stringify({
+        ok: true,
+        activeEvent: null,
+        requireEmailVerification: Boolean(env.REQUIRE_EMAIL_VERIFICATION)
+      })}\n\n`
     );
   }
 

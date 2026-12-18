@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
+const env = require('../config/env');
 const {
   queryOne,
   withTransaction,
@@ -17,6 +18,7 @@ const { rateLimit } = require('../middleware/security');
 const { clearAdminMfaCookie, getClientIp } = require('../services/adminSecurity');
 const {
   normalizeEmail,
+  isDisposableEmail,
   validateRealEmailForSignup,
   issueVerificationCredentials,
   checkResendQuota,
@@ -25,6 +27,8 @@ const {
 const { sendVerificationEmail } = require('../services/mailService');
 const {
   resolveEventForSignup,
+  creditEventOnInstantSignupInTx,
+  broadcastActiveEvent,
   verifyEmailAndCreditEvent
 } = require('../services/eventService');
 
@@ -108,8 +112,27 @@ router.post('/register', registerRateLimiter, async (req, res) => {
         .json({ error: parsed.error.issues[0]?.message || 'Dữ liệu đăng ký không hợp lệ.' });
     }
 
-    // Lớp 1 + 2 + 3: Chuẩn hóa email, chặn disposable domain, kiểm tra bản ghi DNS MX thật (3s)
-    const { email, emailNormalized } = await validateRealEmailForSignup(parsed.data.email);
+    const requireVerify = Boolean(env.REQUIRE_EMAIL_VERIFICATION);
+
+    // Khi bật xác thực email: chạy đủ 3 lớp (Normalize + Disposable + DNS MX 3s)
+    // Khi tạm tắt bắt buộc kích hoạt: vẫn chuẩn hóa Gmail (+alias) & chặn email rác tức thì mà không phụ thuộc mail server
+    let email;
+    let emailNormalized;
+    if (requireVerify) {
+      const checked = await validateRealEmailForSignup(parsed.data.email);
+      email = checked.email;
+      emailNormalized = checked.emailNormalized;
+    } else {
+      email = parsed.data.email.trim().toLowerCase();
+      emailNormalized = normalizeEmail(email);
+      if (isDisposableEmail(email) || isDisposableEmail(emailNormalized)) {
+        return res.status(400).json({
+          code: 'DISPOSABLE_EMAIL_BLOCKED',
+          error:
+            'Hệ thống không hỗ trợ đăng ký bằng dịch vụ email tạm thời / email dùng 1 lần. Vui lòng sử dụng hộp thư thật.'
+        });
+      }
+    }
 
     const existing = await queryOne(
       'SELECT id, email, email_normalized, email_verified FROM users WHERE LOWER(email) = $1 OR email_normalized = $2',
@@ -117,8 +140,11 @@ router.post('/register', registerRateLimiter, async (req, res) => {
     );
 
     if (existing) {
-      // Nếu đúng email đó đã tạo nhưng chưa kích hoạt, cho phép mở ngay màn hình nhập OTP
-      if (existing.email.toLowerCase() === email && Number(existing.email_verified) === 0) {
+      if (
+        requireVerify &&
+        existing.email.toLowerCase() === email &&
+        Number(existing.email_verified) === 0
+      ) {
         return res.status(409).json({
           code: 'EMAIL_NOT_VERIFIED',
           email: existing.email,
@@ -144,9 +170,69 @@ router.post('/register', registerRateLimiter, async (req, res) => {
     const passwordHash = await bcrypt.hash(parsed.data.password, 10);
     const userId = newId('usr');
     const nowIso = new Date().toISOString();
-    // Bảo mật tối cao: mọi đăng ký qua HTTP luôn có role = 'user', email_verified = 0, wallet_balance = 0
     const role = 'user';
 
+    // NHÁNH A: Tạm tắt bắt buộc kích hoạt email -> Kích hoạt & đăng nhập ngay lập tức
+    if (!requireVerify) {
+      const instantOutcome = await withTransaction(async (tx) => {
+        await tx.query(
+          `INSERT INTO users (
+            id, email, email_normalized, password_hash, full_name, role,
+            wallet_balance, free_trials_used, email_verified, email_verified_at,
+            signup_ip, signup_device_hash, pending_event_id, created_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 1, NOW(), $7, $8, $9, $10)`,
+          [
+            userId,
+            email,
+            emailNormalized,
+            passwordHash,
+            parsed.data.fullName,
+            role,
+            signupIp,
+            deviceHash,
+            eligibleEvent ? eligibleEvent.id : null,
+            nowIso
+          ]
+        );
+
+        return creditEventOnInstantSignupInTx(tx, {
+          userId,
+          emailNormalized,
+          eventId: eligibleEvent ? eligibleEvent.id : null,
+          signupIp,
+          deviceHash
+        });
+      });
+
+      await seedDefaultTemplateQuiz(userId);
+
+      if (instantOutcome.quotaJustExhausted) {
+        broadcastActiveEvent().catch(() => {});
+      }
+
+      const user = {
+        id: userId,
+        email,
+        fullName: parsed.data.fullName,
+        role,
+        walletBalance: Number(instantOutcome.bonusCreditedVnd) || 0,
+        freeTrialsUsed: 0,
+        emailVerified: true,
+        createdAt: nowIso
+      };
+      const authToken = signToken(user);
+      setAuthCookie(res, authToken);
+
+      return res.status(201).json({
+        ok: true,
+        requiresVerification: false,
+        user,
+        bonusCreditedVnd: Number(instantOutcome.bonusCreditedVnd) || 0,
+        claimStatus: instantOutcome.claimStatus
+      });
+    }
+
+    // NHÁNH B: Khi REQUIRE_EMAIL_VERIFICATION=true -> Giữ nguyên luồng xác thực Email OTP + Link 5 lớp
     const issued = await withTransaction(async (tx) => {
       await tx.query(
         `INSERT INTO users (
@@ -441,7 +527,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Email hoặc mật khẩu không chính xác.' });
     }
 
-    if (Number(row.email_verified) === 0) {
+    if (env.REQUIRE_EMAIL_VERIFICATION && Number(row.email_verified) === 0) {
       return res.status(403).json({
         error: 'Vui lòng kích hoạt email trước khi đăng nhập.',
         code: 'EMAIL_NOT_VERIFIED',

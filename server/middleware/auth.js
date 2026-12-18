@@ -62,7 +62,7 @@ async function attachUser(req, res, next) {
        FROM users WHERE id = $1`,
       [payload.sub]
     );
-    if (!row || Number(row.email_verified) === 0) {
+    if (!row || (env.REQUIRE_EMAIL_VERIFICATION && Number(row.email_verified) === 0)) {
       req.user = null;
       return next();
     }
@@ -73,7 +73,7 @@ async function attachUser(req, res, next) {
       role: row.role || 'user',
       walletBalance: Number(row.wallet_balance) || 0,
       freeTrialsUsed: Number(row.free_trials_used) || 0,
-      emailVerified: true,
+      emailVerified: Boolean(Number(row.email_verified)),
       isLocked: Boolean(row.is_locked),
       totpEnabled: Boolean(row.totp_enabled),
       adminTokenVersion: Number(row.admin_token_version) || 1,

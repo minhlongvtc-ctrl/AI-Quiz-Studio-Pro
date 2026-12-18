@@ -1,3 +1,4 @@
+const env = require('../config/env');
 const { query, queryOne, queryAll, withTransaction, newId } = require('../db/database');
 const billing = require('./billingService');
 const {
@@ -71,6 +72,7 @@ function formatPublicEvent(row) {
     slug: row.slug,
     name: row.name,
     rewardVnd: Number(row.reward_vnd) || 0,
+    requireEmailVerification: Boolean(env.REQUIRE_EMAIL_VERIFICATION),
     showFrequency: row.show_frequency || 'once_per_day',
     popupMode: row.popup_mode === 'custom_code' ? 'custom_code' : 'template',
     popupConfig,
@@ -165,7 +167,11 @@ async function broadcastActiveEvent() {
   try {
     const activeEvent = await getActivePublicEvent();
     lastBroadcastSignature = buildSignature(activeEvent);
-    const payload = `event: events_updated\ndata: ${JSON.stringify({ ok: true, activeEvent })}\n\n`;
+    const payload = `event: events_updated\ndata: ${JSON.stringify({
+      ok: true,
+      activeEvent,
+      requireEmailVerification: Boolean(env.REQUIRE_EMAIL_VERIFICATION)
+    })}\n\n`;
     for (const entry of sseClients) {
       try {
         entry.res.write(payload);
@@ -292,6 +298,119 @@ async function resolveEventForSignup({ requestedSlug = '', signupIp = '' }) {
   }
 
   return { event: eventRow, ipAllowed: true };
+}
+
+/**
+ * Cộng thưởng ví sự kiện ngay lập tức trong cùng transaction đăng ký
+ * khi chế độ REQUIRE_EMAIL_VERIFICATION đang tạm tắt (false).
+ * Vẫn khóa dòng FOR UPDATE, kiểm tra hạn mức max_claims & max_claims_per_ip và ghi wallet_ledger chuẩn.
+ */
+async function creditEventOnInstantSignupInTx(
+  tx,
+  { userId, emailNormalized, eventId, signupIp = '', deviceHash = '' }
+) {
+  if (!eventId) {
+    return { bonusCreditedVnd: 0, claimStatus: 'none', quotaJustExhausted: false };
+  }
+
+  const ev = await tx.queryOne(
+    `SELECT *,
+       (
+         is_enabled = 1
+         AND (
+           schedule_mode = 'manual'
+           OR (
+             schedule_mode = 'scheduled'
+             AND (start_at IS NULL OR start_at <= NOW())
+             AND (end_at IS NULL OR end_at >= NOW())
+           )
+         )
+       ) AS is_currently_live
+     FROM promotional_events
+     WHERE id = $1
+     FOR UPDATE`,
+    [eventId]
+  );
+
+  if (!ev || !ev.is_currently_live) {
+    return { bonusCreditedVnd: 0, claimStatus: 'event_ended', quotaJustExhausted: false };
+  }
+
+  if (ev.max_claims !== null && Number(ev.claimed_count) >= Number(ev.max_claims)) {
+    return { bonusCreditedVnd: 0, claimStatus: 'expired_quota', quotaJustExhausted: false };
+  }
+
+  const maxPerIp = Number(ev.max_claims_per_ip) || 0;
+  if (signupIp && maxPerIp > 0) {
+    const ipCountRow = await tx.queryOne(
+      `SELECT COUNT(*) AS c
+       FROM event_claims
+       WHERE event_id = $1 AND signup_ip = $2 AND status = 'credited'`,
+      [ev.id, signupIp]
+    );
+    if ((Number(ipCountRow?.c) || 0) >= maxPerIp) {
+      return { bonusCreditedVnd: 0, claimStatus: 'rejected_ip_limit', quotaJustExhausted: false };
+    }
+  }
+
+  const rewardVnd = Math.max(0, Number(ev.reward_vnd) || 0);
+  if (rewardVnd <= 0) {
+    return { bonusCreditedVnd: 0, claimStatus: 'none', quotaJustExhausted: false };
+  }
+
+  const userRow = await tx.queryOne('SELECT id, wallet_balance FROM users WHERE id = $1 FOR UPDATE', [
+    userId
+  ]);
+  const balanceBefore = Number(userRow?.wallet_balance) || 0;
+  const balanceAfter = balanceBefore + rewardVnd;
+  const ledgerId = newId('ldg');
+  const claimId = newId('evclm');
+  const nowIso = new Date().toISOString();
+  const ledgerNote = String(ev.ledger_note || 'Tặng chương trình testing app').trim();
+
+  await tx.query('UPDATE users SET wallet_balance = $1 WHERE id = $2', [balanceAfter, userId]);
+
+  await tx.query(
+    `INSERT INTO wallet_ledger (
+      id, user_id, order_id, type, amount_vnd, balance_before, balance_after,
+      reference_type, reference_id, note, actor_id, created_at
+    ) VALUES ($1, $2, NULL, 'event_bonus', $3, $4, $5, 'promotional_event', $6, $7, 'system', $8)`,
+    [ledgerId, userId, rewardVnd, balanceBefore, balanceAfter, ev.id, ledgerNote, nowIso]
+  );
+
+  await tx.query(
+    `INSERT INTO event_claims (
+      id, event_id, user_id, email_normalized, reward_vnd, ledger_id,
+      signup_ip, device_hash, status, created_at, credited_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'credited', NOW(), NOW())`,
+    [
+      claimId,
+      ev.id,
+      userId,
+      emailNormalized,
+      rewardVnd,
+      ledgerId,
+      String(signupIp || ''),
+      String(deviceHash || '')
+    ]
+  );
+
+  await tx.query(
+    `UPDATE promotional_events
+     SET claimed_count = claimed_count + 1,
+         updated_at = NOW()
+     WHERE id = $1`,
+    [ev.id]
+  );
+
+  const quotaJustExhausted =
+    ev.max_claims !== null && Number(ev.claimed_count) + 1 >= Number(ev.max_claims);
+
+  return {
+    bonusCreditedVnd: rewardVnd,
+    claimStatus: 'credited',
+    quotaJustExhausted
+  };
 }
 
 /**
@@ -1106,6 +1225,7 @@ module.exports = {
   registerSseClient,
   unregisterSseClient,
   resolveEventForSignup,
+  creditEventOnInstantSignupInTx,
   verifyEmailAndCreditEvent,
   listAdminEvents,
   createAdminEvent,
