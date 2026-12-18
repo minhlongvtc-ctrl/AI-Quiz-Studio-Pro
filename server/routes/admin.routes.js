@@ -4,6 +4,7 @@ const { queryOne, queryAll } = require('../db/database');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const billing = require('../services/billingService');
 const tokenTelemetry = require('../services/tokenTelemetryService');
+const { sanitizeCsvCell } = require('../services/popupSanitizer');
 
 const router = express.Router();
 
@@ -385,7 +386,6 @@ router.get('/ledger', async (req, res) => {
     const rows = await queryAll(sql, params);
 
     if (req.query?.format === 'csv') {
-      const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const header = ['Thoi_Gian', 'Email', 'Ho_Ten', 'Loai_GD', 'So_Tien_VND', 'So_Du_Truoc', 'So_Du_Sau', 'Dien_Giai'];
       const lines = [
         '\uFEFF' + header.join(','),
@@ -400,7 +400,7 @@ router.get('/ledger', async (req, res) => {
             r.balance_after,
             r.note
           ]
-            .map(escCsv)
+            .map(sanitizeCsvCell)
             .join(',')
         )
       ];

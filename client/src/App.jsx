@@ -3,8 +3,11 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { AuthProvider, useAuth } from './context/AuthContext';
 import LoadingState from './components/ui/LoadingState';
 import AuthModal from './components/AuthModal';
+import EmailVerificationModal from './components/EmailVerificationModal';
+import EventPopupModal from './components/EventPopupModal';
 
 const HomeLandingPage = lazy(() => import('./pages/HomeLandingPage'));
+const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const StudioPage = lazy(() => import('./pages/StudioPage'));
 const ImportQuizPage = lazy(() => import('./pages/ImportQuizPage'));
@@ -49,6 +52,7 @@ export default function App() {
             <Route path="/" element={<HomeLandingPage />} />
             <Route path="/home" element={<Navigate to="/" replace />} />
             <Route path="/login" element={<Navigate to="/?auth=login" replace />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route
               path="/dashboard"
               element={
@@ -158,6 +162,8 @@ export default function App() {
           </Routes>
         </Suspense>
         <AuthModal />
+        <EmailVerificationModal />
+        <EventPopupModal />
       </BrowserRouter>
     </AuthProvider>
   );

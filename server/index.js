@@ -24,6 +24,7 @@ const billingRoutes = require('./routes/billing.routes');
 const adminSecurityRoutes = require('./routes/adminSecurity.routes');
 const adminRoutes = require('./routes/admin.routes');
 const imageExamsRoutes = require('./routes/imageExams.routes');
+const eventsRoutes = require('./routes/events.routes');
 const createAnimationSettingsRouter = require('./routes/animationSettings.routes');
 const createTypographySettingsRouter = require('./routes/typographySettings.routes');
 
@@ -65,6 +66,7 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /highschool-studio',
       'Disallow: /account',
       'Disallow: /admin',
+      'Disallow: /verify-email',
       'Disallow: /host/',
       'Disallow: /play/'
     ].join('\n')
@@ -94,6 +96,7 @@ app.use('/api/primary-exams', primaryExamsRoutes);
 app.use('/api/secondary-exams', secondaryExamsRoutes);
 app.use('/api/highschool-exams', highschoolExamsRoutes);
 app.use('/api/billing', billingRoutes);
+app.use('/api', eventsRoutes);
 app.use('/api', createAnimationSettingsRouter(dbApi, requireAdmin));
 app.use('/api', createTypographySettingsRouter(dbApi, requireAdmin));
 app.use('/api/admin/security', adminSecurityRoutes);

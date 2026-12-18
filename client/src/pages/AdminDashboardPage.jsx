@@ -18,13 +18,15 @@ import {
   FlaskConical,
   Cpu,
   Sparkles,
-  Type
+  Type,
+  Gift
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import AdminSecurityGate from '../components/AdminSecurityGate';
 import AdminTokenAnalyticsTab from '../components/admin/AdminTokenAnalyticsTab';
 import AdminAnimationSettingsPage from './admin/AdminAnimationSettingsPage';
 import AdminTypographySettings from './admin/AdminTypographySettings';
+import AdminEventsManager from './admin/AdminEventsManager';
 import { api } from '../lib/api';
 
 const TABS = [
@@ -33,10 +35,21 @@ const TABS = [
   { id: 'orders', label: '3. Đơn thanh toán', icon: Receipt },
   { id: 'unmatched', label: '4. Giao dịch lạc mã', icon: AlertTriangle },
   { id: 'ledger', label: '5. Sổ cái & Kiểm toán', icon: BookOpenText },
-  { id: 'tokens', label: '6. AI Token & Chi phí', icon: Cpu },
-  { id: 'animation', label: '7. Hiệu ứng & Trạng thái AI', icon: Sparkles },
-  { id: 'typography', label: '8. Giao diện & Font chữ', icon: Type }
+  { id: 'events', label: '6. Sự kiện & Popup', icon: Gift },
+  { id: 'tokens', label: '7. AI Token & Chi phí', icon: Cpu },
+  { id: 'animation', label: '8. Hiệu ứng & Trạng thái AI', icon: Sparkles },
+  { id: 'typography', label: '9. Giao diện & Font chữ', icon: Type }
 ];
+
+const LEDGER_TYPE_LABELS = {
+  all: 'Tất cả bút toán',
+  sepay_topup: 'Nạp ví SePay',
+  event_bonus: 'Thưởng sự kiện',
+  exam_charge: 'Trừ phí tạo đề',
+  ai_refund: 'Hoàn tiền tự động',
+  admin_credit: 'Admin cộng bù',
+  admin_debit: 'Admin điều chỉnh'
+};
 
 const ORDER_STATUS_BADGE = {
   pending: 'bg-amber-100 text-amber-800',
@@ -863,7 +876,7 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-xs space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {['all', 'sepay_topup', 'exam_charge', 'ai_refund', 'admin_credit', 'admin_debit'].map((tp) => (
+                  {['all', 'sepay_topup', 'event_bonus', 'exam_charge', 'ai_refund', 'admin_credit', 'admin_debit'].map((tp) => (
                     <button
                       key={tp}
                       type="button"
@@ -871,11 +884,11 @@ export default function AdminDashboardPage() {
                         setLedgerTypeFilter(tp);
                         loadLedgerAndAudit(tp);
                       }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
                         ledgerTypeFilter === tp ? 'bg-[#0F2429] text-white' : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {tp === 'all' ? 'Tất cả bút toán' : tp}
+                      {LEDGER_TYPE_LABELS[tp] || tp}
                     </button>
                   ))}
                 </div>
@@ -907,7 +920,17 @@ export default function AdminDashboardPage() {
                           {new Date(l.createdAt).toLocaleString('vi-VN')}
                         </td>
                         <td className="p-2.5 font-semibold">{l.userEmail}</td>
-                        <td className="p-2.5 font-mono text-[11px]">{l.type}</td>
+                        <td className="p-2.5 text-[11px]">
+                          {l.type === 'event_bonus' ? (
+                            <span className="inline-flex items-center rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-[#0F766E]">
+                              Thưởng sự kiện
+                            </span>
+                          ) : (
+                            <span className="font-medium text-slate-700">
+                              {LEDGER_TYPE_LABELS[l.type] || l.type}
+                            </span>
+                          )}
+                        </td>
                         <td
                           className={`p-2.5 text-right font-black ${
                             l.amountVnd >= 0 ? 'text-emerald-700' : 'text-rose-600'
@@ -1039,7 +1062,17 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 6: AI TOKEN & COST ANALYTICS */}
+        {/* TAB 6: QUẢN TRỊ SỰ KIỆN & POPUP */}
+        {activeTab === 'events' && (
+          <AdminEventsManager
+            onLedgerChanged={() => {
+              loadLedgerAndAudit();
+              loadOverview();
+            }}
+          />
+        )}
+
+        {/* TAB 7: AI TOKEN & COST ANALYTICS */}
         {activeTab === 'tokens' && (
           <AdminTokenAnalyticsTab
             onInspectUserTokens={(uid) => openUserDrawer(uid, 'tokens')}

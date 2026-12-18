@@ -249,21 +249,29 @@ export default function HomeLandingPage() {
     }
   }, [searchParams, user, openAuthModal, setSearchParams]);
 
-  // Tự động kiểm tra sự kiện khuyến mãi đang chạy (/api/events/active) nếu có
+  // Tự động kiểm tra sự kiện khuyến mãi đang chạy (/api/events/active) & đồng bộ SSE
   useEffect(() => {
     let mounted = true;
     fetch('/api/events/active', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!mounted || !data) return;
-        const parsed = extractActiveEvent(data);
-        if (parsed) setActiveEvent(parsed);
+        const parsed = extractActiveEvent(data.activeEvent || data.event || data);
+        setActiveEvent(parsed);
       })
       .catch(() => {
         // Bỏ qua êm ái khi chưa có sự kiện đang bật
       });
+
+    const onPromoUpdated = (ev) => {
+      if (!mounted) return;
+      setActiveEvent(extractActiveEvent(ev.detail));
+    };
+    window.addEventListener('promo-event:updated', onPromoUpdated);
+
     return () => {
       mounted = false;
+      window.removeEventListener('promo-event:updated', onPromoUpdated);
     };
   }, []);
 
@@ -335,21 +343,22 @@ export default function HomeLandingPage() {
 
   const handleOpenSignupWithEvent = (redirectTo = '/dashboard') => {
     setMobileMenuOpen(false);
-    if (activeEvent) {
+    const eventCtx = activeEvent
+      ? {
+          eventId: activeEvent.id,
+          eventSlug: activeEvent.slug,
+          name: activeEvent.name,
+          rewardVnd: activeEvent.rewardVnd
+        }
+      : null;
+    if (eventCtx) {
       try {
-        sessionStorage.setItem(
-          'ai_quiz_pending_event',
-          JSON.stringify({
-            eventId: activeEvent.id,
-            eventSlug: activeEvent.slug,
-            rewardVnd: activeEvent.rewardVnd
-          })
-        );
+        sessionStorage.setItem('ai_quiz_pending_event', JSON.stringify(eventCtx));
       } catch {
         // ignore sessionStorage error
       }
     }
-    openAuthModal('register', redirectTo);
+    openAuthModal('register', redirectTo, eventCtx);
   };
 
   const handleProtectedLinkClick = (e, targetPath) => {

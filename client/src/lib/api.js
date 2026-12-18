@@ -80,6 +80,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body ?? {})
     }),
+  patch: (url, body) =>
+    request(url, {
+      method: 'PATCH',
+      body: JSON.stringify(body ?? {})
+    }),
   del: (url) => request(url, { method: 'DELETE' }),
   upload: (url, formData) =>
     request(url, {

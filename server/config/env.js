@@ -69,5 +69,22 @@ module.exports = {
   VIETQR_ACCOUNT_NAME: (process.env.VIETQR_ACCOUNT_NAME || 'AI QUIZ STUDIO').trim().toUpperCase(),
   SEPAY_WEBHOOK_SECRET: (process.env.SEPAY_WEBHOOK_SECRET || 'dev-sepay-secret-change-in-prod').trim(),
   PRICE_PER_EXAM_VND: Number(process.env.PRICE_PER_EXAM_VND) || 5000,
-  MAX_PACK_PRICE_VND: Number(process.env.MAX_PACK_PRICE_VND) || 50000
+  MAX_PACK_PRICE_VND: Number(process.env.MAX_PACK_PRICE_VND) || 50000,
+  // Email Verification & Promotional Event configuration
+  EMAIL_PROVIDER: (
+    process.env.EMAIL_PROVIDER || (NODE_ENV === 'production' ? 'resend' : 'console')
+  )
+    .trim()
+    .toLowerCase(),
+  EMAIL_FROM: (
+    process.env.EMAIL_FROM || 'AI Quiz Studio Pro <no-reply@aiquizstudio.vn>'
+  ).trim(),
+  RESEND_API_KEY: (process.env.RESEND_API_KEY || '').trim(),
+  SMTP_HOST: (process.env.SMTP_HOST || '').trim(),
+  SMTP_PORT: Number(process.env.SMTP_PORT) || 587,
+  SMTP_USER: (process.env.SMTP_USER || '').trim(),
+  SMTP_PASS: (process.env.SMTP_PASS || '').trim(),
+  SMTP_SECURE: ['true', '1', 'yes'].includes(
+    (process.env.SMTP_SECURE || '').trim().toLowerCase()
+  )
 };

@@ -58,24 +58,27 @@ async function attachUser(req, res, next) {
     const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
     const row = await queryOne(
       `SELECT id, email, full_name, role, wallet_balance, free_trials_used,
-              is_locked, totp_enabled, admin_token_version, created_at
+              email_verified, is_locked, totp_enabled, admin_token_version, created_at
        FROM users WHERE id = $1`,
       [payload.sub]
     );
-    req.user = row
-      ? {
-          id: row.id,
-          email: row.email,
-          fullName: row.full_name,
-          role: row.role || 'user',
-          walletBalance: Number(row.wallet_balance) || 0,
-          freeTrialsUsed: Number(row.free_trials_used) || 0,
-          isLocked: Boolean(row.is_locked),
-          totpEnabled: Boolean(row.totp_enabled),
-          adminTokenVersion: Number(row.admin_token_version) || 1,
-          createdAt: row.created_at
-        }
-      : null;
+    if (!row || Number(row.email_verified) === 0) {
+      req.user = null;
+      return next();
+    }
+    req.user = {
+      id: row.id,
+      email: row.email,
+      fullName: row.full_name,
+      role: row.role || 'user',
+      walletBalance: Number(row.wallet_balance) || 0,
+      freeTrialsUsed: Number(row.free_trials_used) || 0,
+      emailVerified: true,
+      isLocked: Boolean(row.is_locked),
+      totpEnabled: Boolean(row.totp_enabled),
+      adminTokenVersion: Number(row.admin_token_version) || 1,
+      createdAt: row.created_at
+    };
   } catch {
     req.user = null;
   }

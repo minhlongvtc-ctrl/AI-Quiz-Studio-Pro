@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
   Play,
@@ -12,7 +12,9 @@ import {
   ExternalLink,
   Plus,
   FileUp,
-  GraduationCap
+  GraduationCap,
+  CheckCircle2,
+  X
 } from 'lucide-react';
 import AppShell from '../components/layout/AppShell';
 import { LoadingState } from '../components/ui';
@@ -21,6 +23,7 @@ import { api, formatDuration, GOAL_META } from '../lib/api';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState('quizzes'); // 'quizzes' | 'rooms'
   const [quizzes, setQuizzes] = useState([]);
   const [rooms, setRooms] = useState([]);
@@ -28,6 +31,7 @@ export default function DashboardPage() {
   const [openingQuizId, setOpeningQuizId] = useState(null);
   const [exportingQuiz, setExportingQuiz] = useState(null);
   const [error, setError] = useState('');
+  const [welcomeBonusNotice, setWelcomeBonusNotice] = useState(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -45,6 +49,17 @@ export default function DashboardPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (searchParams.get('verified') === '1') {
+      const bonus = Number(searchParams.get('bonus') || 0);
+      setWelcomeBonusNotice({
+        bonusVnd: bonus
+      });
+      window.dispatchEvent(new Event('wallet:updated'));
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const handleOpenRoom = async (quizId) => {
     setOpeningQuizId(quizId);
@@ -72,6 +87,40 @@ export default function DashboardPage() {
   return (
     <AppShell className="flex flex-col">
       <main className="mx-auto flex w-full max-w-[var(--content-max)] flex-1 flex-col gap-8 px-[var(--space-page-x)] py-8">
+        {welcomeBonusNotice && (
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm text-emerald-950 shadow-xs">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+              <div>
+                <div className="font-heading font-semibold">
+                  {welcomeBonusNotice.bonusVnd > 0 ? (
+                    <>
+                      Kích hoạt tài khoản thành công! Ví của bạn đã được cộng{' '}
+                      <span className="tabular-num text-emerald-700">
+                        +{welcomeBonusNotice.bonusVnd.toLocaleString('vi-VN')}đ
+                      </span>{' '}
+                      cùng <span className="tabular-num">3</span> lượt tạo đề AI miễn phí.
+                    </>
+                  ) : (
+                    <>
+                      Kích hoạt tài khoản thành công! Bạn có sẵn{' '}
+                      <span className="tabular-num">3</span> lượt tạo đề AI miễn phí và bộ đề mẫu dưới đây.
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWelcomeBonusNotice(null)}
+              aria-label="Đóng thông báo"
+              className="cursor-pointer rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         {/* Hero Banner */}
         <section className="rounded-[var(--radius-panel)] bg-gradient-to-br from-[#0F2429] via-[#12385c] to-[#008080] p-6 text-white shadow-[var(--shadow-panel)] sm:p-8">
           <div className="space-y-2 max-w-2xl">

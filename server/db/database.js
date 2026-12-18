@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const env = require('../config/env');
 const { DEFAULT_TEMPLATE_QUIZ } = require('./seedData');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
+const { normalizeEmail } = require('../config/disposableDomains');
 
 // Chuyển đổi an toàn BIGINT (OID 20) và NUMERIC (OID 1700) từ chuỗi PG sang Number JS
 // (an toàn trong phạm vi 2^53 - 1 = 9e15, bao phủ mọi epoch ms, số dư VNĐ và tổng token)
@@ -470,12 +471,76 @@ const SCHEMA_STATEMENTS = [
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     resolved_at TEXT
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS promotional_events (
+    id TEXT PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    is_enabled INTEGER NOT NULL DEFAULT 0,
+    schedule_mode TEXT NOT NULL DEFAULT 'manual',
+    start_at TIMESTAMPTZ,
+    end_at TIMESTAMPTZ,
+    priority INTEGER NOT NULL DEFAULT 10,
+    reward_vnd BIGINT NOT NULL DEFAULT 50000,
+    ledger_note TEXT NOT NULL DEFAULT 'Tặng chương trình testing app',
+    max_claims INTEGER,
+    claimed_count INTEGER NOT NULL DEFAULT 0,
+    max_claims_per_ip INTEGER NOT NULL DEFAULT 3,
+    apply_to_direct_signup INTEGER NOT NULL DEFAULT 1,
+    show_frequency TEXT NOT NULL DEFAULT 'once_per_day',
+    popup_mode TEXT NOT NULL DEFAULT 'template',
+    popup_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    custom_html TEXT NOT NULL DEFAULT '',
+    custom_css TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL DEFAULT 'admin',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS event_claims (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL REFERENCES promotional_events(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email_normalized TEXT NOT NULL,
+    reward_vnd BIGINT NOT NULL DEFAULT 0,
+    ledger_id TEXT REFERENCES wallet_ledger(id) ON DELETE SET NULL,
+    signup_ip TEXT NOT NULL DEFAULT '',
+    device_hash TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending_verification',
+    reject_reason TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    credited_at TIMESTAMPTZ,
+    UNIQUE (event_id, user_id),
+    UNIQUE (event_id, email_normalized)
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS email_verification_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    otp_hash TEXT NOT NULL,
+    event_id TEXT REFERENCES promotional_events(id) ON DELETE SET NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    sent_ip TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`
 ];
 
 const ALTER_AND_INDEX_STATEMENTS = [
   `ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS file_data BYTEA`,
   `ALTER TABLE saved_image_exam_files ADD COLUMN IF NOT EXISTS file_data BYTEA`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS email_normalized TEXT`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_ip TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_device_hash TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_event_id TEXT`,
   `CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_documents_user_hash ON documents(user_id, content_hash)`,
   `CREATE INDEX IF NOT EXISTS idx_quiz_sets_user ON quiz_sets(user_id)`,
@@ -501,7 +566,11 @@ const ALTER_AND_INDEX_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_saved_img_files_exp ON saved_image_exam_files(expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_sepay_webhook_logs_created ON sepay_webhook_logs(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_wallet_holds_user_created ON wallet_holds(user_id, created_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_wallet_holds_status_exp ON wallet_holds(status, expires_at)`
+  `CREATE INDEX IF NOT EXISTS idx_wallet_holds_status_exp ON wallet_holds(status, expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_promo_events_active ON promotional_events (is_enabled, schedule_mode, priority DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_event_claims_event_status ON event_claims (event_id, status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_event_claims_event_ip ON event_claims (event_id, signup_ip)`,
+  `CREATE INDEX IF NOT EXISTS idx_email_verify_user ON email_verification_tokens (user_id, created_at DESC)`
 ];
 
 const DEFAULT_AI_MODELS = [
@@ -528,6 +597,34 @@ async function initDatabase() {
       await query(stmt);
     }
 
+    // Backfill email_normalized cho tài khoản cũ trước khi tạo UNIQUE INDEX
+    const legacyUsers = await queryAll(
+      'SELECT id, email FROM users WHERE email_normalized IS NULL OR email_normalized = $1',
+      ['']
+    );
+    if (legacyUsers.length > 0) {
+      const existingNormRows = await queryAll(
+        'SELECT email_normalized FROM users WHERE email_normalized IS NOT NULL AND email_normalized <> $1',
+        ['']
+      );
+      const takenNorms = new Set(existingNormRows.map((r) => r.email_normalized));
+      for (const u of legacyUsers) {
+        const norm = normalizeEmail(u.email);
+        const fallbackNorm = String(u.email || '').trim().toLowerCase();
+        const chosen = !takenNorms.has(norm)
+          ? norm
+          : !takenNorms.has(fallbackNorm)
+            ? fallbackNorm
+            : `${fallbackNorm}#${u.id}`;
+        takenNorms.add(chosen);
+        await query('UPDATE users SET email_normalized = $1 WHERE id = $2', [chosen, u.id]);
+      }
+    }
+
+    await query(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_normalized_unique ON users (email_normalized)'
+    );
+
     const nowIso = new Date().toISOString();
     for (const m of DEFAULT_AI_MODELS) {
       await query(
@@ -544,6 +641,40 @@ async function initDatabase() {
        VALUES ('usd_to_vnd_rate', '25500', $1)
        ON CONFLICT (key) DO NOTHING`,
       [nowIso]
+    );
+
+    // Seed sự kiện mặc định sẵn sàng chạy (is_enabled = 0 để Admin chủ động bật)
+    const defaultPopupConfig = {
+      badgeText: 'Chương trình Trải nghiệm',
+      headline: 'Nhận ngay 50.000đ Ví & 3 lượt tạo đề AI miễn phí',
+      description:
+        'Đăng ký bằng email thật và kích hoạt trong 1 phút để hệ thống tự động cộng 50.000đ vào ví cùng 3 lượt tạo đề trải nghiệm.',
+      ctaLabel: 'Đăng ký nhận ưu đãi',
+      ctaColor: '#0D9488',
+      trustItems: ['Cộng ví tự động', '3 cấp TH–THCS–THPT', 'Xuất Word chuẩn'],
+      illustrationPreset: 'wallet_gift_3d',
+      imageUrl: ''
+    };
+    await query(
+      `INSERT INTO promotional_events (
+        id, slug, name, description, is_enabled, schedule_mode, priority,
+        reward_vnd, ledger_note, max_claims, claimed_count, max_claims_per_ip,
+        apply_to_direct_signup, show_frequency, popup_mode, popup_config_json,
+        custom_html, custom_css, version, created_by
+      ) VALUES (
+        $1, $2, $3, $4, 0, 'manual', 10,
+        50000, 'Tặng chương trình testing app', 50, 0, 3,
+        1, 'once_per_day', 'template', $5::jsonb,
+        '', '', 1, 'system'
+      )
+      ON CONFLICT (slug) DO NOTHING`,
+      [
+        'evt_welcome_testing_50k',
+        'testing-app-welcome-50k',
+        'Chương trình Trải nghiệm & Testing AI Quiz Studio Pro',
+        'Tặng 50.000đ vào ví và 3 lượt tạo đề AI miễn phí cho giáo viên đăng ký mới & xác thực email thật.',
+        JSON.stringify(defaultPopupConfig)
+      ]
     );
   })().catch((err) => {
     initPromise = null;

@@ -22,6 +22,7 @@ const QUICK_AMOUNTS = [
 
 const LEDGER_LABELS = {
   sepay_topup: { label: 'Nạp ví SePay', cls: 'bg-emerald-100 text-emerald-800' },
+  event_bonus: { label: 'Thưởng sự kiện', cls: 'bg-teal-100 text-[#0F766E]' },
   exam_charge: { label: 'Tạo bộ đề', cls: 'bg-sky-100 text-sky-800' },
   ai_refund: { label: 'Hoàn tiền tự động', cls: 'bg-amber-100 text-amber-800' },
   admin_credit: { label: 'Admin cộng bù', cls: 'bg-indigo-100 text-indigo-800' },
