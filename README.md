@@ -152,3 +152,55 @@ Dự án đã tích hợp sẵn tệp `render.yaml` (Render Blueprint) để t�
 - **Bảo vệ HTTP & API:** Thiết lập `trust proxy`, `securityHeaders`, `csrfProtection`, `rateLimit` riêng cho `/api/auth` và `/api/rooms`, cùng `Cache-Control: private, no-store` cho API.
 - **Chống lập chỉ mục (Anti-Indexing):** Header `X-Robots-Tag: noindex, nofollow` và `/robots.txt` chặn bot tìm kiếm truy cập phòng thi, tài liệu và khu vực quản trị.
 - **Kiểm tra trước khi đẩy code:** Tham khảo tài liệu `SECURITY_PRODUCTION_HARDENING.md` và `security_audit_expert_ai_quiz_studio_pro.md` trong kho mã nguồn.
+
+---
+
+## Giấy phép & Thành phần Mã nguồn mở (Open Source Licenses)
+
+### 1. Bản quyền dự án
+Mã nguồn ứng dụng, thiết kế nghiệp vụ và tài liệu thuộc dự án **AI Quiz Studio Pro** thuộc bản quyền của chủ sở hữu dự án (*All Rights Reserved*, trừ khi có thỏa thuận cấp phép riêng). Dự án sử dụng và tuân thủ đầy đủ điều khoản cấp phép của các thư viện, phông chữ và nền tảng mã nguồn mở bên thứ ba dưới đây.
+
+### 2. Danh mục thư viện Backend (`package.json`)
+
+| Gói thư viện | Giấy phép (SPDX) | Vai trò trong hệ thống |
+| :--- | :---: | :--- |
+| [`@google/genai`](https://github.com/googleapis/js-genai) | `Apache-2.0` | SDK chính thức tích hợp Google Gemini AI |
+| [`@resvg/resvg-js`](https://github.com/yisibl/resvg-js) | `MPL-2.0` | Kết xuất đồ họa vector SVG sang ảnh PNG |
+| [`bcryptjs`](https://github.com/dcodeIO/bcrypt.js) | `BSD-3-Clause` | Băm và xác thực mật khẩu người dùng |
+| [`cookie-parser`](https://github.com/expressjs/cookie-parser) | `MIT` | Phân tích HTTP Cookie cho Express |
+| [`docx`](https://github.com/dolanmiu/docx) | `MIT` | Khởi tạo và xuất đề thi định dạng Microsoft Word (`.docx`) |
+| [`dotenv`](https://github.com/motdotla/dotenv) | `BSD-2-Clause` | Quản lý biến môi trường từ tệp `.env` |
+| [`express`](https://github.com/expressjs/express) | `MIT` | Web framework xử lý REST API & Server-Sent Events (SSE) |
+| [`fast-xml-parser`](https://github.com/NaturalIntelligence/fast-xml-parser) | `MIT` | Phân tích và xử lý cấu trúc XML / OOXML |
+| [`jsonwebtoken`](https://github.com/auth0/node-jsonwebtoken) | `MIT` | Ký và xác thực phiên đăng nhập bằng JWT |
+| [`jszip`](https://github.com/Stuk/jszip) | `MIT OR GPL-3.0-or-later` *(chọn `MIT`)* | Đọc/ghi tệp nén ZIP và cấu trúc gói tài liệu Office |
+| [`mammoth`](https://github.com/mwilliamson/mammoth.js) | `BSD-2-Clause` | Trích xuất văn bản và cấu trúc từ tệp Word (`.docx`) |
+| [`mathml2omml`](https://github.com/fiduswriter/mathml2omml) | `LGPL-3.0-or-later` | Chuyển đổi công thức MathML sang Office MathML (`<m:oMath>`) |
+| [`multer`](https://github.com/expressjs/multer) | `MIT` | Middleware xử lý tải tệp `multipart/form-data` |
+| [`nodemailer`](https://github.com/nodemailer/nodemailer) | `MIT-0` | Gửi email xác thực và thông báo hệ thống |
+| [`pdf-parse`](https://github.com/mehmet-kozan/pdf-parse) | `Apache-2.0` | Trích xuất nội dung văn bản từ tài liệu PDF |
+| [`pg`](https://github.com/brianc/node-postgres) | `MIT` | Trình kết nối và Connection Pool cho PostgreSQL |
+| [`qrcode`](https://github.com/soldair/node-qrcode) | `MIT` | Sinh mã QR cho phòng thi trực tuyến và thanh toán |
+| [`temml`](https://github.com/ronkok/Temml) | `MIT` | Biên dịch biểu thức Toán học LaTeX sang MathML |
+| [`xlsx`](https://github.com/SheetJS/sheetjs) | `Apache-2.0` | Đọc và trích xuất dữ liệu bảng tính Excel (`.xlsx`, `.csv`) |
+| [`zod`](https://github.com/colinhacks/zod) | `MIT` | Kiểm tra và xác thực lược đồ dữ liệu (Schema Validation) |
+
+### 3. Danh mục thư viện Frontend, Phông chữ & Công cụ Build (`client/package.json`)
+
+| Gói thư viện / Tài nguyên | Giấy phép (SPDX) | Vai trò trong hệ thống |
+| :--- | :---: | :--- |
+| [`react`](https://github.com/facebook/react) & [`react-dom`](https://github.com/facebook/react) | `MIT` | Thư viện lõi xây dựng giao diện người dùng (React 19) |
+| [`react-router-dom`](https://github.com/remix-run/react-router) | `MIT` | Điều hướng định tuyến ứng dụng đơn trang (SPA) |
+| [`katex`](https://github.com/KaTeX/KaTeX) | `MIT` | Hiển thị công thức Toán/Lý/Hóa tốc độ cao trên trình duyệt |
+| [`lucide-react`](https://github.com/lucide-icons/lucide) | `ISC` | Bộ biểu tượng giao diện vector mã nguồn mở |
+| [`@fontsource/be-vietnam-pro`](https://github.com/fontsource/font-files) | `OFL-1.1` | Phông chữ **Be Vietnam Pro** tự host (SIL Open Font License 1.1) |
+| [`@fontsource/ibm-plex-sans`](https://github.com/fontsource/font-files) | `OFL-1.1` | Phông chữ **IBM Plex Sans** tự host (SIL Open Font License 1.1) |
+| [`tailwindcss`](https://github.com/tailwindlabs/tailwindcss) & [`@tailwindcss/vite`](https://github.com/tailwindlabs/tailwindcss) | `MIT` | Hệ thống CSS utility-first cho giao diện |
+| [`vite`](https://github.com/vitejs/vite) & [`@vitejs/plugin-react`](https://github.com/vitejs/vite-plugin-react) | `MIT` | Công cụ đóng gói và máy chủ phát triển Frontend |
+
+### 4. Nền tảng vận hành & Ghi chú tuân thủ giấy phép
+- **Hạ tầng nền tảng:** Dự án vận hành trên **Node.js** (`MIT` & các giấy phép thành phần upstream) và hệ quản trị cơ sở dữ liệu **PostgreSQL** (`PostgreSQL License`).
+- **Lựa chọn giấy phép kép (`jszip`):** Gói `jszip` được phát hành theo giấy phép kép `MIT OR GPL-3.0-or-later`; dự án này lựa chọn sử dụng theo điều khoản **`MIT`**.
+- **Thư viện Copyleft yếu (`LGPL-3.0-or-later` & `MPL-2.0`):** Hai thư viện `mathml2omml` (`LGPL-3.0-or-later`) và `@resvg/resvg-js` (`MPL-2.0`) được liên kết động nguyên bản qua trình quản lý gói `npm` (`node_modules`) mà không chỉnh sửa mã nguồn gốc của thư viện.
+- **Phông chữ mở (`OFL-1.1`):** Các bộ chữ tự host theo giấy phép **SIL Open Font License 1.1** được nhúng phục vụ hiển thị giao diện web, không tách bán riêng tệp phông chữ độc lập.
+- Toàn văn nội dung giấy phép gốc của từng gói đi kèm trực tiếp trong thư mục `node_modules/<tên-gói>/LICENSE` (hoặc `client/node_modules/<tên-gói>/LICENSE`) khi cài đặt dự án.
