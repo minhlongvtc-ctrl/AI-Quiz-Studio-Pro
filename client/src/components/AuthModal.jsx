@@ -94,9 +94,9 @@ export default function AuthModal() {
               setAuthModalMode('login');
               setError('');
             }}
-            className={`ui-motion inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-extrabold ${
+            className={`ui-motion inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-semibold ${
               mode === 'login'
-                ? 'bg-white text-[#0F2429] shadow-sm'
+                ? 'bg-white text-[#0F2440] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -111,9 +111,9 @@ export default function AuthModal() {
               setAuthModalMode('register');
               setError('');
             }}
-            className={`ui-motion inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-extrabold ${
+            className={`ui-motion inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-semibold ${
               mode === 'register'
-                ? 'bg-white text-[#0F2429] shadow-sm'
+                ? 'bg-white text-[#0F2440] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -126,7 +126,7 @@ export default function AuthModal() {
         <form onSubmit={handleSubmit} className="space-y-4" noValidate={false}>
           {mode === 'register' && (
             <div className="space-y-1">
-              <label htmlFor="auth-fullname" className="block text-xs font-bold text-slate-700">
+              <label htmlFor="auth-fullname" className="block text-[13.5px] font-medium text-slate-700">
                 Họ và tên <span className="text-rose-500">*</span>
               </label>
               <input
@@ -144,7 +144,7 @@ export default function AuthModal() {
           )}
 
           <div className="space-y-1">
-            <label htmlFor="auth-email" className="block text-xs font-bold text-slate-700">
+            <label htmlFor="auth-email" className="block text-[13.5px] font-medium text-slate-700">
               Email <span className="text-rose-500">*</span>
             </label>
             <input
@@ -161,7 +161,7 @@ export default function AuthModal() {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="auth-password" className="block text-xs font-bold text-slate-700">
+            <label htmlFor="auth-password" className="block text-[13.5px] font-medium text-slate-700">
               Mật khẩu <span className="text-rose-500">*</span>
             </label>
             <input
@@ -194,7 +194,7 @@ export default function AuthModal() {
           <button
             type="submit"
             disabled={submitting}
-            className="ui-motion inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#008080] px-4 text-sm font-extrabold text-white shadow-md hover:bg-[#006666] disabled:opacity-60"
+            className="ui-motion inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0D9488] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#0F766E] disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" />
             {submitting

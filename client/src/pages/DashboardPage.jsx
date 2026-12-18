@@ -79,7 +79,7 @@ export default function DashboardPage() {
               <Sparkles className="w-3.5 h-3.5" />
               AI Quiz Studio Pro
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               Tải Slide, PDF, Word hoặc Excel → Tạo bộ đề theo mục tiêu
             </h1>
             <p className="text-sm text-blue-100/90">
