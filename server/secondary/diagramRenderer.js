@@ -330,7 +330,11 @@ function renderDiagramPngBuffer(diagramSpec) {
   const isBbt = diagramSpec?.type === 'variation_table';
   const resvg = new Resvg(svg, {
     fitTo: { mode: 'zoom', value: isBbt ? 3 : 2.5 },
-    background: '#ffffff'
+    background: '#ffffff',
+    font: {
+      loadSystemFonts: true,
+      defaultFontFamily: 'Times New Roman'
+    }
   });
   const pngData = resvg.render();
   return {

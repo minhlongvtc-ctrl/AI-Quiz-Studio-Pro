@@ -12,6 +12,13 @@ const { runWithTelemetryContext } = require('../services/tokenTelemetryService')
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
 const { generateExamZipBundle } = require('../services/examExportService');
 const { shuffleUploadedExamToZip } = require('../services/docxTemplateShuffle');
+const { normalizeOrPersistMediaRef } = require('../services/quizMediaPersister');
+const {
+  normalizeRoomThemeValue,
+  normalizeGoalTypeValue,
+  backfillQuizMediaIfNeeded
+} = require('../services/quizMediaBackfill');
+const roomMgr = require('../services/roomManager');
 
 const router = express.Router();
 
@@ -19,7 +26,7 @@ function formatQuestionRow(r) {
   const rawOptions = JSON.parse(r.options_json || '[]');
   const options = normalizeQuestionOptions(rawOptions, r.correct_index, r.id);
   const correctIdx = Math.max(0, options.findIndex((o) => o.isCorrect));
-  return {
+  return roomMgr.signQuestionMedia({
     id: r.id,
     orderIndex: r.order_index,
     section: r.section,
@@ -33,7 +40,7 @@ function formatQuestionRow(r) {
     options,
     correctIndex: correctIdx,
     explanation: r.explanation
-  };
+  });
 }
 
 function formatQuizRow(r) {
@@ -42,8 +49,8 @@ function formatQuizRow(r) {
     sourceProposalId: r.source_proposal_id,
     title: r.title,
     description: r.description,
-    goalType: r.goal_type,
-    roomTheme: r.room_theme || 'default',
+    goalType: normalizeGoalTypeValue(r.goal_type),
+    roomTheme: normalizeRoomThemeValue(r.room_theme),
     totalQuestions: r.total_questions,
     estimatedDurationSec: r.estimated_duration_sec,
     status: r.status,
@@ -51,6 +58,38 @@ function formatQuizRow(r) {
     createdAt: r.created_at,
     updatedAt: r.updated_at
   };
+}
+
+async function prepareQuestionsMediaForDb(userId, rawQuestions = []) {
+  const prepared = [];
+  for (let idx = 0; idx < rawQuestions.length; idx += 1) {
+    const q = rawQuestions[idx];
+    const cleanQImg = await normalizeOrPersistMediaRef(userId, q.questionImage, { maxWidthPx: 460 });
+    const rawOpts = Array.isArray(q.options) ? q.options : [];
+    const cleanedOpts = [];
+    for (let oi = 0; oi < rawOpts.length; oi += 1) {
+      const opt = rawOpts[oi];
+      if (typeof opt === 'string') {
+        cleanedOpts.push(opt);
+      } else if (opt && typeof opt === 'object') {
+        const cleanOptImg = await normalizeOrPersistMediaRef(userId, opt.image, { maxWidthPx: 220 });
+        cleanedOpts.push({
+          ...opt,
+          image: cleanOptImg
+        });
+      } else {
+        cleanedOpts.push('');
+      }
+    }
+    const qText = String(q.question || '').trim() || (cleanQImg ? 'Quan sát hình minh họa và chọn đáp án đúng:' : `(Câu ${idx + 1})`);
+    prepared.push({
+      ...q,
+      question: qText,
+      questionImage: cleanQImg,
+      options: cleanedOpts
+    });
+  }
+  return prepared;
 }
 
 router.get('/', requireAuth, async (req, res) => {
@@ -206,7 +245,10 @@ router.post('/import', requireAuth, (req, res) => {
       if (!hasValidFileSignature(quizFile.path, quizExt)) {
         throw new Error('Nội dung file đề không khớp định dạng đã chọn.');
       }
-      const parsedQuiz = await parseDocumentFile(quizFile.path, originalName);
+      const parsedQuiz = await parseDocumentFile(quizFile.path, originalName, {
+        userId: req.user.id,
+        extractExamMedia: true
+      });
       let answerMarkdown = '';
       if (answerFile) {
         const answerExt = String(answerFile.originalname || '').slice(String(answerFile.originalname || '').lastIndexOf('.')).toLowerCase();
@@ -232,9 +274,13 @@ router.post('/import', requireAuth, (req, res) => {
           })
       );
 
+      const preparedImportQuestions = await prepareQuestionsMediaForDb(
+        req.user.id,
+        extracted.questions
+      );
       const quizId = newId('quiz');
       const now = new Date().toISOString();
-      const estSec = computeEstimatedDuration(extracted.questions);
+      const estSec = computeEstimatedDuration(preparedImportQuestions);
 
       await withTransaction(async (tx) => {
         await tx.query(
@@ -246,23 +292,23 @@ router.post('/import', requireAuth, (req, res) => {
             extracted.title,
             extracted.description,
             roomTheme,
-            extracted.questions.length,
+            preparedImportQuestions.length,
             estSec,
             now,
             now
           ]
         );
 
-        for (let idx = 0; idx < extracted.questions.length; idx += 1) {
-          const q = extracted.questions[idx];
+        for (let idx = 0; idx < preparedImportQuestions.length; idx += 1) {
+          const q = preparedImportQuestions[idx];
           const qId = newId('q');
           const safeCorrect = Math.min(Math.max(0, Number(q.correctIndex) || 0), q.options.length - 1);
           const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map(
             (o, oIdx) => ({ ...o, isCorrect: oIdx === safeCorrect })
           );
           await tx.query(
-            `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, options_json, correct_index, explanation)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            `INSERT INTO questions (id, quiz_set_id, order_index, section, source_ref, difficulty, time_limit_sec, reveal_duration_sec, question_text, question_image, options_json, correct_index, explanation)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
             [
               qId,
               quizId,
@@ -273,6 +319,7 @@ router.post('/import', requireAuth, (req, res) => {
               Number(q.timeLimitSec) || 20,
               Number(q.revealDurationSec) || 5,
               q.question,
+              q.questionImage || '',
               JSON.stringify(normalizedOpts),
               safeCorrect,
               q.explanation || ''
@@ -319,6 +366,8 @@ router.get('/:id', requireAuth, async (req, res) => {
       [row.id]
     );
 
+    await backfillQuizMediaIfNeeded(row, qRows);
+
     return sendPrivateWithEtag(
       req,
       res,
@@ -351,24 +400,36 @@ const optionInputSchema = z.union([
 const saveQuizSchema = z.object({
   title: z.string().trim().min(2, 'Tên bộ đề phải có ít nhất 2 ký tự.').max(200),
   description: z.string().max(1000).optional().default(''),
-  goalType: z.enum(['icebreaker', 'minigame', 'assessment', 'custom_prompt']).optional().default('minigame'),
-  roomTheme: z.enum(['default', 'cute-alism']).optional().default('default'),
+  goalType: z
+    .enum(['icebreaker', 'minigame', 'assessment', 'custom_prompt', 'imported'])
+    .optional()
+    .default('minigame')
+    .transform((v) => normalizeGoalTypeValue(v)),
+  roomTheme: z
+    .enum(['default', 'cute-alism', 'cute'])
+    .optional()
+    .default('default')
+    .transform((v) => normalizeRoomThemeValue(v)),
   questions: z
     .array(
-      z.object({
-        id: z.string().optional(),
-        section: z.string().optional().default(''),
-        sourceRef: z.string().optional().default(''),
-        difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
-        timeLimitSec: z.number().int().min(5).max(180),
-        revealDurationSec: z.number().int().min(2).max(20).optional().default(5),
-        question: z.string().trim().min(2, 'Nội dung câu hỏi không được để trống.'),
-        questionImage: z.string().trim().optional().default(''),
-        questionType: z.enum(['mcq', 'essay']).optional().default('mcq'),
-        options: z.array(optionInputSchema).min(0).max(6).default([]),
-        correctIndex: z.number().int().min(0).optional().default(0),
-        explanation: z.string().optional().default('')
-      })
+      z
+        .object({
+          id: z.string().optional(),
+          section: z.string().optional().default(''),
+          sourceRef: z.string().optional().default(''),
+          difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
+          timeLimitSec: z.number().int().min(5).max(180),
+          revealDurationSec: z.number().int().min(2).max(20).optional().default(5),
+          question: z.string().trim().optional().default(''),
+          questionImage: z.string().trim().optional().default(''),
+          questionType: z.enum(['mcq', 'essay']).optional().default('mcq'),
+          options: z.array(optionInputSchema).min(0).max(6).default([]),
+          correctIndex: z.number().int().min(0).optional().default(0),
+          explanation: z.string().optional().default('')
+        })
+        .refine((q) => q.question.length >= 1 || q.questionImage.length > 0, {
+          message: 'Nội dung câu hỏi không được để trống.'
+        })
     )
     .min(1, 'Bộ đề phải có ít nhất 1 câu hỏi.')
 });
@@ -381,9 +442,10 @@ router.post('/', requireAuth, async (req, res) => {
     }
 
     const data = parsed.data;
+    const preparedQuestions = await prepareQuestionsMediaForDb(req.user.id, data.questions);
     const quizId = newId('quiz');
     const now = new Date().toISOString();
-    const estSec = computeEstimatedDuration(data.questions);
+    const estSec = computeEstimatedDuration(preparedQuestions);
 
     await withTransaction(async (tx) => {
       await tx.query(
@@ -396,15 +458,15 @@ router.post('/', requireAuth, async (req, res) => {
           data.description,
           data.goalType,
           data.roomTheme,
-          data.questions.length,
+          preparedQuestions.length,
           estSec,
           now,
           now
         ]
       );
 
-      for (let idx = 0; idx < data.questions.length; idx += 1) {
-        const q = data.questions[idx];
+      for (let idx = 0; idx < preparedQuestions.length; idx += 1) {
+        const q = preparedQuestions[idx];
         const qId = newId('q');
         const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
         const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
@@ -464,8 +526,9 @@ router.put('/:id', requireAuth, async (req, res) => {
     }
 
     const data = parsed.data;
+    const preparedQuestions = await prepareQuestionsMediaForDb(req.user.id, data.questions);
     const now = new Date().toISOString();
-    const estSec = computeEstimatedDuration(data.questions);
+    const estSec = computeEstimatedDuration(preparedQuestions);
 
     await withTransaction(async (tx) => {
       await tx.query(
@@ -477,7 +540,7 @@ router.put('/:id', requireAuth, async (req, res) => {
           data.description,
           data.goalType,
           data.roomTheme,
-          data.questions.length,
+          preparedQuestions.length,
           estSec,
           now,
           existing.id
@@ -486,8 +549,8 @@ router.put('/:id', requireAuth, async (req, res) => {
 
       await tx.query('DELETE FROM questions WHERE quiz_set_id = $1', [existing.id]);
 
-      for (let idx = 0; idx < data.questions.length; idx += 1) {
-        const q = data.questions[idx];
+      for (let idx = 0; idx < preparedQuestions.length; idx += 1) {
+        const q = preparedQuestions[idx];
         const qId = q.id || newId('q');
         const safeCorrect = q.options.length > 0 ? Math.min(q.correctIndex, q.options.length - 1) : 0;
         const normalizedOpts = normalizeQuestionOptions(q.options, safeCorrect, qId).map((o, oIdx) => ({
@@ -516,6 +579,8 @@ router.put('/:id', requireAuth, async (req, res) => {
         );
       }
     });
+
+    await roomMgr.syncWaitingRoomsForQuiz(existing.id);
 
     const [saved, qRows] = await Promise.all([
       queryOne('SELECT * FROM quiz_sets WHERE id = $1', [existing.id]),

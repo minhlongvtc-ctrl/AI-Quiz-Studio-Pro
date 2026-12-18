@@ -15,8 +15,11 @@ import {
   Sparkles,
   Heart,
   Star,
-  MoreHorizontal
+  MoreHorizontal,
+  Eye,
+  EyeOff
 } from 'lucide-react';
+import RichStemText from './secondary/RichStemText';
 
 const OPTION_PASTELS = [
   { bg: 'bg-[#FFE5EC]', badge: 'bg-[#FF8FAB] text-[#2D2438]' },
@@ -47,6 +50,7 @@ export default function CuteHostRoomView({
   onCopyPlayUrl
 }) {
   const [showMoreActions, setShowMoreActions] = useState(false);
+  const [showQuestionsPreview, setShowQuestionsPreview] = useState(false);
 
   return (
     <div className="min-h-screen cute-canvas flex flex-col">
@@ -463,6 +467,85 @@ export default function CuteHostRoomView({
                 </div>
               )}
             </div>
+
+            {questions.length > 0 && (
+              <div className="cute-card-soft rounded-3xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs sm:text-sm font-black text-[#2D2438]">
+                    🌸 Xem trước Bộ đề &amp; Hình ảnh ({questions.length} câu • ẩn đáp án đúng)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuestionsPreview((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EFE9FF] hover:bg-[#E0D4FF] text-[#2D2438] text-xs font-extrabold border-2 border-[#2D2438] cursor-pointer"
+                  >
+                    {showQuestionsPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showQuestionsPreview ? 'Thu gọn' : 'Xem đề'}
+                  </button>
+                </div>
+
+                {showQuestionsPreview && (
+                  <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                    {questions.map((q, qIdx) => {
+                      const hasOptImages = (q.options || []).some((o) => Boolean(o.image));
+                      return (
+                        <div
+                          key={q.questionId || q.id || qIdx}
+                          className="rounded-2xl bg-white border-2 border-[#2D2438] shadow-[2px_2px_0px_#2D2438] p-4 space-y-3 text-[#2D2438]"
+                        >
+                          <div className="text-sm font-extrabold leading-snug">
+                            <span className="text-[#E64980] mr-1.5">Câu {qIdx + 1}.</span>
+                            <RichStemText text={q.question} />
+                          </div>
+
+                          {q.questionImage && (
+                            <div className="flex justify-center">
+                              <img
+                                src={q.questionImage}
+                                alt={`Minh họa câu ${qIdx + 1}`}
+                                className="max-h-52 max-w-full w-auto object-contain rounded-2xl bg-white p-2 border-2 border-[#2D2438]/20"
+                              />
+                            </div>
+                          )}
+
+                          <div className={hasOptImages ? 'grid grid-cols-2 sm:grid-cols-4 gap-2.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-2'}>
+                            {(q.options || []).map((opt, oi) => {
+                              const pastel = OPTION_PASTELS[oi % OPTION_PASTELS.length];
+                              return (
+                                <div
+                                  key={opt.id || oi}
+                                  className={`rounded-2xl ${pastel.bg} border-2 border-[#2D2438] p-2.5 text-xs ${
+                                    opt.image ? 'flex flex-col items-center text-center gap-1.5' : 'flex items-start gap-2'
+                                  }`}
+                                >
+                                  {opt.image && (
+                                    <img
+                                      src={opt.image}
+                                      alt={`Đáp án ${String.fromCharCode(65 + oi)}`}
+                                      className="h-20 max-w-full w-auto object-contain rounded-xl bg-white p-1 border border-[#2D2438]/15"
+                                    />
+                                  )}
+                                  <div className="flex items-center gap-1.5">
+                                    <span className={`w-5 h-5 rounded-md ${pastel.badge} border border-[#2D2438] font-black text-[11px] flex items-center justify-center shrink-0`}>
+                                      {String.fromCharCode(65 + oi)}
+                                    </span>
+                                    {opt.text && (
+                                      <span className="font-bold">
+                                        <RichStemText text={opt.text} />
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
         </main>
       )}

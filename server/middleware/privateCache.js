@@ -5,12 +5,13 @@ const crypto = require('crypto');
  * - Chỉ trình duyệt của chính chủ tài khoản được cache (cấm CDN/proxy/search engine).
  * - Trả 304 Not Modified khi dữ liệu chưa thay đổi để tiết kiệm tối đa băng thông.
  */
-function sendPrivateWithEtag(req, res, payload, maxAgeSec = 60) {
+function sendPrivateWithEtag(req, res, payload) {
   const json = JSON.stringify(payload);
   const hash = crypto.createHash('sha1').update(json).digest('hex').slice(0, 20);
   const etag = `W/"${hash}"`;
 
-  res.setHeader('Cache-Control', `private, max-age=${maxAgeSec}, must-revalidate`);
+  // Luôn bắt buộc trình duyệt đối chiếu ETag với server (no-cache) để không bao giờ dính dữ liệu cũ sau khi lưu sửa đề / thêm ảnh
+  res.setHeader('Cache-Control', 'private, no-cache, must-revalidate');
   res.setHeader('Vary', 'Cookie, Authorization');
   res.setHeader('ETag', etag);
 

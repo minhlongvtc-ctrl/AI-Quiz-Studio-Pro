@@ -92,7 +92,142 @@ function collectLeafText(node, out) {
   }
 }
 
-async function parsePptx(buffer) {
+async function persistZipMediaEntry(zip, entryPath, userId) {
+  if (!userId || !entryPath) return '';
+  const cleanPath = entryPath.replace(/^\/+/, '');
+  const file = zip.file(cleanPath);
+  if (!file) return '';
+
+  const ext = path.extname(cleanPath).toLowerCase();
+  const extMimeMap = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp'
+  };
+
+  try {
+    const {
+      persistImageBufferToMedia,
+      normalizeOrPersistMediaRef
+    } = require('./quizMediaPersister');
+    if (ext === '.svg') {
+      const svgStr = await file.async('string');
+      return await normalizeOrPersistMediaRef(userId, svgStr);
+    }
+    const mimeType = extMimeMap[ext];
+    if (!mimeType) return '';
+    const buf = await file.async('nodebuffer');
+    if (!buf || buf.length === 0) return '';
+    return await persistImageBufferToMedia(userId, buf, { mimeType });
+  } catch (err) {
+    console.warn('[documentParser] Media extract warning:', cleanPath, err?.message || err);
+    return '';
+  }
+}
+
+function unescapeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function splitTopLevelXmlBlocks(innerXml) {
+  const nodes = [];
+  let i = 0;
+  const len = innerXml.length;
+
+  while (i < len) {
+    const lt = innerXml.indexOf('<', i);
+    if (lt < 0) break;
+    const tagMatch = innerXml.slice(lt).match(/^<([A-Za-z0-9_:-]+)(\s[^>]*?)?(\/?)>/);
+    if (!tagMatch) break;
+
+    const fullOpen = tagMatch[0];
+    const tagName = tagMatch[1];
+    const selfClosing = tagMatch[3] === '/';
+    if (selfClosing) {
+      nodes.push({ tag: tagName, xml: fullOpen });
+      i = lt + fullOpen.length;
+      continue;
+    }
+
+    let depth = 1;
+    let pos = lt + fullOpen.length;
+    const openRe = new RegExp(`<${tagName}(?:\\s[^>]*)?(/?)>`, 'g');
+    const closeTag = `</${tagName}>`;
+
+    while (depth > 0 && pos < len) {
+      const nextClose = innerXml.indexOf(closeTag, pos);
+      if (nextClose < 0) {
+        pos = len;
+        break;
+      }
+      openRe.lastIndex = pos;
+      let nextOpen = openRe.exec(innerXml);
+      while (nextOpen && nextOpen.index < nextClose) {
+        if (nextOpen[1] !== '/') depth += 1;
+        nextOpen = openRe.exec(innerXml);
+      }
+      depth -= 1;
+      pos = nextClose + closeTag.length;
+    }
+
+    nodes.push({ tag: tagName, xml: innerXml.slice(lt, pos) });
+    i = pos;
+  }
+  return nodes;
+}
+
+function extractDocxParagraphLine(pXml, rIdToMediaUrl) {
+  const pieces = [];
+  const tokenRe =
+    /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<m:t(?:\s[^>]*)?>([\s\S]*?)<\/m:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>|<a:blip\b[^>]*?\br:embed="([^"]+)"[^>]*\/?>|<v:imagedata\b[^>]*?\br:id="([^"]+)"[^>]*\/?>/g;
+  let m;
+  while ((m = tokenRe.exec(pXml)) !== null) {
+    if (m[1] !== undefined) {
+      pieces.push(unescapeXmlEntities(m[1]));
+    } else if (m[2] !== undefined) {
+      pieces.push(unescapeXmlEntities(m[2]));
+    } else if (m[3] || m[4]) {
+      const rId = m[3] || m[4];
+      const mediaUrl = rIdToMediaUrl.get(rId);
+      if (mediaUrl) {
+        pieces.push(` [[IMG:${mediaUrl}]] `);
+      }
+    } else if (m[0].startsWith('<w:tab')) {
+      pieces.push(' ');
+    } else if (m[0].startsWith('<w:br')) {
+      pieces.push('\n');
+    }
+  }
+  return pieces
+    .join('')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function normalizeOptionImageCellText(cellText) {
+  const compact = String(cellText || '').replace(/\s+/g, ' ').trim();
+  if (!compact) return '';
+  // Trường hợp ô đáp án có ảnh ở dòng trên và nhãn "A" hoặc "A. Chú thích" ở dòng dưới (chuẩn xuất đề Tiểu học / ExamExport)
+  const imgFirstMatch = compact.match(/^((?:\[\[IMG:[^\]]+\]\]\s*)+)\(?([A-Fa-f])\)?(?:[.):]\s*(.*))?$/);
+  if (imgFirstMatch) {
+    const imgs = imgFirstMatch[1].trim();
+    const letter = imgFirstMatch[2].toUpperCase();
+    const rest = (imgFirstMatch[3] || '').trim();
+    return `${letter}. ${rest ? `${rest} ` : ''}${imgs}`.trim();
+  }
+  return compact;
+}
+
+async function parsePptx(buffer, { userId = '' } = {}) {
   const zip = await JSZip.loadAsync(buffer);
   const slideEntries = Object.keys(zip.files)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
@@ -108,6 +243,35 @@ async function parsePptx(buffer) {
     const xmlStr = await zip.files[slidePath].async('string');
     const parsed = xmlParser.parse(xmlStr);
     const lines = collectXmlTextNodes(parsed, []).filter((l) => l.length > 0);
+
+    const slideMediaUrls = [];
+    if (userId) {
+      const relPath = `ppt/slides/_rels/slide${num}.xml.rels`;
+      if (zip.files[relPath]) {
+        try {
+          const relXml = await zip.files[relPath].async('string');
+          const relRe = /<Relationship\b[^>]*?\bId="([^"]+)"[^>]*?\bTarget="([^"]+)"[^>]*\/?>/gi;
+          const rMap = new Map();
+          let rm;
+          while ((rm = relRe.exec(relXml)) !== null) {
+            const target = rm[2];
+            if (/media\//i.test(target)) {
+              const resolvedPath = path.posix.normalize(path.posix.join('ppt/slides', target));
+              const url = await persistZipMediaEntry(zip, resolvedPath, userId);
+              if (url) rMap.set(rm[1], url);
+            }
+          }
+          const blipRe = /r:embed="([^"]+)"/g;
+          let bm;
+          while ((bm = blipRe.exec(xmlStr)) !== null) {
+            const u = rMap.get(bm[1]);
+            if (u && !slideMediaUrls.includes(u)) slideMediaUrls.push(u);
+          }
+        } catch {
+          // ignore slide rel errors
+        }
+      }
+    }
 
     // Deduplicate adjacent identical lines
     const uniqueLines = [];
@@ -136,6 +300,9 @@ async function parsePptx(buffer) {
     const title = uniqueLines[0] ? uniqueLines[0].slice(0, 120) : `Slide ${num}`;
     const bodyLines = uniqueLines.slice(1).map((l) => `- ${l}`);
     let md = `## Slide ${num}: ${title}\n`;
+    if (slideMediaUrls.length > 0) {
+      md += slideMediaUrls.map((u) => `[[IMG:${u}]]`).join(' ') + '\n';
+    }
     if (bodyLines.length > 0) {
       md += bodyLines.join('\n') + '\n';
     }
@@ -210,14 +377,158 @@ async function parsePdf(buffer) {
   };
 }
 
-async function parseDocx(buffer) {
+async function parseDocxWithXmlAndMedia(buffer, userId = '') {
+  const zip = await JSZip.loadAsync(buffer);
+  const docFile = zip.file('word/document.xml');
+  if (!docFile) return '';
+
+  const rIdToMediaUrl = new Map();
+  if (userId) {
+    const relFile = zip.file('word/_rels/document.xml.rels');
+    if (relFile) {
+      const relXml = await relFile.async('string');
+      const relTags = relXml.match(/<Relationship\b[^>]*\/?>/gi) || [];
+      for (const tag of relTags) {
+        const idMatch = tag.match(/\bId="([^"]+)"/i);
+        const targetMatch = tag.match(/\bTarget="([^"]+)"/i);
+        const modeMatch = tag.match(/\bTargetMode="([^"]+)"/i);
+        if (!idMatch || !targetMatch) continue;
+        if (modeMatch && modeMatch[1].toLowerCase() === 'external') continue;
+        const target = targetMatch[1];
+        if (!/media\//i.test(target)) continue;
+        const entryPath = target.startsWith('/')
+          ? target.replace(/^\/+/, '')
+          : path.posix.normalize(path.posix.join('word', target));
+        const mediaUrl = await persistZipMediaEntry(zip, entryPath, userId);
+        if (mediaUrl) {
+          rIdToMediaUrl.set(idMatch[1], mediaUrl);
+        }
+      }
+    }
+  }
+
+  const docXml = await docFile.async('string');
+  const bodyMatch = docXml.match(/<w:body(?:\s[^>]*)?>([\s\S]*?)<\/w:body>/);
+  if (!bodyMatch) return '';
+
+  const topBlocks = splitTopLevelXmlBlocks(bodyMatch[1]);
+  const outLines = [];
+
+  for (const blk of topBlocks) {
+    if (blk.tag === 'w:p') {
+      const line = extractDocxParagraphLine(blk.xml, rIdToMediaUrl);
+      if (line) outLines.push(line);
+      continue;
+    }
+
+    if (blk.tag === 'w:tbl') {
+      const rowNodes = splitTopLevelXmlBlocks(
+        blk.xml.replace(/^<w:tbl(?:\s[^>]*)?>|<\/w:tbl>$/g, '')
+      ).filter((n) => n.tag === 'w:tr');
+
+      const parsedRows = rowNodes.map((tr) => {
+        const cellNodes = splitTopLevelXmlBlocks(
+          tr.xml.replace(/^<w:tr(?:\s[^>]*)?>|<\/w:tr>$/g, '')
+        ).filter((n) => n.tag === 'w:tc');
+
+        return cellNodes.map((tc) => {
+          const pMatches = tc.xml.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) || [];
+          const cellLines = pMatches
+            .map((pXml) => extractDocxParagraphLine(pXml, rIdToMediaUrl))
+            .filter(Boolean);
+          return cellLines;
+        });
+      });
+
+      // Trường hợp 1: Bảng 1 hàng 2 cột song song (65% câu hỏi + đáp án bên trái / 35% hình vẽ bên phải)
+      if (parsedRows.length === 1 && parsedRows[0].length === 2) {
+        const leftLines = parsedRows[0][0];
+        const rightLines = parsedRows[0][1];
+        const rightCombined = rightLines.join(' ').trim();
+        const leftCombined = leftLines.join(' ').trim();
+        const isOnlyImages = (s) => Boolean(s) && /^(?:\[\[IMG:[^\]]+\]\]\s*)+$/.test(s);
+
+        if (isOnlyImages(rightCombined) && leftLines.length > 0) {
+          // Chèn hình minh họa ngay sau dòng dẫn đề đầu tiên (trước phương án A.) để không bị gán nhầm vào đáp án D
+          const firstOptIdx = leftLines.findIndex((l) => /^\(?[A-Fa-f]\s*[.):]/.test(l));
+          if (firstOptIdx > 0) {
+            outLines.push(...leftLines.slice(0, firstOptIdx), rightCombined, ...leftLines.slice(firstOptIdx));
+          } else {
+            outLines.push(leftLines[0], rightCombined, ...leftLines.slice(1));
+          }
+          continue;
+        }
+        if (isOnlyImages(leftCombined) && rightLines.length > 0) {
+          outLines.push(rightLines[0], leftCombined, ...rightLines.slice(1));
+          continue;
+        }
+      }
+
+      // Trường hợp 2: Bảng lưới phương án A/B/C/D (1x4, 1x3, hoặc 2x2 — có hoặc không có hình ảnh đáp án)
+      const flatCells = parsedRows
+        .flat()
+        .map((cLines) => normalizeOptionImageCellText(cLines.join(' ')))
+        .filter(Boolean);
+      const optionLikeCount = flatCells.filter((c) => /^\(?[A-Fa-f]\s*[.):]/.test(c)).length;
+      if (flatCells.length >= 2 && flatCells.length <= 6 && optionLikeCount >= 2) {
+        outLines.push(...flatCells);
+        continue;
+      }
+
+      // Trường hợp 3: Bảng dữ liệu hoặc bảng đầu đề thông thường
+      for (const rowCells of parsedRows) {
+        const nonEmpty = rowCells.map((cLines) => cLines.join(' ').trim());
+        if (!nonEmpty.some(Boolean)) continue;
+        if (nonEmpty.length === 1) {
+          outLines.push(nonEmpty[0]);
+        } else {
+          outLines.push(`| ${nonEmpty.map((c) => c.replace(/\|/g, '/')).join(' | ')} |`);
+        }
+      }
+    }
+  }
+
+  return cleanText(outLines.join('\n'));
+}
+
+async function parseDocx(buffer, { userId = '', extractExamMedia = false } = {}) {
   let markdownRaw = '';
-  if (typeof mammoth.convertToMarkdown === 'function') {
-    const res = await mammoth.convertToMarkdown({ buffer });
-    markdownRaw = cleanText(res.value || '');
-  } else {
-    const res = await mammoth.extractRawText({ buffer });
-    markdownRaw = cleanText(res.value || '');
+  if (extractExamMedia && userId) {
+    try {
+      markdownRaw = await parseDocxWithXmlAndMedia(buffer, userId);
+    } catch (err) {
+      console.warn('[documentParser] parseDocxWithXmlAndMedia fallback to mammoth:', err?.message || err);
+    }
+  }
+
+  if (!markdownRaw) {
+    if (typeof mammoth.convertToMarkdown === 'function') {
+      const convertOpts = { buffer };
+      if (mammoth.images && typeof mammoth.images.imgElement === 'function') {
+        convertOpts.convertImage = mammoth.images.imgElement(async (image) => {
+          if (extractExamMedia && userId) {
+            try {
+              const { persistImageBufferToMedia } = require('./quizMediaPersister');
+              const imgBuf = await image.read();
+              const url = await persistImageBufferToMedia(userId, imgBuf, {
+                mimeType: image.contentType || 'image/png'
+              });
+              if (url) return { src: url, alt: `IMG:${url}` };
+            } catch {
+              // ignore
+            }
+          }
+          return { src: '' };
+        });
+      }
+      const res = await mammoth.convertToMarkdown(convertOpts);
+      markdownRaw = cleanText(
+        String(res.value || '').replace(/!\[IMG:(\/api\/media\/[^\]]+)\]\([^)]*\)/g, '[[IMG:$1]]')
+      );
+    } else {
+      const res = await mammoth.extractRawText({ buffer });
+      markdownRaw = cleanText(res.value || '');
+    }
   }
 
   // Split by markdown headings or chunk into ~1500 char sections
@@ -406,10 +717,73 @@ function buildTokenSavingMarkdownSummary(originalName, unitLabel, sections) {
   return parts.join('\n').trim();
 }
 
-async function parseDocumentFile(filePath, originalName) {
+async function parseDocumentFile(filePath, originalName, options = {}) {
   const ext = path.extname(originalName || filePath).toLowerCase();
+  const userId = options?.userId || '';
+  const extractExamMedia = Boolean(options?.extractExamMedia && userId);
 
   if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+    if (extractExamMedia) {
+      const { parseExamImagesToAst } = require('./imageVisionService');
+      const { persistImageExamFigureToMedia, persistTableToMedia } = require('./quizMediaPersister');
+      const { ast } = await parseExamImagesToAst(
+        [{ path: filePath, originalname: originalName }],
+        { customTitle: originalName.replace(/\.[^.]+$/, '') }
+      );
+      const mdBlocks = [];
+      for (const blk of ast?.blocks || []) {
+        if (blk.type === 'section_heading' && blk.text) {
+          mdBlocks.push(`## ${blk.text}`);
+        } else if (blk.type === 'paragraph' && blk.contentMarkdown) {
+          mdBlocks.push(blk.contentMarkdown);
+        } else if (blk.type === 'figure') {
+          const figUrl = await persistImageExamFigureToMedia(userId, blk, { maxWidthPx: 460 });
+          if (figUrl) mdBlocks.push(`[[IMG:${figUrl}]]`);
+        } else if (blk.type === 'table') {
+          const tblUrl = await persistTableToMedia(userId, blk);
+          if (tblUrl) mdBlocks.push(`[[IMG:${tblUrl}]]`);
+        } else if (blk.type === 'question') {
+          const qLines = [];
+          const qImgUrl =
+            Array.isArray(blk.inlineFigures) && blk.inlineFigures.length > 0
+              ? await persistImageExamFigureToMedia(userId, blk.inlineFigures, { maxWidthPx: 460 })
+              : '';
+          qLines.push(`${blk.questionNumber || ''} ${blk.stemMarkdown || ''}`.trim());
+          if (qImgUrl) qLines.push(`[[IMG:${qImgUrl}]]`);
+          if (blk.stemAfterVisual) qLines.push(blk.stemAfterVisual);
+          for (const opt of blk.options || []) {
+            const optImgUrl = opt?.figure
+              ? await persistImageExamFigureToMedia(userId, opt.figure, { maxWidthPx: 220 })
+              : '';
+            qLines.push(
+              `${opt.label}. ${opt.contentMarkdown || ''}${optImgUrl ? ` [[IMG:${optImgUrl}]]` : ''}`.trim()
+            );
+          }
+          if (blk.correctAnswer && blk.answerSource === 'inline') {
+            const ansStr = Array.isArray(blk.correctAnswer)
+              ? blk.correctAnswer.join(', ')
+              : String(blk.correctAnswer);
+            qLines.push(`Đáp án: ${ansStr}`);
+          }
+          if (blk.explanationMarkdown) {
+            qLines.push(`Giải thích: ${blk.explanationMarkdown}`);
+          }
+          mdBlocks.push(qLines.filter(Boolean).join('\n'));
+        }
+      }
+      const extractedMarkdown = `# ${originalName}\n\n${mdBlocks.join('\n\n')}`;
+      return {
+        fileType: ext.replace('.', ''),
+        unitLabel: 'Trang',
+        unitCount: 1,
+        extractedMarkdown,
+        summaryMarkdown: extractedMarkdown.slice(0, 9000),
+        outline: [{ ref: 'Trang 1', title: ast?.title || originalName, preview: mdBlocks[0] || '' }],
+        charCount: extractedMarkdown.length,
+        aiSummarized: true
+      };
+    }
+
     const { parseDocumentImagesToMarkdown } = require('./imageVisionService');
     const imgParsed = await parseDocumentImagesToMarkdown(
       [{ path: filePath, originalname: originalName }],
@@ -431,11 +805,11 @@ async function parseDocumentFile(filePath, originalName) {
 
   let parsed;
   if (ext === '.pptx') {
-    parsed = await parsePptx(buffer);
+    parsed = await parsePptx(buffer, { userId: extractExamMedia ? userId : '' });
   } else if (ext === '.pdf') {
     parsed = await parsePdf(buffer);
   } else if (ext === '.docx') {
-    parsed = await parseDocx(buffer);
+    parsed = await parseDocx(buffer, { userId, extractExamMedia });
   } else if (ext === '.xlsx' || ext === '.xls' || ext === '.csv') {
     parsed = await parseExcel(buffer);
   } else {

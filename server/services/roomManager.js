@@ -10,6 +10,10 @@ const {
   generateStudentExam
 } = require('./antiCheatShuffle');
 const { signedMediaUrl } = require('./mediaAccess');
+const {
+  normalizeRoomThemeValue,
+  backfillQuizMediaIfNeeded
+} = require('./quizMediaBackfill');
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const liveRooms = new Map(); // roomCode -> LiveRoom
@@ -181,9 +185,90 @@ function getStudentExamBundle(room, mssv) {
   return bundle;
 }
 
+function mapDbQuestionRowsToRoomQuestions(qRows) {
+  return (qRows || [])
+    .filter((r) => (r.question_type || 'mcq') !== 'essay')
+    .map((r, idx) => {
+      const rawOpts = JSON.parse(r.options_json || '[]');
+      const options = normalizeQuestionOptions(rawOpts, r.correct_index, r.id).map((o) => ({
+        ...o,
+        image: stripMediaToken(o.image)
+      }));
+      const correctOpt = options.find((o) => o.isCorrect) || options[0];
+      return {
+        id: idx + 1,
+        questionId: r.id,
+        section: r.section,
+        slide: r.source_ref,
+        sourceRef: r.source_ref,
+        difficulty: r.difficulty,
+        timeLimitSec: Number(r.time_limit_sec) || env.DEFAULT_ANSWER_DURATION_SEC,
+        revealDurationSec: Number(r.reveal_duration_sec) || env.DEFAULT_REVEAL_DURATION_SEC,
+        content: r.question_text,
+        question: r.question_text,
+        questionImage: stripMediaToken(r.question_image),
+        questionType: r.question_type || 'mcq',
+        options,
+        correctOptionId: correctOpt ? correctOpt.id : '',
+        correct: Math.max(0, options.findIndex((o) => o.isCorrect)),
+        explanation: r.explanation
+      };
+    });
+}
+
 async function hydrateRoomFromDb(sessionRow) {
   const snapshot = JSON.parse(sessionRow.snapshot_json || '{}');
-  const questions = (snapshot.questions || []).map(normalizeSnapshotQuestion);
+  let questions = (snapshot.questions || []).map(normalizeSnapshotQuestion);
+  let roomTheme = normalizeRoomThemeValue(snapshot.roomTheme);
+
+  // Bù ảnh tự động từ bảng questions (kèm backfill Studio cũ) nếu phòng được mở từ trước khi có ảnh hoặc đang ở sảnh WAITING
+  if (sessionRow.quiz_set_id) {
+    try {
+      const quizRow = await queryOne('SELECT * FROM quiz_sets WHERE id = $1', [
+        sessionRow.quiz_set_id
+      ]);
+      if (quizRow) {
+        const qRows = await queryAll(
+          'SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC',
+          [quizRow.id]
+        );
+        await backfillQuizMediaIfNeeded(quizRow, qRows);
+        roomTheme = normalizeRoomThemeValue(quizRow.room_theme || roomTheme);
+
+        if (sessionRow.status === 'WAITING' && qRows.length > 0) {
+          const refreshed = mapDbQuestionRowsToRoomQuestions(qRows);
+          if (refreshed.length > 0) {
+            questions = refreshed;
+          }
+        } else if (qRows.length > 0) {
+          const dbQMap = new Map(qRows.map((r) => [r.id, r]));
+          questions = questions.map((q, qIdx) => {
+            const dbRow = dbQMap.get(q.questionId) || qRows[qIdx];
+            if (!dbRow) return q;
+            const dbOpts = normalizeQuestionOptions(
+              JSON.parse(dbRow.options_json || '[]'),
+              dbRow.correct_index,
+              dbRow.id
+            );
+            const dbOptById = new Map(dbOpts.map((o) => [o.id, o]));
+            return {
+              ...q,
+              questionImage: q.questionImage || stripMediaToken(dbRow.question_image),
+              options: (q.options || []).map((opt, oi) => ({
+                ...opt,
+                image:
+                  opt.image ||
+                  stripMediaToken(dbOptById.get(opt.id)?.image || dbOpts[oi]?.image || '')
+              }))
+            };
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('[roomManager] Hydrate media sync warning:', err?.message || err);
+    }
+  }
+
   const questionById = new Map(questions.map((q) => [q.questionId, q]));
   const timeline = buildTimeline(questions);
 
@@ -267,7 +352,7 @@ async function hydrateRoomFromDb(sessionRow) {
     title: sessionRow.title,
     description: snapshot.description || '',
     goalType: snapshot.goalType || 'minigame',
-    roomTheme: snapshot.roomTheme || 'default',
+    roomTheme,
     status: sessionRow.status,
     startedAt: sessionRow.started_at ? Number(sessionRow.started_at) : null,
     finishedAt: sessionRow.finished_at ? Number(sessionRow.finished_at) : null,
@@ -317,34 +402,14 @@ async function createRoomFromQuiz(hostUserId, quizSetId) {
     throw err;
   }
 
-  const questions = qRows
-    .filter((r) => (r.question_type || 'mcq') !== 'essay')
-    .map((r, idx) => {
-      const rawOpts = JSON.parse(r.options_json || '[]');
-      const options = normalizeQuestionOptions(rawOpts, r.correct_index, r.id).map((o) => ({
-        ...o,
-        image: stripMediaToken(o.image)
-      }));
-      const correctOpt = options.find((o) => o.isCorrect) || options[0];
-      return {
-        id: idx + 1,
-        questionId: r.id,
-        section: r.section,
-        slide: r.source_ref,
-        sourceRef: r.source_ref,
-        difficulty: r.difficulty,
-        timeLimitSec: Number(r.time_limit_sec) || env.DEFAULT_ANSWER_DURATION_SEC,
-        revealDurationSec: Number(r.reveal_duration_sec) || env.DEFAULT_REVEAL_DURATION_SEC,
-        content: r.question_text,
-        question: r.question_text,
-        questionImage: stripMediaToken(r.question_image),
-        questionType: r.question_type || 'mcq',
-        options,
-        correctOptionId: correctOpt ? correctOpt.id : '',
-        correct: Math.max(0, options.findIndex((o) => o.isCorrect)),
-        explanation: r.explanation
-      };
-    });
+  await backfillQuizMediaIfNeeded(quiz, qRows);
+
+  const questions = mapDbQuestionRowsToRoomQuestions(qRows);
+  if (questions.length === 0) {
+    const err = new Error('Bộ đề chưa có câu hỏi trắc nghiệm nào để mở phòng thi trực tuyến.');
+    err.statusCode = 400;
+    throw err;
+  }
 
   const sessionId = newId('ses');
   const roomCode = await generateRoomCode();
@@ -353,7 +418,7 @@ async function createRoomFromQuiz(hostUserId, quizSetId) {
     title: quiz.title,
     description: quiz.description,
     goalType: quiz.goal_type,
-    roomTheme: quiz.room_theme || 'default',
+    roomTheme: normalizeRoomThemeValue(quiz.room_theme),
     questions
   };
 
@@ -527,6 +592,69 @@ async function finalizeRoom(room) {
   await persistRoomState(room);
 }
 
+async function refreshRoomQuestionsFromQuizSet(room) {
+  if (!room?.quizSetId) return false;
+  const quiz = await queryOne('SELECT * FROM quiz_sets WHERE id = $1', [room.quizSetId]);
+  if (!quiz) return false;
+  const qRows = await queryAll(
+    'SELECT * FROM questions WHERE quiz_set_id = $1 ORDER BY order_index ASC',
+    [quiz.id]
+  );
+  await backfillQuizMediaIfNeeded(quiz, qRows);
+  const nextQuestions = mapDbQuestionRowsToRoomQuestions(qRows);
+  if (nextQuestions.length === 0) return false;
+
+  room.title = quiz.title;
+  room.description = quiz.description || '';
+  room.goalType = quiz.goal_type || 'minigame';
+  room.roomTheme = normalizeRoomThemeValue(quiz.room_theme);
+  room.questions = nextQuestions;
+  room.questionById = new Map(nextQuestions.map((q) => [q.questionId, q]));
+  room.timeline = buildTimeline(nextQuestions);
+  room.studentExams.clear();
+
+  const snapshot = {
+    title: room.title,
+    description: room.description,
+    goalType: room.goalType,
+    roomTheme: room.roomTheme,
+    questions: nextQuestions
+  };
+  await query(
+    'UPDATE quiz_sessions SET title = $1, snapshot_json = $2 WHERE id = $3',
+    [room.title, JSON.stringify(snapshot), room.sessionId]
+  );
+  return true;
+}
+
+/**
+ * Đồng bộ ngay các phòng đang ở trạng thái WAITING khi giáo viên lưu chỉnh sửa câu hỏi / hình ảnh trong Editor
+ */
+async function syncWaitingRoomsForQuiz(quizSetId) {
+  if (!quizSetId) return;
+  try {
+    const waitingRows = await queryAll(
+      `SELECT id, room_code FROM quiz_sessions WHERE quiz_set_id = $1 AND status = 'WAITING'`,
+      [quizSetId]
+    );
+    for (const r of waitingRows) {
+      const code = String(r.room_code || '').toUpperCase();
+      if (liveRooms.has(code)) {
+        await refreshRoomQuestionsFromQuizSet(liveRooms.get(code));
+      } else {
+        // Khi phòng chưa nạp vào RAM, cập nhật lại snapshot_json trong DB thông qua hydrate + refresh
+        const fullRow = await queryOne('SELECT * FROM quiz_sessions WHERE id = $1', [r.id]);
+        if (fullRow) {
+          const hydrated = await hydrateRoomFromDb(fullRow);
+          await refreshRoomQuestionsFromQuizSet(hydrated);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[roomManager] syncWaitingRoomsForQuiz warning:', err?.message || err);
+  }
+}
+
 async function resetRoom(room) {
   await query('DELETE FROM session_participants WHERE session_id = $1', [room.sessionId]);
   room.results = [];
@@ -536,6 +664,7 @@ async function resetRoom(room) {
   room.status = 'WAITING';
   room.startedAt = null;
   room.finishedAt = null;
+  await refreshRoomQuestionsFromQuizSet(room);
   await persistRoomState(room);
 }
 
@@ -553,6 +682,7 @@ module.exports = {
   checkAutoFinalize,
   finalizeRoom,
   resetRoom,
+  syncWaitingRoomsForQuiz,
   getPlayUrl,
   getQrDataUrl,
   getLocalIPv4,

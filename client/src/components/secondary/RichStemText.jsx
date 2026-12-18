@@ -14,7 +14,9 @@ const MATH_TOKEN_REGEX = /(\$\$[\s\S]+?\$\$|\$(?!\s)([^$\n]+?)(?<!\s)\$)/g;
 
 export default function RichStemText({ text, className = '' }) {
   const parts = useMemo(() => {
-    const src = String(text ?? '');
+    const src = String(text ?? '')
+      .replace(/\[\[mixed:([^|\]]+)\|([^/\]]+)\/([^\]]+)\]\]/g, (_, w, n, d) => `$${w}\\dfrac{${n}}{${d}}$`)
+      .replace(/\[\[frac:([^/\]]+)\/([^\]]+)\]\]/g, (_, n, d) => `$\\dfrac{${n}}{${d}}$`);
     if (!src) return [];
 
     const result = [];

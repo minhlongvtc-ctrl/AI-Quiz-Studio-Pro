@@ -66,6 +66,7 @@ export default function ImportQuizPage() {
   const [parsingImageExam, setParsingImageExam] = useState(false);
   const [digitizedAst, setDigitizedAst] = useState(null);
   const [savingImageDocx, setSavingImageDocx] = useState(false);
+  const [savingImageQuiz, setSavingImageQuiz] = useState(false);
   const [savedImageFileMeta, setSavedImageFileMeta] = useState(null);
   const [freeTrialsRemaining, setFreeTrialsRemaining] = useState(0);
   const [walletShortfall, setWalletShortfall] = useState(null);
@@ -228,6 +229,29 @@ export default function ImportQuizPage() {
       return false;
     } finally {
       setSavingImageDocx(false);
+    }
+  };
+
+  const handleSaveDigitizedQuizToLibrary = async () => {
+    if (!digitizedAst) return false;
+    setSavingImageQuiz(true);
+    setError('');
+    try {
+      const data = await api.post('/api/image-exams/save-quiz', {
+        ast: digitizedAst,
+        title: digitizedAst.title,
+        roomTheme
+      });
+      if (data?.quiz?.id) {
+        navigate(`/quizzes/${data.quiz.id}/edit`);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      setError(err.message || 'Không thể lưu đề thi số hóa vào Thư viện Bộ đề.');
+      return false;
+    } finally {
+      setSavingImageQuiz(false);
     }
   };
 
@@ -901,6 +925,8 @@ export default function ImportQuizPage() {
                 onChangeAst={setDigitizedAst}
                 onSaveDocxToApp={handleSaveDigitizedDocx}
                 savingDocx={savingImageDocx}
+                onSaveQuizToLibrary={handleSaveDigitizedQuizToLibrary}
+                savingQuiz={savingImageQuiz}
                 savedFileMeta={savedImageFileMeta}
                 onBack={() => {
                   setDigitizedAst(null);

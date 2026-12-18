@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Clock, Trophy, CheckCircle2, XCircle, Zap, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import AiStatusPill from '../components/AiStatusPill';
+import RichStemText from '../components/secondary/RichStemText';
 
 export default function PlayRoomPage() {
   const { roomCode } = useParams();
@@ -528,15 +529,16 @@ export default function PlayRoomPage() {
                 }
               >
                 <h2 className="text-base sm:text-lg font-extrabold leading-snug">
-                  {currentQ.content || currentQ.question}
+                  <RichStemText text={currentQ.content || currentQ.question} />
                 </h2>
 
                 {currentQ.questionImage && (
                   <div className="flex justify-center">
                     <img
+                      key={currentQ.questionImage}
                       src={currentQ.questionImage}
                       alt="Hình minh họa câu hỏi"
-                      className="max-h-60 w-auto object-contain rounded-2xl border border-slate-200 bg-white p-2"
+                      className="max-h-64 max-w-full w-auto object-contain rounded-2xl border border-slate-200 bg-white p-2"
                     />
                   </div>
                 )}
@@ -583,9 +585,10 @@ export default function PlayRoomPage() {
                       >
                         {hasImg && (
                           <img
+                            key={opt.image}
                             src={opt.image}
                             alt={`Đáp án ${String.fromCharCode(65 + idx)}`}
-                            className="h-20 max-w-full object-contain rounded-xl bg-white p-1"
+                            className="h-24 sm:h-28 max-w-full w-auto object-contain rounded-xl bg-white p-1"
                           />
                         )}
                         <div className={`flex items-center gap-2 ${hasImg ? 'justify-center' : ''}`}>
@@ -602,7 +605,11 @@ export default function PlayRoomPage() {
                           >
                             {String.fromCharCode(65 + idx)}
                           </span>
-                          {opt.text && <span className="leading-snug">{opt.text}</span>}
+                          {opt.text && (
+                            <span className="leading-snug">
+                              <RichStemText text={opt.text} />
+                            </span>
+                          )}
                         </div>
                       </button>
                     );
@@ -650,7 +657,9 @@ export default function PlayRoomPage() {
                       )}
                     </div>
                     {currentReveal.explanation && (
-                      <p className="leading-relaxed opacity-90">{currentReveal.explanation}</p>
+                      <p className="leading-relaxed opacity-90">
+                        <RichStemText text={currentReveal.explanation} />
+                      </p>
                     )}
                   </div>
                 )}

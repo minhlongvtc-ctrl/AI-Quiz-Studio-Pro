@@ -14,6 +14,7 @@ import {
   Clock,
   FolderOpen,
   SlidersHorizontal,
+  Play,
   X
 } from 'lucide-react';
 import RichStemText from './secondary/RichStemText';
@@ -46,6 +47,8 @@ export default function ImageExamReviewSheet({
   onChangeAst,
   onSaveDocxToApp,
   savingDocx = false,
+  onSaveQuizToLibrary,
+  savingQuiz = false,
   savedFileMeta = null,
   onBack
 }) {
@@ -217,17 +220,28 @@ export default function ImageExamReviewSheet({
             </button>
             <button
               type="button"
-              disabled={savingDocx}
+              disabled={savingDocx || savingQuiz}
               onClick={() => setConfirmSaveOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#008080] to-teal-600 hover:opacity-95 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              Lưu vào App
+              Lưu .docx (24h)
             </button>
+            {typeof onSaveQuizToLibrary === 'function' && (
+              <button
+                type="button"
+                disabled={savingQuiz || savingDocx}
+                onClick={() => onSaveQuizToLibrary()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00B050] hover:bg-emerald-600 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {savingQuiz ? 'Đang lưu đề...' : 'Lưu vào Thư viện & Mở Editor / Live'}
+              </button>
+            )}
           </div>
         </div>
 
-        {(exportingDocx || savingDocx) && (
+        {(exportingDocx || savingDocx || savingQuiz) && (
           <div className="flex justify-center py-1">
             <AiStatusPill
               contextKey={exportingDocx ? 'docx_export' : 'save_changes'}
@@ -684,6 +698,23 @@ export default function ImageExamReviewSheet({
                                 : 'border-slate-200 hover:border-slate-300 bg-slate-50/40'
                             }`}
                           >
+                            {opt.figure && (
+                              <div className="mb-1.5 flex justify-center">
+                                {(opt.figure.renderMode === 'crop' || !opt.figure.svg) &&
+                                (opt.figure.croppedImageDataUri || opt.figure.originalCropDataUri) ? (
+                                  <img
+                                    src={opt.figure.croppedImageDataUri || opt.figure.originalCropDataUri}
+                                    alt={`Đáp án ${opt.label}`}
+                                    className="max-h-24 w-auto object-contain rounded bg-white p-1"
+                                  />
+                                ) : opt.figure.svg ? (
+                                  <div
+                                    className="max-h-24 bg-white [&>svg]:max-h-24 [&>svg]:w-auto"
+                                    dangerouslySetInnerHTML={{ __html: opt.figure.svg }}
+                                  />
+                                ) : null}
+                              </div>
+                            )}
                             <strong className="mr-1">{opt.label}.</strong>
                             <RichStemText text={opt.contentMarkdown} />
                           </button>

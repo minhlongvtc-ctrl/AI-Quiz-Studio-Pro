@@ -10,7 +10,11 @@ const { generateSecondaryBatch, rerollSingleQuestion } = require('../secondary/s
 const { validateSecondaryExam } = require('../secondary/secondaryValidator');
 const { exportSecondaryExamsBundle } = require('../secondary/secondaryDocxExporter');
 const { normalizeQuestionOptions } = require('../services/antiCheatShuffle');
-const { persistDiagramSpecToMedia } = require('../services/quizMediaPersister');
+const {
+  persistDiagramSpecToMedia,
+  persistTableToMedia,
+  persistPrimaryVisualToMedia
+} = require('../services/quizMediaPersister');
 const billing = require('../services/billingService');
 const { runWithTelemetryContext } = require('../services/tokenTelemetryService');
 
@@ -521,7 +525,26 @@ router.post('/:id/convert-to-quiz', requireAuth, async (req, res) => {
       const q = mcqs[idx];
       const qId = newId('q');
       const diagSpec = q.diagramSpec || q.diagram || null;
-      const questionImage = diagSpec ? await persistDiagramSpecToMedia(req.user.id, diagSpec) : '';
+      let questionImage = diagSpec ? await persistDiagramSpecToMedia(req.user.id, diagSpec) : '';
+      if (!questionImage && q.table) {
+        questionImage = await persistTableToMedia(req.user.id, q.table);
+      }
+      const rawOpts = [];
+      for (let oi = 0; oi < (q.options || []).length; oi += 1) {
+        const o = q.options[oi];
+        if (o && typeof o === 'object') {
+          const optDiag = o.diagramSpec || o.diagram || null;
+          const optImg = optDiag
+            ? await persistDiagramSpecToMedia(req.user.id, optDiag)
+            : o.visual || o.image
+              ? await persistPrimaryVisualToMedia(req.user.id, o.visual || o.image, { targetWidth: 200 })
+              : '';
+          rawOpts.push({ text: String(o.text ?? o.label ?? '').trim(), image: optImg });
+        } else {
+          rawOpts.push(o);
+        }
+      }
+      const fullStem = [q.stem, q.stemAfterVisual].map((s) => String(s || '').trim()).filter(Boolean).join('\n');
       questions.push({
         id: qId,
         orderIndex: idx,
@@ -529,9 +552,9 @@ router.post('/:id/convert-to-quiz', requireAuth, async (req, res) => {
         difficulty: q.level === 'apply' ? 'hard' : q.level === 'understand' ? 'medium' : 'easy',
         timeLimitSec: q.level === 'apply' ? 40 : q.level === 'understand' ? 30 : 20,
         revealDurationSec: 5,
-        questionText: q.stem,
+        questionText: fullStem || q.stem || `(Câu ${idx + 1})`,
         questionImage,
-        options: normalizeQuestionOptions(q.options, q.correctIndex, qId),
+        options: normalizeQuestionOptions(rawOpts, q.correctIndex, qId),
         correctIndex: q.correctIndex,
         explanation: q.explanation || ''
       });

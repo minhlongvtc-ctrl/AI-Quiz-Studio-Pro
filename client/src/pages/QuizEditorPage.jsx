@@ -80,10 +80,15 @@ function cloneQuestionSnapshot(q) {
 function summarizeChanges(prevQ, nextQ, userPrompt) {
   const diffs = [];
   if (prevQ.question !== nextQ.question) diffs.push('câu hỏi');
+  if ((prevQ.questionImage || '') !== (nextQ.questionImage || '')) diffs.push('ảnh câu hỏi');
   const optsChanged =
     prevQ.options.length !== nextQ.options.length ||
     prevQ.options.some((o, i) => (o?.text ?? o) !== (nextQ.options[i]?.text ?? nextQ.options[i]));
   if (optsChanged) diffs.push('đáp án');
+  const optImgsChanged = prevQ.options.some(
+    (o, i) => (o?.image || '') !== (nextQ.options[i]?.image || '')
+  );
+  if (optImgsChanged) diffs.push('ảnh đáp án');
   if (Number(prevQ.correctIndex) !== Number(nextQ.correctIndex)) diffs.push('đáp án đúng');
   if (Number(prevQ.timeLimitSec) !== Number(nextQ.timeLimitSec)) {
     diffs.push(`thời lượng ${prevQ.timeLimitSec}s → ${nextQ.timeLimitSec}s`);
@@ -510,9 +515,42 @@ export default function QuizEditorPage() {
         instruction
       });
 
+      const prevNormOpts = normalizeOptionsForEditor(currentQ.options, currentQ.correctIndex);
+      const nextCorrectIdx =
+        typeof res.question?.correctIndex === 'number'
+          ? res.question.correctIndex
+          : Number(currentQ.correctIndex) || 0;
+      const mergedOptions = Array.isArray(res.question?.options)
+        ? res.question.options.map((rawOpt, oi) => {
+            const prevOpt = prevNormOpts[oi] || {};
+            if (typeof rawOpt === 'string') {
+              return {
+                id: prevOpt.id,
+                text: rawOpt,
+                image: prevOpt.image || '',
+                isCorrect: oi === nextCorrectIdx,
+                pinToBottom: Boolean(prevOpt.pinToBottom)
+              };
+            }
+            return {
+              id: rawOpt?.id || prevOpt.id,
+              text: rawOpt?.text ?? '',
+              image: rawOpt?.image || prevOpt.image || '',
+              isCorrect: oi === nextCorrectIdx,
+              pinToBottom:
+                typeof rawOpt?.pinToBottom === 'boolean'
+                  ? rawOpt.pinToBottom
+                  : Boolean(prevOpt.pinToBottom)
+            };
+          })
+        : prevNormOpts;
+
       const nextQ = {
         ...currentQ,
-        ...res.question
+        ...res.question,
+        questionImage: res.question?.questionImage || currentQ.questionImage || '',
+        correctIndex: nextCorrectIdx,
+        options: mergedOptions
       };
       const afterSnapshot = cloneQuestionSnapshot(nextQ);
 
@@ -573,7 +611,7 @@ export default function QuizEditorPage() {
       setRewritePrompt('');
     } catch (err) {
       if (isSystemBusyError(err) || isWalletError(err)) {
-        lastRetryFnRef.current = () => handleAiRewrite(idx, qKey, instruction);
+        lastRetryFnRef.current = () => handleSubmitAiRewrite(idx);
         setErrorPopup({ open: true, ...buildPopupErrorPayload(err, 'Hệ thống đang bận') });
       } else {
         setError(err.message || 'Hệ thống đang bận, vui lòng thử lại sau ít phút.');
@@ -1275,23 +1313,51 @@ export default function QuizEditorPage() {
                               </div>
                             </div>
                           ) : q.questionImage ? (
-                            <div className="flex items-center gap-3 w-full">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full">
                               <img
+                                key={q.questionImage}
                                 src={q.questionImage}
                                 alt="Minh họa câu hỏi"
-                                className="h-16 max-w-[260px] object-contain rounded-xl bg-white border border-slate-200 p-1"
+                                className="max-h-44 max-w-full sm:max-w-[360px] w-auto object-contain rounded-xl bg-white border border-slate-200 p-1.5"
                               />
                               <div className="flex-1 text-[11px] text-slate-500">
-                                Ảnh minh họa sẽ tự động căn giữa &amp; giữ đúng tỷ lệ khi in đề Word (.docx). Kéo hình từ kho để tạo dãy hình mới.
+                                Ảnh minh họa sẽ tự động căn giữa &amp; giữ đúng tỷ lệ trên phòng thi Live và khi in đề Word (.docx). Kéo hình từ kho hoặc chọn ảnh khác để thay thế.
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => updateQuestion(idx, { questionImage: '' })}
-                                className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
-                                title="Gỡ ảnh câu hỏi"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
+                              <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                                <label
+                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#008080] text-[11px] font-bold text-slate-700 hover:text-[#008080] cursor-pointer transition"
+                                  title="Thay ảnh minh họa khác"
+                                >
+                                  Đổi ảnh
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) {
+                                        setQuestionUnitsMap((prev) => {
+                                          const next = { ...prev };
+                                          delete next[qKey];
+                                          return next;
+                                        });
+                                        uploadImageFile(f, `q_${qKey}`, (url) =>
+                                          updateQuestion(idx, { questionImage: url })
+                                        );
+                                      }
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuestion(idx, { questionImage: '' })}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-100 hover:text-rose-600 cursor-pointer"
+                                  title="Gỡ ảnh câu hỏi"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
                           ) : (
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1485,9 +1551,10 @@ export default function QuizEditorPage() {
                               {opt.image && (
                                 <div className="flex items-center justify-between gap-2 pl-9 pr-1">
                                   <img
+                                    key={opt.image}
                                     src={opt.image}
                                     alt={`Đáp án ${letter}`}
-                                    className="h-14 max-w-[140px] object-contain rounded-lg bg-white border border-slate-200 p-1"
+                                    className="h-20 max-w-[180px] w-auto object-contain rounded-lg bg-white border border-slate-200 p-1"
                                   />
                                   <button
                                     type="button"

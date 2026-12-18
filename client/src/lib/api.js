@@ -27,8 +27,10 @@ async function request(url, options = {}) {
       attemptToken = '';
     }
   }
+  const method = String(options.method || 'GET').toUpperCase();
   const res = await fetch(url, {
     credentials: 'include',
+    ...(method === 'GET' ? { cache: 'no-cache' } : {}),
     headers: {
       ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(csrf ? { 'X-CSRF-Token': csrf } : {}),

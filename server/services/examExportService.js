@@ -124,8 +124,8 @@ async function loadImageForDocx(imageRef) {
   if (!ref) return null;
 
   try {
-    // Case 1: /api/media/<id>
-    const mediaMatch = ref.match(/^\/api\/media\/([A-Za-z0-9_-]+)$/);
+    // Case 1: /api/media/<id> (hỗ trợ cả URL có kèm ?token=...)
+    const mediaMatch = ref.match(/\/api\/media\/([A-Za-z0-9_-]+)/);
     if (mediaMatch) {
       const row = await queryOne(
         'SELECT file_data, file_name, mime_type, width, height FROM media_assets WHERE id = $1',

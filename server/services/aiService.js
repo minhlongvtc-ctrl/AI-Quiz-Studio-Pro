@@ -62,14 +62,23 @@ const generatedQuizSchema = z.object({
   questions: z.array(questionSchema).min(1).max(40)
 });
 
+const importedOptionSchema = z.union([
+  z.string(),
+  z.object({
+    text: z.string().optional().default(''),
+    image: z.string().optional().default('')
+  })
+]);
+
 const importedQuestionSchema = z.object({
   section: z.string().optional().default('Bộ đề nhập'),
   sourceRef: z.string().optional().default(''),
   difficulty: z.enum(['easy', 'medium', 'hard']).catch('medium'),
   timeLimitSec: z.number().int().min(10).max(120).optional().default(20),
   revealDurationSec: z.number().int().min(3).max(15).optional().default(5),
-  question: z.string().min(3),
-  options: z.array(z.string().min(1)).min(2).max(6),
+  question: z.string().min(1),
+  questionImage: z.string().optional().default(''),
+  options: z.array(importedOptionSchema).min(2).max(6),
   correctIndex: z.number().int().min(-1).max(5),
   explanation: z.string().optional().default('')
 });
@@ -682,6 +691,130 @@ ${contextMarkdown ? `NGỮ CẢNH TÀI LIỆU (MARKDOWN):\n${contextMarkdown.sli
   return { question: data, modelUsed: resolvedModel };
 }
 
+function extractMediaMarkerFromText(rawStr) {
+  let text = String(rawStr ?? '');
+  let foundUrl = '';
+
+  const tagRe = /\[\[IMG:(\/api\/media\/[A-Za-z0-9_-]+)\]\]/g;
+  let m;
+  while ((m = tagRe.exec(text)) !== null) {
+    if (!foundUrl) foundUrl = m[1];
+  }
+  text = text.replace(tagRe, ' ');
+
+  const mdImgRe = /!\[[^\]]*\]\((\/api\/media\/[A-Za-z0-9_-]+)(?:\?[^)]*)?\)/g;
+  while ((m = mdImgRe.exec(text)) !== null) {
+    if (!foundUrl) foundUrl = m[1];
+  }
+  text = text.replace(mdImgRe, ' ');
+
+  const cleanUrl = (val) => {
+    const match = String(val || '').match(/(\/api\/media\/[A-Za-z0-9_-]+)/);
+    return match ? match[1] : '';
+  };
+
+  return {
+    text: text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
+    image: foundUrl || ''
+  };
+}
+
+function parseSourceMarkdownMediaBlocks(quizMarkdown) {
+  const lines = String(quizMarkdown || '').split(/\r?\n/);
+  const qStartRe = /^\s*(?:\*{1,2})?(?:Câu|Bài|Question)\s*(\d+)\s*[:.)\-]/i;
+  const optStartRe = /^\s*(?:\*{1,2})?\(?([A-Fa-f])\)?\s*[.):]\s*(.*)$/;
+  const blocks = [];
+  let cur = null;
+  let activeOptIdx = -1;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^(-{2,}\s*HẾT\s*-{2,}|ĐÁP ÁN|BẢNG ĐÁP ÁN|HƯỚNG DẪN CHẤM)/i.test(line)) break;
+
+    const qm = line.match(qStartRe);
+    if (qm) {
+      if (cur) blocks.push(cur);
+      cur = { qNum: Number(qm[1]), stemImages: [], optImages: {} };
+      activeOptIdx = -1;
+      const imgs = Array.from(line.matchAll(/\[\[IMG:(\/api\/media\/[A-Za-z0-9_-]+)\]\]/g)).map((x) => x[1]);
+      cur.stemImages.push(...imgs);
+      continue;
+    }
+
+    if (!cur) continue;
+
+    const om = line.match(optStartRe);
+    if (om) {
+      activeOptIdx = om[1].toUpperCase().charCodeAt(0) - 65;
+      const imgs = Array.from(line.matchAll(/\[\[IMG:(\/api\/media\/[A-Za-z0-9_-]+)\]\]/g)).map((x) => x[1]);
+      if (imgs.length > 0) {
+        cur.optImages[activeOptIdx] = cur.optImages[activeOptIdx] || [];
+        cur.optImages[activeOptIdx].push(...imgs);
+      }
+      continue;
+    }
+
+    const lineImgs = Array.from(line.matchAll(/\[\[IMG:(\/api\/media\/[A-Za-z0-9_-]+)\]\]/g)).map((x) => x[1]);
+    if (lineImgs.length > 0) {
+      if (activeOptIdx >= 0) {
+        cur.optImages[activeOptIdx] = cur.optImages[activeOptIdx] || [];
+        cur.optImages[activeOptIdx].push(...lineImgs);
+      } else {
+        cur.stemImages.push(...lineImgs);
+      }
+    }
+  }
+  if (cur) blocks.push(cur);
+  return blocks;
+}
+
+function postProcessImportedQuestionsWithMedia(questions, quizMarkdown) {
+  const sourceBlocks = parseSourceMarkdownMediaBlocks(quizMarkdown);
+  const cleanDirectUrl = (v) => {
+    const m = String(v || '').match(/(\/api\/media\/[A-Za-z0-9_-]+)/);
+    return m ? m[1] : '';
+  };
+
+  return (questions || []).map((q, idx) => {
+    const stemExtracted = extractMediaMarkerFromText(q.question);
+    let questionImage = cleanDirectUrl(q.questionImage) || stemExtracted.image;
+
+    const srcRefNumMatch = String(q.sourceRef || '').match(/(\d+)/);
+    const qNum = srcRefNumMatch ? Number(srcRefNumMatch[1]) : idx + 1;
+    const matchedSrc =
+      sourceBlocks[idx] && sourceBlocks.length === questions.length
+        ? sourceBlocks[idx]
+        : sourceBlocks.find((b) => b.qNum === qNum) || null;
+
+    if (!questionImage && matchedSrc && matchedSrc.stemImages.length > 0) {
+      questionImage = matchedSrc.stemImages[0];
+    }
+
+    const normalizedOpts = (q.options || []).map((opt, oi) => {
+      const rawText = typeof opt === 'string' ? opt : opt?.text ?? '';
+      const rawImg = typeof opt === 'object' && opt ? opt.image || '' : '';
+      const optExtracted = extractMediaMarkerFromText(rawText);
+      const strippedPrefix = optExtracted.text.replace(/^(?:\(?[A-Fa-f]\)?\s*[.):]\s*)+/, '').trim();
+      let optImage = cleanDirectUrl(rawImg) || optExtracted.image;
+      if (!optImage && matchedSrc && matchedSrc.optImages[oi]?.length > 0) {
+        optImage = matchedSrc.optImages[oi][0];
+      }
+      return {
+        text: strippedPrefix || (optImage ? '' : `Phương án ${String.fromCharCode(65 + oi)}`),
+        image: optImage
+      };
+    });
+
+    return {
+      ...q,
+      question: stemExtracted.text || (questionImage ? 'Quan sát hình minh họa và chọn đáp án đúng:' : `(Câu ${idx + 1})`),
+      questionImage,
+      options: normalizedOpts
+    };
+  });
+}
+
 /**
  * Trích xuất & render nguyên bản bộ đề có sẵn từ file tải lên (BẮT BUỘC có đáp án đi kèm)
  */
@@ -702,19 +835,22 @@ async function extractQuizFromUploadedFile({
   );
 
   const systemInstruction = `Bạn là bộ trích xuất dữ liệu đề thi trắc nghiệm chính xác tuyệt đối (Quiz Parser).
-Nhiệm vụ của bạn là ĐỌC VÀ RENDER LẠI NGUYÊN VĂN các câu hỏi trắc nghiệm và phương án trả lời từ tài liệu người dùng tải lên, đối chiếu với đáp án đi kèm mà người dùng cung cấp.
+Nhiệm vụ của bạn là ĐỌC VÀ RENDER LẠI NGUYÊN VĂN các câu hỏi trắc nghiệm, hình ảnh đính kèm và phương án trả lời từ tài liệu người dùng tải lên, đối chiếu với đáp án đi kèm mà người dùng cung cấp.
 
 QUY TẮC BẮT BUỘC:
 1. KHÔNG tự bịa thêm câu hỏi mới, KHÔNG tự chế đáp án đúng nếu tài liệu/bảng đáp án không cung cấp!
 2. Giữ nguyên văn nội dung câu hỏi và các phương án trả lời (cắt bỏ tiền tố "A.", "B.", "C.", "D." ở đầu mỗi option text để app tự đánh nhãn).
-3. Xác định "correctIndex" (0-based: A=0, B=1, C=2, D=3...) DỰA HOÀN TOÀN vào đáp án người dùng cung cấp (trong file bộ đề, file đáp án riêng, hoặc bảng đáp án dán kèm).
-4. QUAN TRỌNG VỀ KIỂM TRA ĐÁP ÁN:
+3. BẢO TOÀN 100% HÌNH ẢNH CÂU HỎI & ĐÁP ÁN (\`[[IMG:/api/media/...]]\`):
+   - Nếu trong phần dẫn đề / thân câu hỏi có thẻ \`[[IMG:/api/media/img_xxx]]\`, hãy gán đúng đường dẫn \`"/api/media/img_xxx"\` vào trường \`"questionImage"\` của câu hỏi đó (và xóa thẻ \`[[IMG:...]]\` khỏi \`"question"\`).
+   - Nếu trong từng phương án A, B, C, D có thẻ \`[[IMG:/api/media/img_yyy]]\`, hãy trả phương án đó dưới dạng object \`{ "text": "nội dung chữ nếu có (hoặc chuỗi rỗng)", "image": "/api/media/img_yyy" }\` (TUYỆT ĐỐI KHÔNG làm mất ảnh của đáp án!).
+4. Xác định "correctIndex" (0-based: A=0, B=1, C=2, D=3...) DỰA HOÀN TOÀN vào đáp án người dùng cung cấp (trong file bộ đề, file đáp án riêng, hoặc bảng đáp án dán kèm).
+5. QUAN TRỌNG VỀ KIỂM TRA ĐÁP ÁN:
    - Nếu KHÔNG tìm thấy đáp án cho câu hỏi nào, đặt "correctIndex": -1 cho câu đó và thêm số thứ tự câu (1-based) vào mảng "missingAnswerQuestions".
    - Chỉ đặt "hasAnswersProvided": true khi TẤT CẢ các câu hỏi trích xuất được đều có đáp án rõ ràng từ dữ liệu người dùng cung cấp (missingAnswerQuestions rỗng).
    - Nếu người dùng không cung cấp đáp án (tài liệu chỉ có câu hỏi, không có đáp án/key nào đi kèm), BẮT BUỘC đặt "hasAnswersProvided": false.
-5. Tự động ước lượng "difficulty" ("easy" | "medium" | "hard") và "timeLimitSec" (15s cho câu ngắn/dễ, 20-25s cho câu trung bình, 30-45s cho câu dài/tính toán/tình huống) cho từng câu.
-6. Nếu tài liệu có lời giải thích cho đáp án, trích xuất vào "explanation" (nếu không có thì để chuỗi rỗng "").
-7. Trả về đúng JSON theo cấu trúc:
+6. Tự động ước lượng "difficulty" ("easy" | "medium" | "hard") và "timeLimitSec" (15s cho câu ngắn/dễ, 20-25s cho câu trung bình, 30-45s cho câu dài/tính toán/tình huống) cho từng câu.
+7. Nếu tài liệu có lời giải thích cho đáp án, trích xuất vào "explanation" (nếu không có thì để chuỗi rỗng "").
+8. Trả về đúng JSON theo cấu trúc:
 {
   "hasAnswersProvided": true,
   "missingAnswerQuestions": [],
@@ -728,7 +864,13 @@ QUY TẮC BẮT BUỘC:
       "timeLimitSec": 20,
       "revealDurationSec": 5,
       "question": "Nội dung câu hỏi nguyên văn?",
-      "options": ["Phương án A", "Phương án B", "Phương án C", "Phương án D"],
+      "questionImage": "/api/media/img_xxx hoặc chuỗi rỗng",
+      "options": [
+        { "text": "Phương án A", "image": "" },
+        { "text": "Phương án B", "image": "" },
+        { "text": "Phương án C", "image": "" },
+        { "text": "Phương án D", "image": "" }
+      ],
       "correctIndex": 0,
       "explanation": "Giải thích (nếu có)"
     }
@@ -783,10 +925,12 @@ ${answerKeyText ? `=== BẢNG ĐÁP ÁN NGƯỜI DÙNG DÁN KÈM ===\n${String(a
     throw err;
   }
 
+  const cleanedQuestions = postProcessImportedQuestionsWithMedia(data.questions, quizMarkdown);
+
   return {
     title: customTitle || data.title || originalName.replace(/\.[^.]+$/, ''),
     description: data.description || `Bộ đề nhập trực tiếp từ tệp ${originalName}`,
-    questions: data.questions,
+    questions: cleanedQuestions,
     modelUsed: resolvedModel
   };
 }

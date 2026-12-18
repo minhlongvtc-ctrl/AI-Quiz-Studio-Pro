@@ -540,26 +540,47 @@ async function normalizeAstBlockAsync(block, idx, batchFiles = []) {
     const qType = ['multiple_choice', 'true_false', 'short_answer', 'essay'].includes(block.questionType)
       ? block.questionType
       : 'multiple_choice';
+    const stemClean = sanitizeLatexString(block.stemMarkdown || '');
+    let figTokens = 0;
+
     const rawOptions = Array.isArray(block.options) ? block.options : [];
-    const options = rawOptions.map((opt, oi) => {
+    const options = await mapWithConcurrency(rawOptions, 2, async (opt, oi) => {
       if (typeof opt === 'string') {
-        const defaultLabel = qType === 'true_false' ? ['a', 'b', 'c', 'd'][oi] || String(oi + 1) : ['A', 'B', 'C', 'D', 'E', 'F'][oi] || String(oi + 1);
-        return { label: defaultLabel, contentMarkdown: sanitizeLatexString(opt) };
+        const defaultLabel =
+          qType === 'true_false'
+            ? ['a', 'b', 'c', 'd'][oi] || String(oi + 1)
+            : ['A', 'B', 'C', 'D', 'E', 'F'][oi] || String(oi + 1);
+        return { label: defaultLabel, contentMarkdown: sanitizeLatexString(opt), figure: null };
+      }
+      const rawOptFig =
+        opt?.figure ||
+        (Array.isArray(opt?.inlineFigures) && opt.inlineFigures.length > 0 ? opt.inlineFigures[0] : null) ||
+        (Array.isArray(opt?.box_2d) ? { pageIndex: opt.pageIndex || 0, box_2d: opt.box_2d, figureKind: opt.figureKind || 'complex_illustration' } : null);
+      let optFigure = null;
+      if (rawOptFig) {
+        if (rawOptFig.svg || rawOptFig.croppedImageDataUri || rawOptFig.originalCropDataUri) {
+          optFigure = rawOptFig;
+        } else {
+          const resolvedOptFig = await resolveFigureAssetAsync(rawOptFig, batchFiles, {
+            questionStem: `${stemClean} - Đáp án ${opt?.label || String.fromCharCode(65 + oi)}`
+          });
+          if (resolvedOptFig?.tokensUsed) figTokens += resolvedOptFig.tokensUsed;
+          if (resolvedOptFig?.asset) optFigure = resolvedOptFig.asset;
+        }
       }
       return {
         label: String(opt?.label || ['A', 'B', 'C', 'D'][oi] || String(oi + 1)).trim(),
-        contentMarkdown: sanitizeLatexString(opt?.contentMarkdown || opt?.text || '')
+        contentMarkdown: sanitizeLatexString(opt?.contentMarkdown || opt?.text || ''),
+        figure: optFigure
       };
     });
 
-    const stemClean = sanitizeLatexString(block.stemMarkdown || '');
     const rawInlineFigs = Array.isArray(block.inlineFigures) ? block.inlineFigures : [];
     const resolvedFigs = await mapWithConcurrency(rawInlineFigs, 2, (f) =>
       resolveFigureAssetAsync(f, batchFiles, {
         questionStem: `${stemClean} ${block.stemAfterVisual || ''}`.trim()
       })
     );
-    let figTokens = 0;
     const inlineFigures = [];
     resolvedFigs.forEach((r) => {
       if (r?.tokensUsed) figTokens += r.tokensUsed;
@@ -644,6 +665,7 @@ QUY TẮC BẮT BUỘC:
      (trong đó \`pageIndex\` là chỉ số 0-based của trang ảnh trong lượt gửi này; \`ymin, xmin, ymax, xmax\` là số nguyên thang \`0–1000\`, nới nhẹ để bao trọn mũi tên trục $x, y$, dấu trừ và đường viền BBT).
    - Hệ thống sẽ tự động cắt phóng to từng hình trong bộ nhớ, chạy bộ AI Vision chuyên biệt đọc cận cảnh từng tọa độ/ô BBT, giải ngược toán học dựng SVG vector chuẩn SGK đen-trắng và tự đối chiếu kiểm chứng với ảnh gốc!
    - TUYỆT ĐỐI KHÔNG dùng \`type: "table"\` thô cho Bảng biến thiên ($x, f'(x), f(x)$); BBT luôn phải nằm trong \`inlineFigures\` với \`figureKind: "variation_table"\` (kèm \`box_2d\`) và đặt câu hỏi phía sau BBT vào \`stemAfterVisual\`.
+   - Nếu bản thân từng đáp án A, B, C, D là HÌNH VẼ / ĐỒ THỊ / CÔNG THỨC CẤU TẠO riêng biệt: gắn \`"figure": { "pageIndex": 0, "box_2d": [ymin, xmin, ymax, xmax], "figureKind": "complex_illustration | function_graph" }\` trực tiếp vào từng phần tử của mảng \`options\` (và để \`contentMarkdown: ""\` nếu phương án đó chỉ có hình).
    - KHÔNG sinh dòng \`caption\` kiểu "Đồ thị hàm số câu 4" (để chuỗi rỗng \`""\`).
 4. ĐÁP ÁN:
    - Nếu trong ảnh đề thi CÓ sẵn đáp án (khoanh tròn, gạch chân, bôi đậm, hoặc có bảng đáp án cuối trang): trích xuất vào \`correctAnswer\` và đặt \`answerSource: "inline"\`.

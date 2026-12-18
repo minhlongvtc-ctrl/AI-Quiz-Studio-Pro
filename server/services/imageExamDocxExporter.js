@@ -212,14 +212,36 @@ function buildOptionsElements(question, { font, size, columns }) {
   if (options.length === 0) return [];
 
   const layout = question.optionsLayout || 'grid_2x2';
-  const makeCellContent = (opt) =>
-    new Paragraph({
-      spacing: { before: 20, after: 40 },
-      children: [
-        new TextRun({ text: `${opt.label}. `, font, size, bold: true }),
-        ...buildRichDocxRuns(opt.contentMarkdown || '', { font, size })
-      ]
-    });
+  const makeCellChildren = (opt) => {
+    const out = [];
+    if (opt?.figure) {
+      out.push(
+        ...buildFigureParagraphs(opt.figure, {
+          maxWidthPx: columns === 2 ? 120 : 165,
+          align: 'center',
+          font,
+          size,
+          hideCaption: true
+        })
+      );
+    }
+    out.push(
+      new Paragraph({
+        alignment: opt?.figure && !opt?.contentMarkdown ? AlignmentType.CENTER : AlignmentType.LEFT,
+        spacing: { before: 20, after: 40 },
+        children: [
+          new TextRun({
+            text: opt?.contentMarkdown ? `${opt.label}. ` : `${opt.label}`,
+            font,
+            size,
+            bold: true
+          }),
+          ...(opt?.contentMarkdown ? buildRichDocxRuns(opt.contentMarkdown, { font, size }) : [])
+        ]
+      })
+    );
+    return out;
+  };
 
   // Nếu trang chia 2 cột thì tránh horizontal_4 quá chật -> tự chuyển grid_2x2
   const effectiveLayout = columns === 2 && layout === 'horizontal_4' ? 'grid_2x2' : layout;
@@ -236,7 +258,7 @@ function buildOptionsElements(question, { font, size, columns }) {
                 new TableCell({
                   width: { size: 25, type: WidthType.PERCENTAGE },
                   borders: NO_BORDERS,
-                  children: [makeCellContent(opt)]
+                  children: makeCellChildren(opt)
                 })
             )
           })
@@ -256,12 +278,12 @@ function buildOptionsElements(question, { font, size, columns }) {
             new TableCell({
               width: { size: 50, type: WidthType.PERCENTAGE },
               borders: NO_BORDERS,
-              children: [makeCellContent(leftOpt)]
+              children: makeCellChildren(leftOpt)
             }),
             new TableCell({
               width: { size: 50, type: WidthType.PERCENTAGE },
               borders: NO_BORDERS,
-              children: rightOpt ? [makeCellContent(rightOpt)] : [new Paragraph('')]
+              children: rightOpt ? makeCellChildren(rightOpt) : [new Paragraph('')]
             })
           ]
         })
@@ -277,18 +299,32 @@ function buildOptionsElements(question, { font, size, columns }) {
   }
 
   // vertical_4
-  return options.map(
-    (opt, idx) =>
+  const vertOut = [];
+  options.forEach((opt, idx) => {
+    vertOut.push(
       new Paragraph({
-        keepNext: idx < options.length - 1,
+        keepNext: Boolean(opt?.figure) || idx < options.length - 1,
         indent: { left: 260 },
-        spacing: { before: 20, after: 40 },
+        spacing: { before: 20, after: opt?.figure ? 20 : 40 },
         children: [
           new TextRun({ text: `${opt.label}. `, font, size, bold: true }),
           ...buildRichDocxRuns(opt.contentMarkdown || '', { font, size })
         ]
       })
-  );
+    );
+    if (opt?.figure) {
+      vertOut.push(
+        ...buildFigureParagraphs(opt.figure, {
+          maxWidthPx: 180,
+          align: 'left',
+          font,
+          size,
+          hideCaption: true
+        })
+      );
+    }
+  });
+  return vertOut;
 }
 
 function buildDataTable(block, { font, size }) {

@@ -10,11 +10,14 @@ import {
   Users,
   Clock,
   Copy,
-  Check
+  Check,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { api } from '../lib/api';
 import AiStatusPill from '../components/AiStatusPill';
 import CuteHostRoomView from '../components/CuteHostRoomView';
+import RichStemText from '../components/secondary/RichStemText';
 
 export default function HostRoomPage() {
   const { roomCode } = useParams();
@@ -27,6 +30,7 @@ export default function HostRoomPage() {
   const [revealedCache, setRevealedCache] = useState({});
   const [customUrl, setCustomUrl] = useState('');
   const [view, setView] = useState('dashboard'); // 'dashboard' | 'leaderboard'
+  const [showQuestionsPreview, setShowQuestionsPreview] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
 
@@ -523,6 +527,83 @@ export default function HostRoomPage() {
                 </div>
               )}
             </div>
+
+            {/* OPTIONAL HOST QUESTION & IMAGE PREVIEW (Ẩn đáp án đúng để chống lộ đề khi chiếu) */}
+            {questions.length > 0 && (
+              <div className="bg-white/8 border border-white/15 rounded-3xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs sm:text-sm font-black text-blue-100">
+                    BỘ ĐỀ TRONG PHÒNG ({questions.length} CÂU • ĐÃ ẨN ĐÁP ÁN ĐÚNG)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuestionsPreview((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
+                  >
+                    {showQuestionsPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showQuestionsPreview ? 'Ẩn nội dung đề' : 'Xem đề & Hình ảnh'}
+                  </button>
+                </div>
+
+                {showQuestionsPreview && (
+                  <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                    {questions.map((q, qIdx) => {
+                      const hasOptImages = (q.options || []).some((o) => Boolean(o.image));
+                      return (
+                        <div
+                          key={q.questionId || q.id || qIdx}
+                          className="rounded-2xl bg-[#091C2E]/85 border border-white/15 p-4 space-y-3 text-white"
+                        >
+                          <div className="text-sm font-extrabold leading-snug">
+                            <span className="text-[#EF8823] mr-1.5">Câu {qIdx + 1}.</span>
+                            <RichStemText text={q.question} />
+                          </div>
+
+                          {q.questionImage && (
+                            <div className="flex justify-center">
+                              <img
+                                src={q.questionImage}
+                                alt={`Minh họa câu ${qIdx + 1}`}
+                                className="max-h-52 max-w-full w-auto object-contain rounded-xl bg-white p-2 border border-slate-200"
+                              />
+                            </div>
+                          )}
+
+                          <div className={hasOptImages ? 'grid grid-cols-2 sm:grid-cols-4 gap-2.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-2'}>
+                            {(q.options || []).map((opt, oi) => (
+                              <div
+                                key={opt.id || oi}
+                                className={`rounded-xl bg-white/10 border border-white/10 p-2.5 text-xs ${
+                                  opt.image ? 'flex flex-col items-center text-center gap-1.5' : 'flex items-start gap-2'
+                                }`}
+                              >
+                                {opt.image && (
+                                  <img
+                                    src={opt.image}
+                                    alt={`Đáp án ${String.fromCharCode(65 + oi)}`}
+                                    className="h-20 max-w-full w-auto object-contain rounded-lg bg-white p-1"
+                                  />
+                                )}
+                                <div className="flex items-center gap-1.5">
+                                  <span className="w-5 h-5 rounded bg-[#1C79C0] text-white font-black text-[11px] flex items-center justify-center shrink-0">
+                                    {String.fromCharCode(65 + oi)}
+                                  </span>
+                                  {opt.text && (
+                                    <span className="text-blue-50">
+                                      <RichStemText text={opt.text} />
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
         </main>
       )}

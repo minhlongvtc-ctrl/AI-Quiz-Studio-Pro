@@ -537,7 +537,7 @@ router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
     }
 
     const quizId = newId('quiz');
-    const roomTheme = req.body?.roomTheme === 'default' ? 'default' : 'cute';
+    const roomTheme = req.body?.roomTheme === 'default' ? 'default' : 'cute-alism';
     const subjLabel = row.subject === 'vietnamese' ? 'Tiếng Việt' : 'Toán';
     const quizTitle = `${subjLabel} Lớp ${targetExam.grade} – Đề số ${targetExam.examNumber} (Trắc nghiệm)`;
 
@@ -556,28 +556,40 @@ router.post('/:id/to-live-quiz', requireAuth, async (req, res) => {
       const qId = newId('q');
       const questionImage = q.visual
         ? await persistPrimaryVisualToMedia(req.user.id, q.visual, { targetWidth: 440 })
-        : '';
+        : q.questionImage
+          ? await persistPrimaryVisualToMedia(req.user.id, q.questionImage, { targetWidth: 440 })
+          : '';
+
+      const rawOptionsArr = Array.isArray(q.options) ? q.options : [];
+      const optVisualsArr = Array.isArray(q.optionVisuals) ? q.optionVisuals : [];
+      const optCount = Math.max(rawOptionsArr.length, optVisualsArr.length);
 
       const opts = [];
-      for (let oi = 0; oi < (q.options || []).length; oi += 1) {
-        const o = q.options[oi];
+      for (let oi = 0; oi < optCount; oi += 1) {
+        const o = rawOptionsArr[oi];
+        const parallelVisual = optVisualsArr[oi] || null;
+        const rawOptVisual =
+          (o && typeof o === 'object' ? o.visual || o.image : null) || parallelVisual;
+
+        const optImage = rawOptVisual
+          ? await persistPrimaryVisualToMedia(req.user.id, rawOptVisual, { targetWidth: 180 })
+          : '';
+
+        let optText = '';
         if (typeof o === 'string') {
-          opts.push(o);
+          optText = o.trim();
         } else if (o && typeof o === 'object') {
-          const optImage = o.visual
-            ? await persistPrimaryVisualToMedia(req.user.id, o.visual, { targetWidth: 180 })
-            : '';
-          let optText = o.text && String(o.text).trim() ? String(o.text).trim() : '';
-          if (!optText && !optImage && o.visual?.shape) {
-            optText = shapeVnMap[o.visual.shape] || `Hình ${o.visual.shape}`;
-          }
-          if (!optText && !optImage) {
-            optText = `Đáp án ${String.fromCharCode(65 + oi)}`;
-          }
-          opts.push({ text: optText, image: optImage });
-        } else {
-          opts.push(`Đáp án ${String.fromCharCode(65 + oi)}`);
+          optText = String(o.text ?? o.label ?? '').trim();
         }
+
+        if (!optText && !optImage && rawOptVisual?.shape) {
+          optText = shapeVnMap[rawOptVisual.shape] || `Hình ${rawOptVisual.shape}`;
+        }
+        if (!optText && !optImage) {
+          optText = `Đáp án ${String.fromCharCode(65 + oi)}`;
+        }
+
+        opts.push({ text: optText, image: optImage });
       }
 
       // Live Quiz hỗ trợ tốt cả 3 hoặc 4 đáp án (kèm ảnh đáp án nếu có)

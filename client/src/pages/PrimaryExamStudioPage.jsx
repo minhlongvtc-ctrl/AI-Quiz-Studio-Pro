@@ -466,9 +466,17 @@ export default function PrimaryExamStudioPage() {
     setPushingLive(true);
     setError('');
     try {
+      if (dirty) {
+        await api.put(`/api/primary-exams/${activeSet.id}`, {
+          title: activeSet.title,
+          exams: activeSet.exams
+        });
+        setDirty(false);
+        setEditMode(false);
+      }
       const data = await api.post(`/api/primary-exams/${activeSet.id}/to-live-quiz`, {
         examIndex: selectedExamIdx,
-        roomTheme: 'cute'
+        roomTheme: 'cute-alism'
       });
       if (data.quizId) {
         navigate(`/quizzes/${data.quizId}/edit`);
